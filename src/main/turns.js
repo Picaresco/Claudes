@@ -14,4 +14,10 @@ function reportKind(event) {
 
 const isAgentReport = (event) => Boolean(reportKind(event));
 
-module.exports = { REPORT, reportKind, isAgentReport };
+// Las tareas en segundo plano que han terminado, según ese aviso. Así llega también la respuesta de
+// una herramienta MCP que tarda más de 2 minutos.
+const finishedTasks = (event) => (reportKind(event) === 'task-notification'
+  ? [...String(event.request || event.prompt).matchAll(/<task-id>([\w-]+)<\/task-id>/g)].map((match) => match[1])
+  : []);
+
+module.exports = { REPORT, reportKind, isAgentReport, finishedTasks };

@@ -78,7 +78,10 @@ test('si no llega ningún aviso, la sesión sigue como estaba', async () => {
   tick(1900 + 15000);
   assert.deepEqual([await closing.promise, closing.why, closing.status], ['failed', 'unread', 'needs']);
   const status = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'status.js'), 'utf8');
-  assert.match(status, /status: view\.closing \? view\.closing\.status : statusBefore\(view\.status\)/); // al reintentarlo, como iba
+  assert.match(status, /status: view\.closing \? view\.closing\.status : before,/); // al reintentarlo, como iba
+  // Si solo espera a Codex, el turno ya había acabado. Y si al final no se cierra, sigue esperándolo.
+  assert.match(status, /const before = codexWait\.waits\(view\.tab\.id\) \? 'idle' : statusBefore\(view\.status\);/);
+  assert.match(status, /export function cancelWrapUp[^}]*\}?[^}]*\n {2}settle\(view\);\n\}/);
   assert.match(status, /interrupt: \(\) => \{[^}]*ptyWrite\([^}]*api\.maybeInterrupted\(view\.tab\.id\)/); // y se mira si el Esc lo ha parado
 });
 

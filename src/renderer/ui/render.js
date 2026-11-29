@@ -3,7 +3,7 @@ import { renderActivity } from './activity.js';
 import { enterProject } from './workflow.js';
 import { renderPowerButton, BOLT } from './superpowers.js';
 import { codexInfo } from './codex.js';
-import { colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
+import { AT_WORK, colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
 import { contextCount } from './context.js';
 import { api, $, el } from './dom.js';
 import { limitsSnap, tokensBreakdown, renderPlanLimits, setPieces } from './limits.js';
@@ -12,7 +12,7 @@ import { limitsSnap, tokensBreakdown, renderPlanLimits, setPieces } from './limi
 const EFFORTS = Object.fromEntries(EFFORT_LEVELS.map((e) => [e.level, e.label]));
 import { logEntriesOf } from './log.js';
 import { hidePreview } from './preview.js';
-import { acknowledge } from './session-events.js';
+import { acknowledge, codexWait } from './session-events.js';
 import { sleepAfterMs } from './sleep.js';
 import {
   S, views, renamingId, draggingId, lastBusy, setLastBusy, panes, byId, clamp, visibleIds,
@@ -187,14 +187,13 @@ window.addEventListener('resize', () => fitStatusbar());
 
 export function renderStatusbar() {
   let working = 0;
-  let waiting = 0;
   let attn = 0;
   let done = 0;
   let failed = 0;
   let sleeping = 0;
   for (const view of views.values()) {
     if (['working', 'reviewing', 'planreview', 'consulting', 'closing'].includes(view.status)) working += 1;
-    if (view.status === 'needs') { waiting += 1; attn += 1; }
+    if (view.status === 'needs') attn += 1;
     if (view.status === 'done') done += 1;
     if (view.status === 'failed') failed += 1;
     if (view.status === 'sleeping') sleeping += 1;
@@ -253,7 +252,7 @@ export function renderStatusbar() {
   fitStatusbar();
 
   // El proceso principal lo usa para avisar antes de cerrar con trabajo en curso.
-  const busy = working + waiting;
+  const busy = [...views.values()].filter((view) => AT_WORK.includes(view.status) || view.status === 'closing' || codexWait.pending(view.tab.id)).length;
   if (busy !== lastBusy) {
     setLastBusy(busy);
     api.setSummary({ working: busy });

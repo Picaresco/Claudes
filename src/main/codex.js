@@ -549,7 +549,7 @@ function stopReviews() {
 // Codex como asesor de Claude: lee el proyecto en solo lectura y responde a lo que Claude
 // le plantea (código, seguridad, planes, flujos de trabajo, un problema que no sale…).
 // Nunca cambia nada: opina, y quien decide y actúa es Claude.
-const OPINION_TIMEOUT = 9 * 60 * 1000; // por debajo de MCP_TOOL_TIMEOUT (10 min)
+const ANSWER_TIMEOUT = 9 * 60 * 1000; // por debajo de lo que espera el hook de los planes (hooks.js)
 const MAX_PROMPT = 60000;
 const SCOPES = { codigo: 'código', seguridad: 'seguridad', plan: 'plan o enfoque', flujo: 'flujo de trabajo', problema: 'un problema sin resolver', otro: 'otro' };
 const clipText = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[… recortado]` : text);
@@ -592,7 +592,7 @@ function lastAgentMessage(stdout) {
 
 // Pide a Codex una respuesta en solo lectura, en la carpeta del proyecto. Devuelve lo de
 // runCodex con `text` = la respuesta de Codex y `failure` = su error, si lo hubo.
-async function askCodex({ cwd, prompt, model, effort, signal, timeout = OPINION_TIMEOUT }) {
+async function askCodex({ cwd, prompt, model, effort, signal, timeout = ANSWER_TIMEOUT }) {
   // La carpeta va solo como directorio de trabajo: con -C y una ruta abreviada de Windows
   // (C:\Users\NOMBRE~1\…), la zona protegida le niega a Codex la lectura del proyecto.
   const args = ['exec', '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check', '--json', ...isolation(),
@@ -666,5 +666,5 @@ function parseReview(text) {
 module.exports = {
   detect, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
-  reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
+  ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
 };

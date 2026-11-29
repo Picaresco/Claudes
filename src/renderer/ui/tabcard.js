@@ -7,8 +7,9 @@
 import { COLORS, MODELS, EFFORT_LEVELS, STATUS, colorHex } from './constants.js';
 import { api, el } from './dom.js';
 import { limitsSnap } from './limits.js';
-import { applyTabChoices, followsDefault, compactOf, modelName, BUSY, DEFAULT_COMPACT } from './model.js';
+import { applyTabChoices, followsDefault, compactOf, modelName, isBusy, DEFAULT_COMPACT } from './model.js';
 import { renderAll } from './render.js';
+import { codexWait } from './session-events.js';
 import { views, byId, save, toast } from './state.js';
 import { startRename, closeTab, newConversation } from './tabs.js';
 import { focusTerminal } from './views.js';
@@ -94,7 +95,7 @@ function paint() {
   const running = view.started && !view.exited;
   node.querySelector('.tc-apply-text').textContent = !running
     ? 'Se usará al abrir la pestaña.'
-    : BUSY.includes(view.status) ? 'Se aplicará cuando Claude termine.' : 'Se reinicia y sigue con la misma conversación.';
+    : isBusy(view) ? `Se aplicará cuando ${codexWait.pending(card.id) ? 'Codex conteste' : 'Claude termine'}.` : 'Se reinicia y sigue con la misma conversación.';
   card.changed = { model: modelChanged, compact: compactChanged };
 }
 

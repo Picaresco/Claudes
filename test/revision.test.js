@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, WRAPUP_START } = require('../src/main/review');
+const { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, WRAPUP_START, OPINION_TIMEOUT } = require('../src/main/review');
 const { parseReview, opinionPrompt, planPrompt, lastAgentMessage, lineReader, SCOPES, OPINION_TOOL, ISOLATED, launcher, userSetting, limitsFrom, accessReport, sandboxConfigured } = require('../src/main/codex');
 const { Tabs } = require('../src/main/tabs');
 const { tempDir, waitFor } = require('./helpers');
@@ -1072,4 +1072,18 @@ test('al parar a Claude, la revisión que iba a la vez se para y lo que llegue t
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   assert.match(main, /stopped: \(tabId\) => \{[\s\S]{0,160}review\.interrupted\(tabId\);/);
+});
+
+test('una segunda opinión larga tiene su tiempo y, si aun así no acaba, se dice por qué', async (t) => {
+  const ask = async (extra) => {
+    const scene = makeReview(t, { askCodex: async () => ({ ok: false, text: '', failure: '', seconds: 1200, aborted: false, ...extra }) });
+    scene.tabs.ensure('t1').folder = tempDir(t);
+    return scene;
+  };
+  const late = await ask({ timedOut: true });
+  await assert.rejects(late.review.secondOpinion('t1', { pregunta: '¿Cómo lo ves?' }), /Codex ha tardado más de 20 minutos y se ha parado.*más concreta/);
+  assert.equal(late.calls[0].ask.timeout, OPINION_TIMEOUT);
+  assert.deepEqual(late.busy, [1, -1]); // y el indicador se apaga
+  // Si la para el usuario, se dice eso.
+  await assert.rejects((await ask({ aborted: true })).review.secondOpinion('t1', { pregunta: 'x' }), /se ha cancelado/);
 });

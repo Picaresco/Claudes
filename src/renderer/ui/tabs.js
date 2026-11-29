@@ -5,10 +5,15 @@ import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
 import { cleanContext } from './context.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
+import { codexWait } from './session-events.js';
 import { createView, restartSession } from './sessions.js';
 import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru } from './state.js';
 import { wrapUp, askFailed, cancelWrapUp, gracefulExit } from './status.js';
 import { focusTerminal } from './views.js';
+
+// ¿Hay algo a medias en esa sesión? De Claude, o de Codex para ella (aunque Claude se haya parado).
+const working = (view) => AT_WORK.includes(view.status) || codexWait.pending(view.tab.id);
+const codexLost = (id, what) => (codexWait.pending(id) ? `Codex está trabajando para ella: si ${what}, se para y su respuesta se pierde. ` : '');
 
 export function activate(id, side) {
   if (!byId(id)) return;
@@ -94,10 +99,10 @@ export async function closeTab(id) {
     if (now && view.closing) view.closing.finish('forced');
     return;
   }
-  if (AT_WORK.includes(view.status)) {
+  if (working(view)) {
     const choice = await api.choose({
       message: `Claude está trabajando en «${tab.name}»`,
-      detail: '«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al reabrir la sesión desde Recientes. '
+      detail: `${codexLost(id, 'la cierras')}«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al reabrir la sesión desde Recientes. `
         + '«Cerrar ya» interrumpe el trabajo en el punto en que esté; la conversación queda guardada igualmente.',
       buttons: ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'],
     });
@@ -130,7 +135,7 @@ export async function closeAll() {
   closingAll = true;
   try {
     // Las pestañas que ya se estaban cerrando siguen con lo suyo (y con su pregunta, si hace falta).
-    const mine = [...views.values()].filter((view) => view.started && !savingTabs.has(view.tab.id) && AT_WORK.includes(view.status));
+    const mine = [...views.values()].filter((view) => view.started && !savingTabs.has(view.tab.id) && working(view));
     const waiting = mine.length + savingTabs.size;
     if (waiting) toast(waiting === 1 ? 'Claude está guardando su estado antes de cerrar…' : 'Las sesiones están guardando su estado antes de cerrar…', true);
     const decisions = await Promise.all([saveAll(mine, { start: wrapUp, ask: askFailed }), ...savingTabs.values()]);
@@ -154,6 +159,7 @@ function removeTab(id) {
 
   views.delete(id);
   forgetActivity(id);
+  codexWait.forget(id);
   terms.delete(id);
   terms.delete(`${id}:sh`);
   api.ptyKill(id);
@@ -182,7 +188,7 @@ export async function newConversation(id = S.activeId) {
   if (!view) return;
   const ok = await api.confirm({
     message: `¿Empezar una conversación nueva en «${view.tab.name}»?`,
-    detail: 'La conversación actual queda guardada: puedes volver a ella con /resume dentro de Claude.',
+    detail: `${codexLost(id, 'empiezas otra')}La conversación actual queda guardada: puedes volver a ella con /resume dentro de Claude.`,
     confirmLabel: 'Empezar nueva',
   });
   if (!ok || !views.has(id)) return;

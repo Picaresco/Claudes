@@ -5,7 +5,8 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
-const { WRAPUP_START } = require('./review');
+const { WRAPUP_START, OPINION_TIMEOUT } = require('./review');
+const { finishedTasks } = require('./turns');
 
 // SessionStart no admite hooks HTTP, así que el identificador de la
 // conversación se toma de los demás eventos, que también lo llevan.
@@ -169,6 +170,19 @@ function leavesRunning(tool, input) {
   return Boolean(input && typeof input === 'object' && input.run_in_background);
 }
 
+// Lo que Claude le pide a Codex. Si tarda más de 2 minutos, pasa a segundo plano: Claude Code contesta
+// con el número de su tarea, y la respuesta de verdad llega después, en otro mensaje (turns.js).
+// A los agentes no les pasa: esperan su respuesta.
+const CODEX_CALL = /^mcp__claudhome-codex__(segunda_opinion|generar_imagen)$/;
+const MOVED = /^MCP tool "[^"]+" is still running after \d+s\. It was moved to the background as task ([\w-]+)/;
+function backgroundTask(eventName, payload) {
+  if (eventName !== 'PostToolUse' || !CODEX_CALL.test(payload.tool_name)) return null;
+  const response = payload.tool_response; // una lista de textos, { content: esa lista } o un texto
+  const [first] = [response && response.content ? response.content : response].flat();
+  const match = MOVED.exec(first && typeof first === 'object' ? first.text : first);
+  return match ? match[1] : null;
+}
+
 // Valor de una clave de un JSON que puede venir cortado (de los avisos grandes solo
 // se lee el principio): busca «"clave":» y lee el valor si está entero.
 function jsonField(text, key) {
@@ -321,8 +335,9 @@ class HookServer {
     let editPath;
     let tail = '';
     // Salvo el resultado de una orden de Bash o PowerShell, que interesa entero (testcheck.js
-    // mira cómo han ido las pruebas): si el aviso pasa del principio y es de una de ellas, se
-    // sigue guardando hasta SHELL_BODY_LIMIT.
+    // mira cómo han ido las pruebas), y el de una llamada a Codex (va detrás de la pregunta, que
+    // puede ser larga): si el aviso pasa del principio y es de una de ellas, se sigue guardando
+    // hasta SHELL_BODY_LIMIT.
     const shellEvent = eventName === 'PostToolUse' || eventName === 'PostToolUseFailure';
     let keepAll = null; // null: aún no se sabe de qué herramienta es
     req.on('data', (chunk) => {
@@ -333,7 +348,7 @@ class HookServer {
       }
       if (shellEvent && keepAll === null && kept >= headLimit) {
         const tool = jsonField(Buffer.concat(chunks).toString('utf8'), 'tool_name');
-        keepAll = tool === 'Bash' || tool === 'PowerShell';
+        keepAll = tool === 'Bash' || tool === 'PowerShell' || CODEX_CALL.test(tool);
       }
       if (editPath === undefined) {
         const text = tail + chunk.toString('latin1');
@@ -379,8 +394,12 @@ class HookServer {
         notificationType: typeof payload.notification_type === 'string' ? payload.notification_type : null,
         message: typeof payload.message === 'string' ? payload.message.slice(0, 300) : null,
         toolName: typeof payload.tool_name === 'string' ? payload.tool_name : null,
+        fromAgent: typeof payload.agent_id === 'string', // de un agente, no del hilo principal
         toolInput: toolInputSummary(payload.tool_name, payload.tool_input),
         background: leavesRunning(payload.tool_name, payload.tool_input),
+        backgroundTask: backgroundTask(eventName, payload),
+        finishedTasks: eventName === 'UserPromptSubmit' ? finishedTasks({ request: payload.prompt }) : [],
+        stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,
         // Para emparejar el antes y el después de una misma llamada.
         toolUseId: typeof payload.tool_use_id === 'string' ? payload.tool_use_id.slice(0, 200) : null,
         // De una orden ya ejecutada: entera, con su salida (solo para el proceso principal).
@@ -477,12 +496,15 @@ class HookServer {
     return `curl -s -m 2 -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:${this.port}/status/${this.token}/${tabId}`;
   }
 
-  // Archivo --mcp-config de una pestaña: apunta su sesión al servidor MCP de la app.
+  // Archivo --mcp-config de una pestaña: apunta su sesión al servidor MCP de la app. `timeout` es
+  // lo que espera Claude Code a cada herramienta (algo más que la más lenta). Sin él la cortaría a
+  // los 5 minutos sin noticias, y solo se contesta al acabar. Vale solo para este servidor:
+  // MCP_TOOL_TIMEOUT cambiaría también los del usuario.
   mcpFile(tabId, serverName) {
     const url = `http://127.0.0.1:${this.port}/mcp/${this.token}/${tabId}`;
     fs.mkdirSync(this.dir, { recursive: true });
     const file = path.join(this.dir, `${tabId}.mcp.json`);
-    fs.writeFileSync(file, JSON.stringify({ mcpServers: { [serverName]: { type: 'http', url } } }, null, 2));
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { [serverName]: { type: 'http', url, timeout: OPINION_TIMEOUT + 5 * 60 * 1000 } } }, null, 2));
     return file;
   }
 

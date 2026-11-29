@@ -6,6 +6,7 @@ import { api, el } from './dom.js';
 import { restart, afterStart, keyAfterExit } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
 import { renderToolbar } from './render.js';
+import { codexWait } from './session-events.js';
 import { S, views, terms, info, clamp, visibleIds, save, startDrag, toast } from './state.js';
 import { setStatus } from './status.js';
 import { makeTerminal, wireKeys, wireHost } from './terminals.js';
@@ -153,6 +154,7 @@ export async function startClaude(view) {
   view.images = new Map(); // otra sesión de Claude: su numeración de imágenes empieza de nuevo
   view.usage = null; // llenado de la conversación: llega con la línea de estado
   view.keepAwake = false; // pasa a true si Claude deja algo en marcha (no se duerme)
+  view.pendingModel = false; // ya arranca con lo que se haya elegido
   setStatus(view, 'starting');
   // Una misma conversación no se abre en dos pestañas a la vez.
   const exclude = S.tabs.filter((t) => t.id !== tab.id && t.sessionId).map((t) => t.sessionId);
@@ -212,6 +214,7 @@ export function gitNotice(tab, git) {
 // próximo arranque; rest: el estado en el que queda si la pestaña no está a la vista.
 export function restartSession(view, { prepare, rest = 'asleep' } = {}) {
   const id = view.tab.id;
+  codexWait.forget(id);
   return restart(view, {
     kill: () => api.ptyKill(id),
     exists: () => views.has(id),

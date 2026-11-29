@@ -1,11 +1,34 @@
 // Lo que pasa en cada sesión: avisos de los hooks de Claude Code y salida del proceso.
+import { createCodexWait } from './codex-wait.js';
 import { AT_WORK } from './constants.js';
 import { api } from './dom.js';
 import { seen, afterExit } from './lifecycle.js';
 import { views, winFocused, visibleIds, isWatched, save, toast } from './state.js';
 import { applyPendingModel } from './model.js';
+import { renderStatusbar } from './render.js';
 import { setStatus } from './status.js';
 import { isSandboxMissing, sandboxFix } from './toggles.js';
+
+// Las pestañas que esperan a Codex con el turno terminado (codex.js le dice lo que hace Codex).
+export const codexWait = createCodexWait({
+  after: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
+  over: (id) => {
+    const view = views.get(id);
+    if (!view) return;
+    if (view.status === 'consulting') finished(view, false);
+    else applyPendingModel(view);
+    renderStatusbar(); // al cerrar la app ya no hay que preguntar por ella
+  },
+});
+const CANCEL_MS = 3000; // al parar a Claude, lo que tarda en pararse lo que Codex hacía para él
+
+// La pestaña se ha quedado en reposo sin acabar el turno (has parado a Claude o no la has cerrado).
+// Si Codex sigue con algo que le ha pedido Claude, no está libre.
+export function settle(view) {
+  if (view.status !== 'idle') return;
+  if (codexWait.turnOver(view.tab.id)) setStatus(view, 'consulting');
+  else applyPendingModel(view);
+}
 
 function needsYou(view, body) {
   if (view.closing) return;
@@ -20,7 +43,16 @@ function needsYou(view, body) {
 // enseña quien llama, junto a lo suyo (un mensaje posterior lo taparía).
 function finished(view, failed, hold = false) {
   if (view.closing) return '';
-  // Un cambio de modelo o de esfuerzo que esperaba a que Claude terminase.
+  const waits = codexWait.turnOver(view.tab.id);
+  if (waits && !failed) {
+    setStatus(view, 'consulting');
+    if (waits === 'answered' && !isWatched(view)) {
+      api.notify({ tabId: view.tab.id, title: `${view.tab.name} te ha contestado`, body: 'Claude sigue esperando la respuesta de Codex.' });
+    }
+    return '';
+  }
+  // Un cambio de modelo o de esfuerzo que esperaba a que Claude terminase. Tras un error, si Codex
+  // sigue con algo de antes, espera a que acabe (applyPendingModel).
   setTimeout(() => applyPendingModel(view), 0);
   const was = view.status;
   if (failed) {
@@ -72,6 +104,10 @@ export function onHook(tabId, ev) {
     view.closing.event(ev);
     return;
   }
+  if (codexWait.hook(tabId, ev)) {
+    if (view.status !== 'failed') setStatus(view, 'consulting'); // tras darle un permiso al agente
+    return;
+  }
   switch (ev.event) {
     case 'PreToolUse':
       // Mientras Codex critica el plan, la pestaña lo sigue diciendo.
@@ -110,7 +146,8 @@ export function onHook(tabId, ev) {
       if (!AT_WORK.includes(view.status)) break;
       view.testsFailing = null;
       setStatus(view, 'idle');
-      setTimeout(() => applyPendingModel(view), 0);
+      // Lo que Claude esperaba de Codex se para con él; lo que estuviera en segundo plano sigue.
+      setTimeout(() => settle(view), CANCEL_MS);
       break;
     default:
       break;
@@ -136,7 +173,7 @@ export function onReviewResult(tabId, r) {
   // El plan y la segunda opinión: Claude sigue trabajando con lo que diga Codex.
   if (r.state === 'plan-running') { setStatus(view, 'planreview'); return; }
   if (r.state === 'opinion-running') { setStatus(view, 'consulting'); return; }
-  if (r.state === 'opinion-done') { if (view.status === 'consulting') setStatus(view, 'working'); return; }
+  if (r.state === 'opinion-done') { if (view.status === 'consulting' && !codexWait.waits(tabId)) setStatus(view, 'working'); return; }
   if (r.state === 'plan-done') {
     setStatus(view, 'working');
     toast(`Codex ha revisado el plan de ${name} (${r.seconds} s). Claude lo está ajustando antes de enseñártelo.`);
@@ -200,6 +237,7 @@ export function onPtyExit(id, code) {
   if (!view) return;
   view.started = false;
   view.exited = true;
+  codexWait.forget(id);
   if (view.onExit) { const notify = view.onExit; view.onExit = null; notify(); }
   if (view.closing) view.closing.finish('failed', 'gone'); // ha salido antes de terminar el resumen
   if (view.expectExit) return; // salida pedida por la app al cerrar

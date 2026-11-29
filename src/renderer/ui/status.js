@@ -3,6 +3,7 @@ import { askSummary, failedQuestion, statusBefore } from './closing.js';
 import { WRAPUP_PROMPT } from './constants.js';
 import { api } from './dom.js';
 import { renderTabs, renderHeads, renderStatusbar } from './render.js';
+import { codexWait, settle } from './session-events.js';
 import { renderPowerButton } from './superpowers.js';
 import { showPendingIdea } from './ideas.js';
 import { sleep } from './state.js';
@@ -28,8 +29,10 @@ export function wrapUp(view) {
   if (!view.started) return Promise.resolve('gone');
   if (view.closing && view.closing.result !== 'failed') return view.closing.promise;
   api.sessionClosing(view.tab.id, true);
+  const before = codexWait.waits(view.tab.id) ? 'idle' : statusBefore(view.status); // si espera a Codex, ya ha terminado el turno
+  codexWait.working(view.tab.id);
   view.closing = askSummary({
-    status: view.closing ? view.closing.status : statusBefore(view.status),
+    status: view.closing ? view.closing.status : before,
     interrupt: () => {
       api.ptyWrite(view.tab.id, '\x1b'); // Esc interrumpe el turno en curso (o rechaza el permiso pendiente)
       api.maybeInterrupted(view.tab.id); // y eso no manda ningún aviso
@@ -57,6 +60,7 @@ export function cancelWrapUp(view) {
   view.closing = null;
   api.sessionClosing(view.tab.id, false);
   setStatus(view, view.started ? closing.status : 'exited');
+  settle(view);
 }
 
 // Deja que Claude salga por sí mismo, como al pulsar Ctrl+C hasta salir: la

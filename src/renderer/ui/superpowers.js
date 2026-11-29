@@ -6,7 +6,7 @@
 // habilidades y el límite de agentes se ponen al arrancar (src/main/main.js, createPty). Lo
 // demás (la pasada final, el aviso de cómo trabajar) lo hace src/main/superpowers.js.
 import { $, api } from './dom.js';
-import { BUSY } from './model.js';
+import { BUSY, isBusy, whenFree } from './model.js';
 import { renderTabs, renderToolbar } from './render.js';
 import { forgetIdea } from './ideas.js';
 import { restartSession, wantGit, gitNotice } from './sessions.js';
@@ -143,9 +143,9 @@ export function setSuperpowers(tabId, on) {
   const what = on ? 'SuperPowers activado' : 'SuperPowers desactivado';
   const view = views.get(tabId);
   if (!view || !view.started || view.exited) { toast(`«${tab.name}»: ${what}. Se aplica al abrir la sesión.`); return; }
-  if (BUSY.includes(view.status)) {
+  if (isBusy(view)) {
     view.pendingModel = true; // el mismo reinicio que el modelo de la pestaña (ui/model.js)
-    toast(`«${tab.name}»: ${what}. Se aplica cuando Claude termine lo que está haciendo, y sigue con la misma conversación.`);
+    toast(`«${tab.name}»: ${what}. Se aplica ${whenFree(view)}, y sigue con la misma conversación.`);
     return;
   }
   toast(`«${tab.name}»: ${what}. La sesión se reinicia y sigue con la misma conversación.`);

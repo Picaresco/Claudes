@@ -9,10 +9,15 @@
 // Si Claude está trabajando, se aplica cuando termine.
 import { AT_WORK, MODELS, EFFORT_LEVELS } from './constants.js';
 import { api } from './dom.js';
+import { codexWait } from './session-events.js';
 import { restartSession } from './sessions.js';
 import { views, byId, save, toast } from './state.js';
 
 export const BUSY = [...AT_WORK, 'starting'];
+// ¿Cortaría algo reiniciar su sesión? También lo que Codex tenga a medias para ella.
+export const isBusy = (view) => BUSY.includes(view.status) || Boolean(view.closing) || codexWait.pending(view.tab.id);
+// Cuándo se aplicará un cambio que tiene que esperar.
+export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Codex conteste y Claude termine' : 'cuando Claude termine lo que está haciendo');
 export const DEFAULT_COMPACT = 85; // el de todos los proyectos (src/main/project-card.js)
 
 export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;
@@ -29,7 +34,7 @@ function restartWith(view) {
 
 // Al terminar el turno (session-events.js): si había un cambio esperando, se aplica ahora.
 export function applyPendingModel(view) {
-  if (view && view.pendingModel && views.has(view.tab.id)) restartWith(view);
+  if (view && view.pendingModel && view.started && !isBusy(view) && views.has(view.tab.id)) restartWith(view);
 }
 
 // Aplica a la pestaña lo elegido en su tarjeta. `picked`: { model, effort, saveDefault, compact };
@@ -62,9 +67,9 @@ export async function applyTabChoices(tabId, picked, changed) {
   if (!what.length) return;
   const text = what.join(' y ');
   if (!view.started || view.exited) { toast(`«${tab.name}» usará ${text} al abrirse.`); return; }
-  if (BUSY.includes(view.status)) {
+  if (isBusy(view)) {
     view.pendingModel = true;
-    toast(`«${tab.name}» pasará a ${text} cuando Claude termine lo que está haciendo.`);
+    toast(`«${tab.name}» pasará a ${text} ${whenFree(view)}.`);
     return;
   }
   toast(`«${tab.name}» pasa a ${text}: se reinicia y sigue con la misma conversación.${changed.model && picked.saveDefault ? ' El modelo también queda como predeterminado para las sesiones nuevas.' : ''}`);

@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.33.4 — 2026-11-29
+- Las segundas opiniones largas ya no se cortan a los 5 minutos. Codex tiene hasta 20 y, si no acaba, Claude te dice por qué. `Esc` la sigue cancelando durante los 2 primeros minutos; después, dile a Claude que la pare.
+- Si una segunda opinión o una imagen pasa de 2 minutos, puedes seguir escribiendo a Claude. La pestaña dice «Esperando a Codex» en vez de «Ha terminado» y, en cuanto llega, Claude continúa solo.
+- Mientras tanto, nada corta a Codex por sorpresa, aunque Claude dé un error o lo pares en otro mensaje: la sesión no se duerme, los cambios de modelo o de SuperPowers esperan a que conteste y, si vas a cerrar la pestaña o ClaudHome, te pregunta antes. Al cerrar la pestaña o empezar otra conversación, también te avisa de que su respuesta se perdería.
+- Si escribes a Claude mientras espera a Codex y te contesta cuando no estás mirando la pestaña, te llega un aviso.
+- ClaudHome ya no limita a 10 minutos las herramientas de tus demás servidores MCP.
+
 ## 0.33.3 — 2026-11-29
 - **Antes de actualizar:** si guardas archivos tuyos en la carpeta del programa (o en la que está a su lado y acaba en `.anterior`), cópialos a otra carpeta. Esta actualización la instala la versión que tienes ahora, que borra la carpeta `.anterior`. Desde esta versión, tus archivos se conservan en cada actualización.
 - Seguridad: abrir un proyecto de otra persona ya no puede ejecutar programas ocultos en su carpeta `.git`. Si el proyecto o sus submódulos los traen, Codex no lo revisa y te dice cuáles son. El git que usa Codex lleva las mismas protecciones, y para eso la revisión necesita Git 2.31 o posterior.

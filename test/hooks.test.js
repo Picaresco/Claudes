@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { HookServer, jsonField, toolInputSummary } = require('../src/main/hooks');
+const { OPINION_TIMEOUT } = require('../src/main/review');
+const { ANSWER_TIMEOUT, GENERATE_TIMEOUT } = require('../src/main/codex');
 const { tempDir, waitFor } = require('./helpers');
 
 test('jsonField lee un valor de un JSON cortado', () => {
@@ -63,7 +65,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   await waitFor(() => events.length === 1);
   assert.deepEqual({ ...events[0], size: null }, {
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
-    toolName: 'Bash', toolInput: { command: 'npm test' }, background: true, size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false,
+    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
     toolUseId: 'tu1', shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».
@@ -110,6 +112,53 @@ test('la respuesta al hook lleva el contexto adicional, y el modo de pruebas blo
   assert.equal(await (await post(urlOf('Stop'), {})).text(), '');
   server.blockPrompts = true;
   assert.equal((await (await post(urlOf('UserPromptSubmit'), { prompt: 'x' })).json()).decision, 'block');
+});
+
+test('se sabe si una herramienta MCP ha pasado a segundo plano y si un aviso es de un agente', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  const text = 'MCP tool "claudhome-codex/segunda_opinion" is still running after 120s. It was moved to the background as task kg5u2vuqf and keeps running; you\'ll receive a notification with the result when it completes.';
+  const call = { tool_name: 'mcp__claudhome-codex__segunda_opinion' };
+  const answer = [{ type: 'text', text: `Segunda opinión de Codex (gpt-6.2-astra, razonamiento high, 63 s):\n\nRevisa esto: ${text}` }];
+  for (const payload of [
+    { ...call, tool_response: [{ type: 'text', text }] },
+    { ...call, tool_response: { content: [{ type: 'text', text }] } },
+    { ...call, tool_response: text },
+    { ...call, tool_response: answer }, // Codex lo cita en su respuesta
+    { tool_name: 'Read', tool_response: text }, // no es una herramienta MCP
+    { tool_name: 'mcp__otro__segunda_opinion', tool_response: text }, // ni de otro servidor
+    { tool_name: 'mcp__claudhome-codex__capturar_pantalla', tool_response: text }, // las capturas no las hace Codex
+    { tool_name: 'mcp__claudhome-codex__generar_imagen', tool_response: text },
+    { ...call, tool_input: { pregunta: 'x'.repeat(200 * 1024) }, tool_response: [{ type: 'text', text }] }, // una pregunta enorme
+    { ...call, agent_id: 'a1' },
+    { tool_name: 'TaskStop', tool_input: { task_id: 'kg5u2vuqf' } },
+  ]) await post(urlOf('PostToolUse'), JSON.stringify(payload));
+  assert.deepEqual(events.map((e) => e.backgroundTask), ['kg5u2vuqf', 'kg5u2vuqf', 'kg5u2vuqf', null, null, null, null, 'kg5u2vuqf', 'kg5u2vuqf', null, null]);
+  assert.deepEqual(events.map((e) => e.fromAgent), [false, false, false, false, false, false, false, false, false, true, false]);
+  assert.deepEqual(events.map((e) => e.stoppedTask), [null, null, null, null, null, null, null, null, null, null, 'kg5u2vuqf']); // Claude la ha parado
+});
+
+test('las tareas terminadas se sacan del aviso entero, aunque la primera respuesta sea larga', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  const one = (id, text) => `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n<result>\n${text}\n</result>\n</task-notification>`;
+  await post(urlOf('UserPromptSubmit'), { prompt: `${one('k1', 'Respuesta larga. '.repeat(600))}\n${one('k2', 'corta')}` });
+  await post(urlOf('UserPromptSubmit'), { prompt: 'hola' });
+  await post(urlOf('PostToolUse'), { tool_name: 'Read', prompt: one('k3', 'x') });
+  assert.ok(events[0].request.length <= 4000);
+  assert.deepEqual(events.map((e) => e.finishedTasks), [['k1', 'k2'], [], []]);
+});
+
+test('Claude Code espera a las herramientas de la app más de lo que pueden tardar, sin tocar los demás servidores', async (t) => {
+  const { server } = await startServer(t);
+  const { timeout } = JSON.parse(fs.readFileSync(server.mcpFile('t1', 'srv'), 'utf8')).mcpServers.srv;
+  // Es el límite total de cada llamada y, además, lo mínimo que espera sin noticias (si no, 5 minutos).
+  for (const limit of [OPINION_TIMEOUT, GENERATE_TIMEOUT]) assert.ok(timeout >= limit + 60000, `${timeout} frente a ${limit}`);
+  assert.equal(OPINION_TIMEOUT, 20 * 60 * 1000);
+  // La crítica de un plan va en un hook: Codex tiene que acabar antes de que caduque.
+  const plan = JSON.parse(fs.readFileSync(server.settingsFile('t1', {}), 'utf8')).hooks.PreToolUse.find((h) => h.matcher === 'ExitPlanMode').hooks[0];
+  assert.ok(ANSWER_TIMEOUT + 60000 < plan.timeout * 1000);
+  // MCP_TOOL_TIMEOUT valdría para todos los servidores del usuario (sin ella, pueden tardar horas).
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.doesNotMatch(main, /extraEnv\.MCP_TOOL_TIMEOUT|MCP_TOOL_TIMEOUT:/);
 });
 
 test('la línea de estado y el MCP llegan a quien los atiende', async (t) => {

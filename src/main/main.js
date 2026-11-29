@@ -285,8 +285,6 @@ async function createPty(o) {
   tab.session = chosen.sessionId;
   if (withMcp) {
     args.push('--mcp-config', hookServer.mcpFile(o.id, CODEX_SERVER));
-    // Una imagen o una segunda opinión pueden tardar más que el límite por defecto de una herramienta.
-    if (!process.env.MCP_TOOL_TIMEOUT) extraEnv.MCP_TOOL_TIMEOUT = String(10 * 60 * 1000);
   }
 
   // Registro de depuración de Claude Code para este arranque.

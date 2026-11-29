@@ -3,7 +3,9 @@ import { codexFlights } from './codex-flight.js';
 import { setCodexReady } from './sp-ignite.js';
 import { api, $ } from './dom.js';
 import { renderCodexLimits } from './limits.js';
-import { renderToolbar } from './render.js';
+import { isBusy } from './model.js';
+import { renderToolbar, renderStatusbar } from './render.js';
+import { codexWait } from './session-events.js';
 import { restartSession } from './sessions.js';
 import { toggleSettings } from './settings.js';
 import { views, toast } from './state.js';
@@ -50,7 +52,10 @@ export function renderCodex(info) {
   renderCodexStatus();
   renderToolbar();
   renderCodexLimits(codexInfo); // detección y uso de Codex, en la barra inferior
-  if (info) codexFlights(codexInfo); // lo que se le pide vuela hasta él, y la respuesta vuelve
+  if (!info) return;
+  codexFlights(codexInfo); // lo que se le pide vuela hasta él, y la respuesta vuelve
+  codexWait.update(codexInfo.jobs || []); // y la pestaña que lo espera no queda libre
+  renderStatusbar(); // para cerrar la app sin preguntar, tampoco puede quedar nada de Codex
 }
 
 // El indicador «Codex» de la barra superior, junto a la rueda: de un vistazo, si hay Codex
@@ -137,7 +142,7 @@ export async function toggleCodex() {
     return;
   }
   // La herramienta se entrega al arrancar Claude: las sesiones ya abiertas no la tienen.
-  const idle = [...views.values()].filter((v) => v.started && !v.codex && !v.closing && ['idle', 'done', 'failed'].includes(v.status));
+  const idle = [...views.values()].filter((v) => v.started && !v.codex && !v.closing && ['idle', 'done', 'failed'].includes(v.status) && !isBusy(v));
   const busy = [...views.values()].filter((v) => v.started && !v.codex && !idle.includes(v)).length;
   if (!idle.length) {
     toast(busy ? 'Imágenes con Codex activadas. Las sesiones que están trabajando lo tendrán cuando las reinicies.' : 'Imágenes con Codex activadas.');

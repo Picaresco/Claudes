@@ -76,6 +76,9 @@ function reviewEffort({ lines = 0, paths = [] } = {}) {
 const planEffort = (plan) => (String(plan || '').length > 2500 ? 'xhigh' : 'high');
 const DEPTHS = { rapida: 'medium', normal: 'high', a_fondo: 'xhigh' };
 const opinionEffort = (scope, depth) => DEPTHS[depth] || (['seguridad', 'plan', 'problema'].includes(scope) ? 'xhigh' : 'high');
+// Lo que se le da a Codex para una segunda opinión. Claude no se queda parado mientras tanto (a los
+// 2 minutos, Claude Code la pasa a segundo plano): solo es para que una colgada no siga siempre.
+const OPINION_TIMEOUT = 20 * 60 * 1000;
 const MAX_SUMMARY = 2000; // caracteres del resumen de Codex que se le pasan a Claude
 const MAX_FINDINGS = 12000; // y de los hallazgos
 const WRAPUP_START = 'Voy a cerrar esta sesión ahora.'; // principio de lo que se escribe al cerrar
@@ -632,10 +635,15 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     const link = linked(signal);
     let result;
     try {
-      result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model: MODEL, effort, signal: link.signal });
+      result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model: MODEL, effort, signal: link.signal, timeout: OPINION_TIMEOUT });
     } finally { onBusy(-1, tabId, ...job); link.done(); }
     send('review:result', tabId, { state: 'opinion-done', ok: result.ok, seconds: result.seconds });
     if (!enabled) throw new Error('El usuario ha apagado el asesoramiento de Codex mientras respondía: no se usa su respuesta.');
+    if (result.timedOut) {
+      const minutes = OPINION_TIMEOUT / 60000;
+      log(`segunda opinión: Codex ha tardado más de ${minutes} minutos y se ha parado`);
+      throw new Error(`Codex ha tardado más de ${minutes} minutos y se ha parado sin dar su opinión. Díselo al usuario. Si sigue haciendo falta, pídesela con una pregunta más concreta, menos archivos o menos profundidad.`);
+    }
     if (result.aborted) throw new Error('La segunda opinión se ha cancelado.');
     if (result.blocked) send('review:result', tabId, { state: 'blocked', op: 'opinion', seconds: result.seconds });
     if (!result.ok) {
@@ -705,4 +713,4 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   };
 }
 
-module.exports = { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, reviewEffort, planEffort, opinionEffort, MODEL, EFFORT, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };
+module.exports = { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, reviewEffort, planEffort, opinionEffort, OPINION_TIMEOUT, MODEL, EFFORT, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };

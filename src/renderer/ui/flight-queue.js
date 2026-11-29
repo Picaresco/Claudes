@@ -10,11 +10,13 @@
 const RECENT = 60 * 1000;
 const keyOf = (job) => `${job.kind}|${job.tabId}|${job.what}|${job.startedAt}`;
 
+// ¿Lo ha pedido Claude con una herramienta? Solo las imágenes y las segundas opiniones: lo demás
+// (las revisiones, las críticas de planes y lo de la propia app) lo pide ClaudHome.
+export const isCall = (job) => !job.background && (job.kind === 'draw' || /^segunda opinión/.test(job.what));
+
 // La línea de la terminal desde la que sale: la de la llamada a la herramienta, si la hay. Claude
 // Code la resume con el nombre del servidor («Calling claudhome-codex…»), sin el de la herramienta.
-export function callOf(job) {
-  return job.kind === 'draw' || /^segunda opinión/.test(job.what) ? /claudhome-codex/ : null;
-}
+export const callOf = (job) => (isCall(job) ? /claudhome-codex/ : null);
 
 // visible(): ¿se ve la ventana? · go(trabajo) y back(trabajo): dibujan la ida y la vuelta.
 export function createFlights({ visible, go, back, now = Date.now }) {
