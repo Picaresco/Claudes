@@ -119,6 +119,18 @@ function setup(t, { enabled = true, reply = null } = {}) {
   return { dir, narrator, sent, asked, logs, last, ev };
 }
 
+test('si el usuario para a Claude, el panel lo dice y deja de trabajar', (t) => {
+  const { last, ev, narrator } = setup(t);
+  narrator.event('t1', { event: 'Interrupted' }); // sin nada en marcha, no dice nada
+  assert.equal((last().entries || []).length, 0);
+  ev('UserPromptSubmit', { request: 'Arregla el cálculo del IVA' });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'u1', narr: { input: { file: 'a.js' } } });
+  assert.ok(last().now);
+  narrator.event('t1', { event: 'Interrupted' });
+  assert.equal(last().now, null);
+  assert.match(JSON.stringify(last().entries), /Lo has parado/);
+});
+
 test('cada paso sale al momento en gris y, a los pocos segundos, Haiku lo cuenta en su lugar', async (t) => {
   const { dir, asked, last, ev } = setup(t);
   ev('UserPromptSubmit', { request: 'Arregla el cálculo del IVA' });

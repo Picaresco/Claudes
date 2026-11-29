@@ -114,7 +114,7 @@ test('la dirección de GitHub se construye de nuevo, sin claves ni nada más', (
 });
 
 test('repoUrl prefiere «origin» y solo da direcciones de GitHub', async () => {
-  const fake = (stdout, err = null) => (_cmd, args, _opts, done) => { assert.deepEqual(args.slice(0, 3), ['-C', 'C:\\p', 'config']); done(err, stdout); };
+  const fake = (stdout, err = null) => async (args, { cwd }) => { assert.deepEqual([cwd, args[0]], ['C:\\p', 'config']); return { ok: !err, stdout }; };
   assert.equal(await repoUrl('C:\\p', { run: fake('remote.mio.url https://github.com/yo/fork\nremote.origin.url git@github.com:org/app.git\n') }), 'https://github.com/org/app');
   assert.equal(await repoUrl('C:\\p', { run: fake('remote.origin.url https://gitlab.com/org/app\nremote.gh.url https://github.com/org/app\n') }), 'https://github.com/org/app');
   assert.equal(await repoUrl('C:\\p', { run: fake('remote.origin.url https://gitlab.com/org/app\n') }), null);

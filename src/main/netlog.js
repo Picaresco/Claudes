@@ -9,12 +9,13 @@
 // Sale del hook PostToolUse: solo cuenta lo que se ha ejecutado de verdad, y el
 // tamaño del aviso da una idea de cuánto recibió Claude. Los secretos de comandos y
 // direcciones (tokens, contraseñas, cabeceras Authorization…) se tapan antes de
-// mostrarlos o guardarlos. Las repeticiones del mismo elemento en pocos minutos se
+// recortarlos, mostrarlos o guardarlos (redact.js). Las repeticiones del mismo elemento en pocos minutos se
 // agrupan con un contador. Cada entrada queda también en <datos>\logs\salidas-<fecha>.log.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { dayStamp, clock } = require('./applog');
+const { redact } = require('./redact');
 // Servidor MCP propio de ClaudHome (Codex: imágenes y segunda opinión).
 const OWN_MCP = 'claudhome-codex';
 
@@ -69,7 +70,7 @@ const NETWORK_COMMAND = /\b(curl|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|ir
 
 function commandTargets(command) {
   const hosts = [];
-  for (const m of String(command).matchAll(/\bhttps?:\/\/([^\s/:'"]+)/gi)) hosts.push(m[1]);
+  for (const m of String(command).matchAll(/\bhttps?:\/\/(?:[^\s/@'"]*@)?([^\s/:'"]+)/gi)) hosts.push(m[1]); // sin el usuario, que puede ser un token
   for (const m of String(command).matchAll(/@([\w.-]+\.[a-z][\w.-]*)/gi)) hosts.push(m[1]);
   for (const m of String(command).matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)) hosts.push(m[1]);
   return hosts;
@@ -82,28 +83,6 @@ function externalTargets(command) {
   if (hosts.length && hosts.every((h) => !isPublicHost(h))) return null; // solo red local (p. ej. ssh a un switch)
   const outside = [...new Set(hosts.filter(isPublicHost))];
   return outside.length ? outside : ['internet'];
-}
-
-// ── Secretos ─────────────────────────────────────────────────────────
-
-// Tapa tokens, contraseñas y credenciales en comandos y direcciones.
-function redact(text) {
-  return String(text || '')
-    // Credenciales en una URL: https://usuario:clave@servidor
-    .replace(/\b([a-z][\w+.-]*:\/\/)[^\s/:@'"]+:[^\s/@'"]+@/gi, '$1****:****@')
-    // Cabeceras Authorization y tokens Bearer/Basic
-    .replace(/(authorization\s*[:=]\s*)(bearer|basic|token|digest)?\s*[^\s'"]+/gi, (_m, head, scheme) => `${head}${scheme ? `${scheme} ` : ''}****`)
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, '$1 ****')
-    // Parámetros de URL con secretos
-    .replace(/([?&](?:access_token|refresh_token|id_token|token|key|api_key|apikey|secret|password|passwd|sig|signature|code|auth)=)[^&\s'"]+/gi, '$1****')
-    // clave=valor, clave: valor o -Clave valor en comandos
-    .replace(/(\b|-{1,2})(password|passwd|pwd|pass|token|secret|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|private[_-]?key|community)(\s*[=:]\s*|\s+)("[^"]*"|'[^']*'|[^\s&'",;]+)/gi, '$1$2$3****')
-    // usuario:clave en -u/--user (curl, wget…), sshpass -p clave, ConvertTo-SecureString "clave"
-    .replace(/(\s(?:-u|--user|--proxy-user)\s+["']?)([^\s:"']+):([^\s"']+)/gi, '$1$2:****')
-    .replace(/\b(sshpass\s+-p\s*)("[^"]*"|'[^']*'|\S+)/gi, '$1****')
-    .replace(/(ConvertTo-SecureString\s+(?:-String\s+)?)("[^"]*"|'[^']*')/gi, '$1"****"')
-    // Claves con prefijos conocidos (Anthropic, OpenAI, GitHub, Slack, AWS)
-    .replace(/\b(sk-ant-[\w-]{10,}|sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xox[abpr]-[\w-]{10,}|AKIA[0-9A-Z]{16})\b/g, '****');
 }
 
 class NetLog {
@@ -228,21 +207,22 @@ class NetLog {
     const tool = ev.toolName;
     const size = ev.size || 0;
     const base = { tabId, size };
+    const clip = (text, max) => redact(text).slice(0, max); // tapar siempre antes de recortar
     if (tool === 'Read' && input.file) {
       const part = input.pages ? `páginas ${input.pages}` : input.offset || input.limit ? `desde la línea ${input.offset || 1}` : '';
       this.record({ ...base, kind: 'archivo', target: input.file, detail: part, dest: 'Anthropic' });
     } else if (tool === 'Grep' && input.pattern) {
-      this.record({ ...base, kind: 'grep', target: `«${input.pattern}»${input.path ? ` en ${input.path}` : ''}`, dest: 'Anthropic' });
+      this.record({ ...base, kind: 'grep', target: `«${clip(input.pattern, 200)}»${input.path ? ` en ${input.path}` : ''}`, dest: 'Anthropic' });
     } else if ((tool === 'Bash' || tool === 'PowerShell') && input.command) {
-      const outside = externalTargets(input.command);
+      const outside = externalTargets(redact(input.command));
       this.record({ ...base, kind: 'comando', target: input.command, detail: tool, dest: outside ? `${outside.join(', ')} y Anthropic` : 'Anthropic', external: Boolean(outside) });
     } else if (tool === 'WebFetch' && input.url) {
       let host = '';
       try { host = new URL(input.url).hostname; } catch { /* sin dominio */ }
       const outside = !host || isPublicHost(host);
-      this.record({ ...base, kind: 'web', target: input.url, detail: input.prompt || '', dest: outside ? `${host || 'internet'} y Anthropic` : 'Anthropic', external: outside });
+      this.record({ ...base, kind: 'web', target: input.url, detail: clip(input.prompt, 200), dest: outside ? `${host || 'internet'} y Anthropic` : 'Anthropic', external: outside });
     } else if (tool === 'WebSearch' && input.query) {
-      this.record({ ...base, kind: 'busqueda', target: input.query, detail: 'La búsqueda la hace Anthropic desde sus servidores', dest: 'Anthropic', external: true });
+      this.record({ ...base, kind: 'busqueda', target: clip(input.query, 300), detail: 'La búsqueda la hace Anthropic desde sus servidores', dest: 'Anthropic', external: true });
     } else if (tool.startsWith('mcp__')) {
       const [, server = '', name = ''] = /^mcp__(.+?)__(.+)$/.exec(tool) || [];
       if (!server) return;
@@ -253,7 +233,7 @@ class NetLog {
       }
       if (server === OWN_MCP) { this.addSize(tabId, size); return; } // el de ClaudHome ya anotó adónde va (OpenAI)
       const host = server.startsWith('claude_ai_') ? 'claude.ai' : this.remoteMcp(this.cwdOf(tabId)).get(server) || null;
-      this.record({ ...base, kind: 'mcp', target: `${server} · ${name}`, detail: input.summary || '', dest: host ? `${host} y Anthropic` : 'Anthropic', external: Boolean(host) });
+      this.record({ ...base, kind: 'mcp', target: `${server} · ${name}`, detail: clip(input.summary, 200), dest: host ? `${host} y Anthropic` : 'Anthropic', external: Boolean(host) });
     }
   }
 }

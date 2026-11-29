@@ -84,3 +84,100 @@ test('sin contexto no hay archivo; un cambio se entrega una sola vez', async (t)
   assert.match(ctx.pendingUpdate('t1').hookSpecificOutput.additionalContext, /ha quitado el contexto/);
   assert.equal(ctx.pendingUpdate('otra'), null); // pestaña desconocida
 });
+
+// Un Word con un solo párrafo.
+const word = (text) => makeZip({ '[Content_Types].xml': '<Types/>', 'word/document.xml': `<w:document><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>` });
+// Lo que Claude leería de cada Word del contexto: { ruta del Word: texto }.
+async function wordTexts(ctx, files) {
+  const { promptFile } = await ctx.prepare('t1', 'Proyecto', { note: '', items: files.map((p) => ({ path: p })) });
+  const prompt = fs.readFileSync(promptFile, 'utf8');
+  return Object.fromEntries([...prompt.matchAll(/^- (.+\.docx) — documento de Word; su texto está en (.+)$/gm)].map((m) => [m[1], fs.readFileSync(m[2], 'utf8')]));
+}
+
+test('dos Word con el mismo nombre en carpetas distintas no se mezclan', async (t) => {
+  const { ctx } = makeContext(t);
+  const docs = tempDir(t);
+  const [a, b] = ['cliente-A', 'cliente-B'].map((name) => path.join(docs, name, 'informe.docx'));
+  for (const [file, text] of [[a, 'Texto del cliente A'], [b, 'Texto del cliente B']]) {
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, word(text));
+  }
+  const texts = await wordTexts(ctx, [a, b]);
+  assert.match(texts[a], /Texto del cliente A/);
+  assert.match(texts[b], /Texto del cliente B/);
+  assert.doesNotMatch(texts[b], /cliente A/);
+  assert.match(texts[b], /cliente-B/); // y dice de qué Word sale
+});
+
+test('lo que se pide para una pestaña se hace en orden: manda lo último, aunque lo anterior tarde más', async (t) => {
+  const { ctx } = makeContext(t);
+  const docs = tempDir(t);
+  const [a, b] = ['uno.docx', 'dos.docx'].map((name) => path.join(docs, name));
+  fs.writeFileSync(a, word('Texto uno'));
+  fs.writeFileSync(b, word('Texto dos'));
+  const slow = path.join(docs, 'lento.txt'); // un documento que tarda en contestar (una carpeta de red)
+  fs.writeFileSync(slow, 'x');
+  let go;
+  let waits = true;
+  const { stat } = fs.promises;
+  t.mock.method(fs.promises, 'stat', async (file, ...rest) => {
+    if (file === slow && waits) await new Promise((resolve) => { go = resolve; });
+    return stat.call(fs.promises, file, ...rest);
+  });
+  const { promptFile } = await ctx.prepare('t1', 'Proyecto', { note: '', items: [{ path: a }] });
+  // Se añaden «uno» y el lento, y enseguida se cambian por «dos».
+  const first = ctx.update('t1', 'Proyecto', { note: 'la de antes', items: [{ path: a }, { path: slow }] });
+  const second = ctx.update('t1', 'Proyecto', { note: 'la de ahora', items: [{ path: b }] });
+  assert.ok((await ctx.prepare('t2', 'Otro', { note: 'x', items: [] })).promptFile); // otra pestaña no espera
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  go();
+  waits = false;
+  await first;
+  const last = await second;
+  assert.ok(last.allow.length > 0);
+  const prompt = fs.readFileSync(promptFile, 'utf8');
+  assert.match(prompt, /la de ahora[\s\S]*dos\.docx/);
+  assert.doesNotMatch(prompt, /la de antes|uno\.docx|lento/);
+  assert.match(ctx.pendingUpdate('t1').hookSpecificOutput.additionalContext, /la de ahora/);
+  // Está el texto de «dos», que Claude va a leer, y ya no el de «uno».
+  assert.match(fs.readFileSync(/dos\.docx — documento de Word; su texto está en (.+)$/m.exec(prompt)[1], 'utf8'), /Texto dos/);
+  assert.deepEqual(fs.readdirSync(path.dirname(promptFile)).filter((name) => /^(uno|dos)/.test(name)).map((name) => name.slice(0, 3)), ['dos']);
+  // Una pestaña que se cierra mientras se prepara no deja nada apuntado ni en el disco.
+  waits = true;
+  const late = ctx.prepare('t3', 'Tres', { note: 'y', items: [{ path: slow }] });
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  const forgotten = ctx.forget('t3');
+  go();
+  const gone = await late;
+  await forgotten;
+  assert.equal(fs.existsSync(gone.promptFile), false);
+  assert.equal(ctx.pendingUpdate('t3'), null);
+});
+
+test('si un Word se sustituye por otro, se lee el nuevo aunque tenga la misma fecha y tamaño o sea más antiguo', async (t) => {
+  const { ctx } = makeContext(t);
+  const file = path.join(tempDir(t), 'informe.docx');
+  const date = new Date('2026-01-10T10:00:00Z');
+  fs.writeFileSync(file, word('version UNO'));
+  fs.utimesSync(file, date, date);
+  assert.match((await wordTexts(ctx, [file]))[file], /version UNO/);
+  fs.writeFileSync(file, word('version DOS')); // mismo tamaño y, al restaurarlo, la misma fecha
+  fs.utimesSync(file, date, date);
+  assert.match((await wordTexts(ctx, [file]))[file], /version DOS/);
+  const older = new Date('2020-01-01T10:00:00Z');
+  fs.writeFileSync(file, word('version antigua'));
+  fs.utimesSync(file, older, older);
+  assert.match((await wordTexts(ctx, [file]))[file], /version antigua/);
+});
+
+test('reabrir una pestaña justo después de cerrarla no se queda sin sus instrucciones', async (t) => {
+  const { ctx } = makeContext(t);
+  for (let i = 0; i < 15; i += 1) {
+    await ctx.prepare('t1', 'Proyecto', { note: `nota ${i}`, items: [] });
+    ctx.forget('t1'); // borra en segundo plano…
+    const again = await ctx.prepare('t1', 'Proyecto', { note: `nota nueva ${i}`, items: [] }); // …y se reabre ya
+    await new Promise((resolve) => { setTimeout(resolve, 15); });
+    assert.ok(fs.existsSync(again.promptFile), `intento ${i}: han desaparecido las instrucciones`);
+    assert.match(fs.readFileSync(again.promptFile, 'utf8'), new RegExp(`nota nueva ${i}`));
+  }
+});

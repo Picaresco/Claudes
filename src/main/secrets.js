@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { findGit, runGit, projectPrograms, readsEnvConfig } = require('./git');
 const { norm } = require('./growth');
 
 const MAX_BYTES = 2 * 1024 * 1024; // un archivo mayor no se escribe a mano
@@ -133,33 +133,12 @@ function insideGitRepo(dir) {
   }
 }
 
-// git, buscado solo en las carpetas absolutas del PATH: nunca en la del proyecto.
-let gitPath;
-function findGit() {
-  if (gitPath !== undefined) return gitPath;
-  const names = process.platform === 'win32' ? ['git.exe'] : ['git'];
-  const dirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter((d) => d && path.isAbsolute(d));
-  gitPath = null;
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      try { if (fs.statSync(candidate).isFile()) { gitPath = candidate; return gitPath; } } catch { /* no está aquí */ }
-    }
-  }
-  return gitPath;
-}
-
 // ¿Lo deja git fuera (.gitignore)? true, false o null si no se sabe (sin git, fuera de un
 // repositorio…). Un archivo ya confirmado no está «fuera», aunque .gitignore lo nombre.
-function isIgnored(full) {
-  const git = findGit();
-  if (!git) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    execFile(git, ['check-ignore', '-q', '--', full], { cwd: path.dirname(full), windowsHide: true, timeout: 5000 }, (err) => {
-      if (!err) resolve(true);
-      else resolve(err.code === 1 ? false : null);
-    });
-  });
+async function isIgnored(full) {
+  const { ok, code } = await runGit(['check-ignore', '-q', '--', full], { cwd: path.dirname(full), timeout: 5000 });
+  if (ok) return true;
+  return code === 1 ? false : null;
 }
 
 
@@ -302,21 +281,28 @@ function splitDiff(text) {
 // git no deja fuera. Devuelve { ok, files }: ok = false si no se ha podido comprobar todo
 // (sin git, demasiado grande, un archivo que no se puede leer…), y files, los que llevan
 // algo con pinta de clave (rutas relativas a la raíz del repositorio).
-// git se lanza sin programas del proyecto: sin diff externos, sin filtros y sin fsmonitor.
-async function reviewInput(cwd, signal = null) {
-  const git = findGit();
-  if (!git) return { ok: false, files: [] };
+// Si el propio proyecto define programas que git ejecutaría al comparar, no se compara: se
+// devuelve cuáles (programs), o cannotCheck si no se ha podido mirar o si el git de Codex iría
+// sin protecciones (readsEnv). Los demás filtros (los del
+// usuario y Git LFS) se aplican: el diff tiene que ser el que verá Codex.
+async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig } = {}) {
+  if (!findGit()) return { ok: false, files: [] };
   const stopped = () => Boolean(signal && signal.aborted);
-  const run = (args, where) => new Promise((resolve) => {
-    if (stopped()) { resolve(null); return; }
-    const config = ['core.fsmonitor=false', 'core.quotepath=off', 'diff.noprefix=false', 'diff.mnemonicPrefix=false', 'diff.relative=false'];
-    execFile(git, [...config.flatMap((c) => ['-c', c]), ...args], { cwd: where, windowsHide: true, timeout: 30000, maxBuffer: MAX_DIFF, encoding: 'utf8', ...(signal ? { signal } : {}) }, (err, stdout) => resolve(err ? null : stdout));
-  });
+  const run = async (args, where) => {
+    if (stopped()) return null;
+    const config = ['core.quotepath=off', 'diff.noprefix=false', 'diff.mnemonicPrefix=false', 'diff.relative=false'];
+    const { ok, stdout } = await runGit(args, { cwd: where, config, timeout: 30000, maxBuffer: MAX_DIFF, signal });
+    return ok ? stdout : null;
+  };
   const cancelled = (files = []) => ({ ok: false, files, aborted: true });
   const top = await run(['rev-parse', '--show-toplevel'], cwd);
   if (stopped()) return cancelled();
   if (top === null) return { ok: false, files: [] };
   const root = path.resolve(top.trim());
+  const own = await projectPrograms(root, { signal });
+  if (stopped()) return cancelled();
+  if (own.found.length) return { ok: false, files: [], programs: own.found };
+  if (!own.ok || !(await readsEnv({ signal }))) return stopped() ? cancelled() : { ok: false, files: [], cannotCheck: true };
   // Lo preparado (frente a lo confirmado) y lo no preparado (frente a lo preparado), por
   // separado: una clave preparada y luego borrada de la copia de trabajo sigue en lo preparado.
   const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'];
@@ -326,9 +312,10 @@ async function reviewInput(cwd, signal = null) {
   const risky = new Set();
   // Lo que git trata como binario puede ser texto en UTF-16 (scripts de PowerShell): se lee
   // la versión preparada (git cat-file, sin filtros) o la de la copia de trabajo.
-  const readBlob = (spec) => new Promise((resolve) => {
-    execFile(git, ['cat-file', 'blob', spec], { cwd: root, windowsHide: true, timeout: 30000, maxBuffer: MAX_BYTES + 1, encoding: 'buffer', ...(signal ? { signal } : {}) }, (err, stdout) => resolve(err ? null : stdout));
-  });
+  const readBlob = async (spec) => {
+    const { ok, stdout } = await runGit(['cat-file', 'blob', spec], { cwd: root, timeout: 30000, maxBuffer: MAX_BYTES + 1, encoding: 'buffer', signal });
+    return ok ? stdout : null;
+  };
   let tracked = 0;
   let lines = 0; // líneas cambiadas (y las de los archivos nuevos)
   const paths = new Set(); // archivos que cambian
@@ -380,4 +367,4 @@ async function reviewInput(cwd, signal = null) {
   return { ok: true, files: [...risky], lines, paths: [...paths] };
 }
 
-module.exports = { Secrets, scanText, maskSecrets, isEnvFile, findGit, splitDiff, reviewInput, decodeText };
+module.exports = { Secrets, scanText, maskSecrets, isEnvFile, splitDiff, reviewInput, decodeText };

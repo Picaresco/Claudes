@@ -17,7 +17,7 @@ test('Store guarda, recupera y aparta un archivo dañado', (t) => {
   assert.deepEqual(new Store(file).get('x'), { a: 1 });
   fs.writeFileSync(file, '{ roto');
   const again = new Store(file);
-  assert.equal(again.get('x', null), null); // empieza de cero…
+  assert.deepEqual(again.get('x', null), { a: 1 }); // lo recupera de la copia buena (estado.test.js)…
   assert.equal(fs.readFileSync(file.replace(/\.json$/, '.corrupt.json'), 'utf8'), '{ roto'); // …sin perder el dañado
 });
 

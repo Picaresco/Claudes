@@ -255,11 +255,12 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
         name: 'codex',
         label: (kind) => `Codex (${model}, razonamiento ${kind === 'full' ? 'medio' : 'bajo'})`,
         dest: 'OpenAI (Codex)',
-        async run(prompt, kind, signal) {
+        async run(prompt, kind, signal, name) {
           if (!(await codex.chatgptLogin())) return { error: 'Codex no tiene la sesión de ChatGPT iniciada.' };
           const cwd = workDir();
           fs.mkdirSync(cwd, { recursive: true });
-          const ask = (m) => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: kind === 'full' ? 'medium' : 'low', signal, timeout: TIMEOUT });
+          const busy = { kind: 'map', icon: 'map', what: 'el mapa del proyecto', name }; // se ve en el indicador de Codex
+          const ask = (m) => codexState.during(busy, () => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: kind === 'full' ? 'medium' : 'low', signal, timeout: TIMEOUT }));
           let result = await ask(model);
           // Una cuenta sin ese modelo: otra vez con el que tenga Codex por defecto.
           if (!result.ok && !result.aborted && /model/i.test(`${result.failure || ''} ${result.log || ''}`)) {
@@ -315,7 +316,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
       log(`Workflow: ${kind === 'full' ? 'dibuja' : 'rehace'} el mapa de ${p.folder} con ${what} (${shown.used.length} archivos, ${Math.round(shown.size / 1024)} KB${shown.masked ? `, ${shown.masked} valores tapados` : ''})`);
       const record = netlog();
       if (record) record.record({ tabId: p.tabId, kind: 'workflow', target: p.folder, detail: `${what} · ${shown.used.length} archivos${shown.masked ? ` · ${shown.masked} valores con pinta de clave tapados` : ''}`, dest: motor.dest, external: true, size: shown.size });
-      const answer = await motor.run(prompt, kind, controller.signal);
+      const answer = await motor.run(prompt, kind, controller.signal, name);
       if (controller.signal.aborted || answer.error === 'cancelado') { p.status = p.map ? 'ready' : 'idle'; return; }
       const map = answer.text ? validate(jsonIn(answer.text), sources, kind === 'refresh' ? p.map : null) : null;
       if (!map) throw new Error(answer.error || 'La respuesta no tiene un mapa que se pueda dibujar.');
@@ -433,6 +434,11 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     p.timer = null;
   }
 
+  // La interfaz se ha caído y no ha podido cerrar los que tenía abiertos.
+  function closeAll() {
+    for (const [folder, p] of projects) { p.open = 0; close(folder); }
+  }
+
   // «Rehacer»: un mapa nuevo desde cero, aunque no haya cambios.
   async function redo(folder) {
     const p = project(folder);
@@ -448,7 +454,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     runner.stop();
   }
 
-  return { open, close, enter, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
+  return { open, close, closeAll, enter, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
 }
 
 module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, loadGuide, GUIDE, SCHEMA };

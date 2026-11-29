@@ -1,7 +1,8 @@
 // ── Vista previa de archivos ─────────────────────────────────────
 // Al pasar el ratón sobre la ruta de un archivo que existe, o sobre el
 // [Image #n] en que Claude Code convierte una imagen pegada, aparece la imagen entera, la
-// primera página o las primeras líneas, sin más datos. Ctrl+clic lo abre.
+// primera página o las primeras líneas, sin más datos. Ctrl+clic lo abre (o, si se podría
+// ejecutar, lo enseña en el Explorador: src/main/open-file.js).
 import { api, $, el } from './dom.js';
 import { sleep } from './state.js';
 import { IMAGE_FILE } from './terminals.js';

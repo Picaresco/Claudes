@@ -13,8 +13,9 @@ const LIMITS_AFTER_JOB = 4000;
 // guarda el interruptor de imágenes · workDir(): carpeta temporal de las imágenes ·
 // netlog(): el «Log», si ya existe.
 function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persist = () => {}, workDir = () => null, netlog = () => null }) {
-  // jobs: [{ kind: 'advise' | 'draw', tabId, what, icon, startedAt }] (icon: con qué se pinta
-  // en la barra superior: 'review', 'plan', 'opinion', 'security' o 'draw').
+  // jobs: [{ kind: 'advise' | 'draw' | 'map', tabId, name, what, icon, background, startedAt }]
+  // (icon: con qué se pinta en la barra superior: 'review', 'plan', 'opinion', 'security', 'draw'
+  // o 'map'; background: lo pide la app por su cuenta, así que se ve su icono pero no vuela nada).
   let state = { installed: false, loggedIn: false, mode: null, enabled: false, jobs: [], checkedAt: 0 };
   const label = (tabId) => (tabs.label ? tabs.label(tabId) : tabId);
 
@@ -27,7 +28,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
     const { installed, loggedIn, mode, enabled, advisor, limits } = state;
     // Para la interfaz: qué hace, para qué proyecto y desde cuándo.
     // tabId: de qué pestaña sale la petición (el vuelo de datos hacia Codex, ui/codex-flight.js).
-    const jobs = state.jobs.map((job) => ({ kind: job.kind, what: job.what, icon: job.icon, tabId: job.tabId, tab: (tabs.get(job.tabId) || {}).name || null, startedAt: job.startedAt }));
+    const jobs = state.jobs.map((job) => ({ kind: job.kind, what: job.what, icon: job.icon, tabId: job.tabId, tab: job.name || (tabs.get(job.tabId) || {}).name || null, background: Boolean(job.background), startedAt: job.startedAt }));
     return {
       installed, loggedIn, mode, enabled, jobs, busy: jobs.length,
       advising: jobs.filter((job) => job.kind === 'advise').length, drawing: jobs.filter((job) => job.kind === 'draw').length,
@@ -41,6 +42,19 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
     if (delta > 0) { state.jobs.push({ kind, tabId, what, icon, startedAt: Date.now() }); return; }
     const at = state.jobs.findIndex((item) => item.kind === kind && item.tabId === tabId && item.what === what);
     if (at >= 0) state.jobs.splice(at, 1);
+  }
+
+  // Codex trabaja para la app, en segundo plano, mientras dura `task` (aunque falle): el mapa del
+  // Workflow o el visto bueno a una idea. what: { kind, icon, what, tabId o name (el proyecto) }.
+  async function during(what, task) {
+    const item = { tabId: null, ...what, background: true, startedAt: Date.now() };
+    state.jobs.push(item);
+    changed();
+    try { return await task(); } finally {
+      state.jobs.splice(state.jobs.indexOf(item), 1);
+      changed();
+      limitsSoon();
+    }
   }
 
   async function refresh() {
@@ -108,7 +122,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   }
 
   // Lo que ocurre cuando Claude llama a la herramienta «generar_imagen».
-  async function drawImage(tabId, args) {
+  async function drawImage(tabId, args, signal = null) {
     const cwd = (tabs.get(tabId) || {}).folder;
     if (!cwd) throw new Error('Esta sesión ya no está abierta en ClaudHome.');
     if (!state.enabled) throw new Error('Las imágenes con Codex están desactivadas en ClaudHome (indicador «Codex» de la barra superior).');
@@ -127,6 +141,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
         file: args.archivo,
         cwd,
         workDir: workDir(),
+        signal,
       });
       log(`Codex: imagen lista en ${Math.round((Date.now() - startedAt) / 1000)} s → ${result.path}`);
       return `Imagen generada con Codex y guardada en: ${result.path}`;
@@ -151,7 +166,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   return {
     get state() { return state; },
     usable, advisorUsable, info, refresh, status, refreshLimits, limitsSoon, start, stop,
-    setEnabled, restore, adviseBusy, drawImage, tools,
+    setEnabled, restore, adviseBusy, during, drawImage, tools,
   };
 }
 

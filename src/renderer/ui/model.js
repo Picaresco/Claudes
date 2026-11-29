@@ -7,12 +7,12 @@
 // (~/.claude/settings.json, como hace /model), y la pestaña sigue ese predeterminado.
 // El autocompactar (85 % de serie) también se aplica al arrancar Claude: va en el mismo reinicio.
 // Si Claude está trabajando, se aplica cuando termine.
-import { MODELS, EFFORT_LEVELS } from './constants.js';
+import { AT_WORK, MODELS, EFFORT_LEVELS } from './constants.js';
 import { api } from './dom.js';
 import { restartSession } from './sessions.js';
 import { views, byId, save, toast } from './state.js';
 
-export const BUSY = ['working', 'reviewing', 'planreview', 'consulting', 'needs', 'starting'];
+export const BUSY = [...AT_WORK, 'starting'];
 export const DEFAULT_COMPACT = 85; // el de todos los proyectos (src/main/project-card.js)
 
 export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;

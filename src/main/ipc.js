@@ -7,13 +7,23 @@ const path = require('path');
 const { checkProject } = require('./optimize');
 const { saveDefaultModel, defaultModel } = require('./claude-config');
 const { repoUrl } = require('./project-card');
+const { openAction, revealTarget, isFolder } = require('./open-file');
+const { trackTitle } = require('./interrupted');
 
 function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits,
-  previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere,
+  previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
 }) {
+  // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
+  const openTarget = (target) => {
+    const how = openAction(target);
+    if (how === 'open') shell.openPath(target);
+    else if (how === 'show') shell.showItemInFolder(target);
+    return how !== null;
+  };
+
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
     home: os.homedir(),
@@ -21,6 +31,8 @@ function registerIpc({
     claudeFound: Boolean(sessions.findClaude()),
     windowsBuild: Number(os.release().split('.')[2]) || 0,
     dev: DEV,
+    crashed: wm.takeCrash(), // la interfaz se cayó y se ha recargado (window.js)
+    stateProblem: store.problem, // no se ha podido leer o guardar el estado (store.js)
     // Minutos sin actividad tras los que se duerme una sesión que no estás viendo.
     sleepMinutes: Number(process.env.CLAUDES_SLEEP_MINUTES) > 0 ? Number(process.env.CLAUDES_SLEEP_MINUTES) : 45,
     // Animación de arranque. Para pruebas: CLAUDES_NO_SPLASH la quita y, desde el código,
@@ -37,21 +49,21 @@ function registerIpc({
 
   ipcMain.handle('pty:create', async (_e, options) => {
     try {
-      return await createPty(options);
+      return await ptys.inOrder(options && options.id, () => createPty(options));
     } catch (err) {
       return { ok: false, error: `No se pudo iniciar: ${err && err.message ? err.message : err}` };
     }
   });
   ipcMain.on('pty:write', (_e, id, data) => ptys.write(id, data));
   ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.resize(id, cols, rows));
-  ipcMain.handle('pty:kill', async (_e, id) => {
+  ipcMain.handle('pty:kill', (_e, id) => ptys.inOrder(id, async () => {
     await ptys.kill(id);
     if (typeof id === 'string' && !id.includes(':')) {
       hookServer.forget(id);
-      contexts.forget(id);
+      await contexts.forget(id);
       tabs.forget(id);
     }
-  });
+  }));
 
   // Registro de depuración: estado, interruptor y acceso a los archivos.
   const debugInfo = () => ({ enabled: logger.enabled, dir: logsDir() });
@@ -96,24 +108,17 @@ function registerIpc({
   ipcMain.handle('workflow:open', (_e, tabId) => workflow.open(optimizeFolder(String(tabId)), String(tabId)));
   ipcMain.on('workflow:close', (_e, tabId) => workflow.close(optimizeFolder(String(tabId))));
   ipcMain.handle('workflow:redo', (_e, tabId) => workflow.redo(optimizeFolder(String(tabId))));
-  // Pulsar una pieza del mapa: su archivo, seleccionado en el Explorador (no se abre con su
-  // programa: en Windows, abrir un .js, .bat o .cmd lo ejecutaría). Solo dentro del proyecto.
+  // Pulsar una pieza del mapa: su archivo (o su carpeta, si ya no está), seleccionado en el
+  // Explorador. Nunca se abre, y solo dentro del proyecto (open-file.js).
   ipcMain.on('workflow:reveal', (_e, tabId, rel) => {
-    const folder = optimizeFolder(String(tabId));
-    if (!folder || typeof rel !== 'string' || !rel.trim() || path.isAbsolute(rel)) return;
-    const root = path.resolve(folder);
-    const full = path.resolve(root, rel.trim());
-    if (full !== root && !full.startsWith(root + path.sep)) return;
-    if (fs.existsSync(full)) shell.showItemInFolder(full);
-    else if (fs.existsSync(path.dirname(full)) && path.dirname(full).startsWith(root)) shell.openPath(path.dirname(full)); // la carpeta, si el archivo ya no está
+    const target = revealTarget(optimizeFolder(String(tabId)), rel);
+    if (target) shell.showItemInFolder(target);
   });
   // Al entrar en un proyecto, el mapa se prepara solo. Si la sesión aún no ha arrancado, vale
   // la carpeta de la pestaña (una carpeta que exista).
-  ipcMain.on('workflow:enter', (_e, tabId, cwd) => {
+  ipcMain.on('workflow:enter', async (_e, tabId, cwd) => {
     let folder = optimizeFolder(String(tabId));
-    if (!folder && typeof cwd === 'string' && path.isAbsolute(cwd)) {
-      try { if (fs.statSync(cwd).isDirectory()) folder = cwd; } catch { /* no existe */ }
-    }
+    if (!folder && typeof cwd === 'string' && path.isAbsolute(cwd) && await isFolder(cwd)) folder = cwd;
     if (folder) workflow.enter(folder, String(tabId));
   });
 
@@ -167,9 +172,7 @@ function registerIpc({
   ipcMain.handle('tab:repo', async (_e, tabId, cwd) => {
     const tab = typeof tabId === 'string' ? tabs.get(tabId) : null;
     let folder = tab && tab.folder;
-    if (!folder && typeof cwd === 'string' && cwd) {
-      try { if (fs.statSync(cwd).isDirectory()) folder = cwd; } catch { /* no existe */ }
-    }
+    if (!folder && typeof cwd === 'string' && cwd && await isFolder(cwd)) folder = cwd;
     return folder ? repoUrl(folder) : null;
   });
   ipcMain.handle('activity:setEnabled', (_e, on) => {
@@ -246,8 +249,9 @@ function registerIpc({
   ipcMain.handle('netlog:get', () => (netlog ? netlog.entries() : []));
   ipcMain.on('netlog:openFile', () => {
     const file = netlog && netlog.todayFile();
-    if (file && fs.existsSync(file)) shell.openPath(file);
-    else { fs.mkdirSync(logsDir(), { recursive: true }); shell.openPath(logsDir()); }
+    if (file && openTarget(file)) return;
+    fs.mkdirSync(logsDir(), { recursive: true });
+    shell.openPath(logsDir());
   });
   ipcMain.handle('context:pick', async (_e, kind) => {
     const folder = kind === 'folder';
@@ -258,9 +262,7 @@ function registerIpc({
     return result.canceled ? [] : result.filePaths;
   });
 
-  ipcMain.handle('fs:isDir', (_e, target) => {
-    try { return typeof target === 'string' && fs.statSync(target).isDirectory(); } catch { return false; }
-  });
+  ipcMain.handle('fs:isDir', (_e, target) => typeof target === 'string' && isFolder(target));
 
   ipcMain.handle('dialog:pickFolder', async (_e, startAt) => {
     const result = await dialog.showOpenDialog(wm.win, {
@@ -304,6 +306,20 @@ function registerIpc({
   ipcMain.on('app:closeNow', () => {
     wm.closeNow();
   });
+  ipcMain.on('app:closeCancelled', () => wm.closeCancelled());
+  // Una tecla que puede haber parado a Claude (Esc, Ctrl+C, la respuesta a un permiso).
+  // El título de la terminal dice si Claude está quieto o trabajando (interrupted.js).
+  ipcMain.on('session:resting', (_e, tabId, resting) => {
+    const tab = tabs.get(String(tabId));
+    if (tab) trackTitle(tab, resting === true);
+  });
+  ipcMain.on('session:maybeInterrupted', (_e, tabId) => {
+    maybeInterrupted(String(tabId)).catch((err) => appLog(`no se ha podido mirar si se ha parado a Claude: ${err.message}`));
+  });
+  ipcMain.on('session:closing', (_e, tabId, on) => {
+    const tab = tabs.get(String(tabId));
+    if (tab) tab.closing = on === true;
+  });
 
   ipcMain.handle('clipboard:read', () => pasteboard.read());
   ipcMain.on('clipboard:write', (_e, text) => {
@@ -318,7 +334,7 @@ function registerIpc({
   ipcMain.on('shell:openPath', (_e, target) => {
     if (typeof target !== 'string') return;
     if (/^https?:\/\//i.test(target)) shell.openExternal(target);
-    else if (fs.existsSync(target)) shell.openPath(target);
+    else openTarget(target);
   });
 }
 

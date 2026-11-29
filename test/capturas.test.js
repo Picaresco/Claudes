@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { resolveTarget, allowRequest, allowCdn, widthsFrom, report, CAPTURE_TOOL } = require('../src/main/capture');
+const vm = require('vm');
+const { resolveTarget, allowRequest, allowCdn, widthsFrom, report, proxyScript, fence, hardenNetwork, removeWebRtc, shownLabel, blockedAs, CAPTURE_TOOL, CDN_HOSTS } = require('../src/main/capture');
 const { createMcp } = require('../src/main/mcp');
 const { tempDir } = require('./helpers');
 
@@ -67,6 +68,59 @@ test('un enlace dentro del proyecto que apunta fuera no sirve para salirse', (t)
   }
   assert.throws(() => resolveTarget('enlace/secreto.html', [dir]), /fuera de la carpeta/);
   assert.equal(allowRequest(pathToFileURL(path.join(dir, 'enlace', 'secreto.html')).href, [dir]), false);
+});
+
+test('lo que suele llevar claves no se captura ni se carga, aunque esté en el proyecto', (t) => {
+  const dir = project(t);
+  const roots = [dir];
+  const make = (rel) => {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, 'x');
+    return full;
+  };
+  const load = (full) => allowRequest(pathToFileURL(full).href, roots);
+  for (const rel of ['.env', '.env.local', 'api/.ENV.production', '.git/config', '.git/COMMIT_EDITMSG', '.ssh/config', '.aws/credentials', '.npmrc', '.netrc', '_netrc',
+    '.git-credentials', '.htpasswd', 'claves/servidor.pem', 'tls.key', 'cert.pfx', 'putty.ppk', 'id_ed25519', 'id_rsa.bak', 'credentials.json', 'secrets.yaml',
+    'mi-secret-prod.json', 'service-account-prod.json', 'terraform.tfstate', 'prod.tfvars']) {
+    assert.equal(load(make(rel)), false, rel);
+  }
+  assert.throws(() => resolveTarget(make('.git/informe.html'), roots), /claves/);
+  assert.throws(() => resolveTarget(make('.env.html'), roots), /claves/);
+  // Las páginas y sus piezas normales siguen funcionando.
+  for (const rel of ['credentials.html', 'secretos.html', 'js/credentials.js', 'css/env.css', 'img/key.png', 'environment.js', '.github/pagina.html', '.claude/worktrees/idea/index.html', 'datos.json', 'key', 'src/ssh/cliente.js']) {
+    assert.equal(load(make(rel)), true, rel);
+  }
+  // Un enlace con otro nombre, o un nombre que Windows entiende de otra manera, no lo cuelan.
+  fs.symlinkSync(path.join(dir, '.git'), path.join(dir, 'fotos'), 'junction');
+  assert.equal(load(path.join(dir, 'fotos', 'config')), false);
+  make('datos/config');
+  fs.symlinkSync(path.join(dir, 'datos'), path.join(dir, '.kube'), 'junction');
+  assert.equal(load(path.join(dir, '.kube', 'config')), false);
+  if (process.platform === 'win32') {
+    const base = pathToFileURL(dir).href;
+    for (const name of ['.env.', '.env%20', '.env::$DATA', '.env:oculto', 'index.html:oculto.css', '.git./config', '.GIT::$INDEX_ALLOCATION/config']) {
+      assert.equal(allowRequest(`${base}/${name}`, roots), false, name);
+    }
+  }
+  // Y si el proyecto entero cuelga de una carpeta así, sus páginas sí se ven.
+  const inner = make('.aws/web/index.html');
+  assert.equal(allowRequest(pathToFileURL(inner).href, [path.dirname(inner)]), true);
+});
+
+test('un servidor de este equipo tampoco puede servir lo que suele llevar claves', (t) => {
+  const roots = [project(t)];
+  for (const rel of ['.env', '.ENV.local', '%2eenv', '.%65nv', '.env%20', '.env.', '.env/', '.env::$DATA', '.env?raw', 'api/.env.production#x', '.git/config', '.git%2Fconfig', '.git%5Cconfig',
+    '%E0%A4%A/.git/HEAD', '@fs/C:/proyecto/.env', '.ssh/id_rsa', '.aws/credentials', '.npmrc', '.htpasswd', 'claves/servidor.pem', 'tls.key', 'cert.pfx', 'id_ed25519', 'prod.tfvars']) {
+    for (const scheme of ['http', 'https', 'ws', 'wss']) assert.equal(allowRequest(`${scheme}://localhost:5173/${rel}`, roots), false, `${scheme} ${rel}`);
+    assert.throws(() => resolveTarget(`localhost:5173/${rel}`, roots), /claves/, rel);
+  }
+  // Los nombres que también son páginas, datos o piezas normales de una web, sí.
+  for (const rel of ['', 'admin/credentials', 'credentials', 'locales/credentials.json', 'api/secrets.json', 'js/credentials.js', 'env', 'environment.js', 'key', 'img/key.png', '.well-known/x.json',
+    'node_modules/.vite/deps/vue.js', '@vite/client', '%E0%A4%A', 'a%20b.css', 'src/ssh/cliente.js', 'buscar?archivo=.env']) {
+    assert.equal(allowRequest(`http://localhost:5173/${rel}`, roots), true, rel);
+    assert.equal(resolveTarget(`http://localhost:5173/${rel}`, roots).url, new URL(`http://localhost:5173/${rel}`).href);
+  }
 });
 
 test('lo que pide la página: del proyecto y de este equipo sí; de internet, no', (t) => {
@@ -151,6 +205,131 @@ test('de CDN públicos conocidos se descargan estilos, fuentes, guiones e imáge
   // Y el texto para Claude lo dice.
   const text = report({ target: { label: 'login.html' }, full: false, blocked: [], cdn: ['cdn.jsdelivr.net'], shots: [{ width: 390, file: 'a.png', overflow: 0, errors: [] }] });
   assert.match(text, /CDN públicos \(cdn\.jsdelivr\.net\)/);
+});
+
+test('la red de la captura: este equipo, los CDN conocidos y nada más', () => {
+  const all = (route) => Object.fromEntries([...CDN_HOSTS].map((host) => [host, route]));
+  const ask = (url, routes = all('DIRECT')) => {
+    const box = vm.createContext({});
+    vm.runInContext(proxyScript(routes), box);
+    return box.FindProxyForURL(url, new URL(url).hostname);
+  };
+  const closed = 'PROXY 127.0.0.1:9';
+  for (const url of ['http://localhost:5173/', 'http://127.0.0.1:8080/x', 'http://[::1]:3000/', 'http://app.localhost/', 'ws://localhost:1/']) assert.equal(ask(url), 'DIRECT', url);
+  for (const host of CDN_HOSTS) assert.equal(ask(`https://${host}/`), 'DIRECT', host);
+  for (const url of ['https://example.com/', 'http://cdn.jsdelivr.net/', 'https://cdn.jsdelivr.net.example.com/', 'https://localhost.example.com/', 'http://10.0.0.1/', 'https://xlocalhost/']) {
+    assert.equal(ask(url), closed, url);
+  }
+  // Con un proxy de empresa, los CDN van por él, y su texto no puede cambiar las reglas.
+  assert.equal(ask('https://unpkg.com/x.js', all('PROXY proxy.empresa:8080; DIRECT')), 'PROXY proxy.empresa:8080; DIRECT');
+  assert.equal(ask('https://example.com/', all('"; } function x() { return "DIRECT')), closed);
+  // Cada uno por el suyo; el que no se sabe, cerrado.
+  const some = { 'unpkg.com': 'PROXY uno:1', 'esm.sh': 'PROXY dos:2' };
+  assert.deepEqual(['unpkg.com', 'esm.sh', 'cdn.jsdelivr.net', 'constructor'].map((host) => ask(`https://${host}/`, some)), ['PROXY uno:1', 'PROXY dos:2', closed, closed]);
+});
+
+// Una sesión de mentira: guarda el proxy que se le pone y contesta con él.
+function fakeSession({ applies = true } = {}) {
+  const ses = { script: null };
+  ses.setProxy = async (config) => { ses.config = config; if (applies) ses.script = Buffer.from(config.pacScript.split('base64,')[1], 'base64').toString(); };
+  ses.resolveProxy = async (url) => {
+    if (!ses.script) throw new Error('la ruta de los CDN no se pregunta aquí');
+    const box = vm.createContext({});
+    vm.runInContext(ses.script, box);
+    return box.FindProxyForURL(url, new URL(url).hostname);
+  };
+  return ses;
+}
+
+test('cada CDN sale por donde diga el equipo; si no se sabe, no se carga (nunca «directo» por si acaso)', async () => {
+  // El equipo (la sesión normal de la app), con un proxy de empresa distinto según el sitio.
+  const system = (extra = {}) => ({
+    resolveProxy: async (url) => {
+      const { hostname } = new URL(url);
+      if (hostname in extra) return extra[hostname]();
+      return `PROXY ${hostname}:8080`;
+    },
+  });
+  const ses = fakeSession();
+  const known = await fence(ses, system({
+    'esm.sh': () => { throw new Error('sin respuesta'); },
+    'unpkg.com': () => new Promise(() => {}), // no contesta nunca
+    'rsms.me': () => '',
+    'code.jquery.com': () => 'DIRECT',
+  }), 50);
+  assert.equal(ses.config.mode, 'pac_script');
+  const closed = 'PROXY 127.0.0.1:9';
+  for (const [host, route] of Object.entries({
+    'example.com': closed, 'cdn.jsdelivr.net': 'PROXY cdn.jsdelivr.net:8080', 'fonts.gstatic.com': 'PROXY fonts.gstatic.com:8080', 'code.jquery.com': 'DIRECT',
+    'esm.sh': closed, 'unpkg.com': closed, 'rsms.me': closed,
+  })) assert.equal(await ses.resolveProxy(`https://${host}/`), route, host);
+  assert.equal(known.size, CDN_HOSTS.size - 3);
+  // Y lo que pida a esos tres se bloquea, para poder avisar.
+  const get = (host) => allowCdn({ url: `https://${host}/x.js`, resourceType: 'script', method: 'GET' }, known);
+  assert.deepEqual(['cdn.jsdelivr.net', 'esm.sh', 'unpkg.com', 'rsms.me', 'example.com'].map(get), [true, false, false, false, false]);
+});
+
+test('si la red no queda cerrada, no se captura', async () => {
+  await assert.rejects(fence(Object.assign(fakeSession({ applies: false }), { resolveProxy: async () => 'DIRECT' }), { resolveProxy: async () => 'DIRECT' }), /No se ha podido cerrar la red/);
+});
+
+test('los ajustes de red de Chromium van antes de que arranque', () => {
+  const switches = [];
+  hardenNetwork({ commandLine: { appendSwitch: (...args) => switches.push(args) } });
+  // Ni consultas anticipadas al DNS ni marcos que arranquen antes de quitarles WebRTC.
+  assert.deepEqual(switches, [['blink-settings', 'dnsPrefetchingEnabled=false'], ['disable-features', 'IsolateSandboxedIframes']]);
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.ok(main.indexOf('hardenNetwork(app)') > 0 && main.indexOf('hardenNetwork(app)') < main.indexOf('app.whenReady()'));
+  assert.equal(main.split("'disable-features'").length, 1, 'el segundo «disable-features» sustituiría a este');
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'capture.js'), 'utf8');
+  assert.match(code, /setWebRTCIPHandlingPolicy\('disable_non_proxied_udp'\)/);
+});
+
+test('WebRTC se quita antes de cargar la página, y los marcos de otro proceso esperan a tenerlo quitado', async () => {
+  const sent = [];
+  let notify = null;
+  let hold = null; // las órdenes a «roto» no contestan
+  const send = async (method, params, sessionId) => {
+    sent.push(`${sessionId || 'página'} ${method}`);
+    if (sessionId === 'roto' && method === 'Page.addScriptToEvaluateOnNewDocument') throw new Error('ya no existe');
+    if (method === 'Target.setAutoAttach') assert.deepEqual([params.autoAttach, params.waitForDebuggerOnStart, params.flatten], [true, true, true]);
+    if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+      const page = vm.createContext({ RTCPeerConnection: 1, webkitRTCPeerConnection: 1 });
+      vm.runInContext(params.source, page);
+      assert.equal(vm.runInContext('typeof RTCPeerConnection + typeof webkitRTCPeerConnection', page), 'undefinedundefined');
+      if (sessionId === 'lento') await new Promise((resolve) => { hold = resolve; });
+    }
+  };
+  await removeWebRtc(send, (fn) => { notify = fn; });
+  assert.deepEqual(sent, ['página Page.enable', 'página Page.addScriptToEvaluateOnNewDocument', 'página Target.setAutoAttach', 'página Page.setPrerenderingAllowed']);
+  sent.length = 0;
+  notify('Otra.cosa', {});
+  notify('Target.attachedToTarget', { sessionId: 'lento' });
+  notify('Target.attachedToTarget', { sessionId: 'roto' });
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.ok(!sent.some((line) => /runIfWaitingForDebugger/.test(line)), 'ninguno sigue sin tenerlo puesto');
+  hold();
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.deepEqual(sent.filter((line) => /lento/.test(line)).slice(-2), ['lento Target.setAutoAttach', 'lento Runtime.runIfWaitingForDebugger']);
+  assert.ok(!sent.includes('roto Runtime.runIfWaitingForDebugger'));
+  // Y si en la página no se puede poner, no se sigue.
+  await assert.rejects(removeWebRtc(async () => { throw new Error('no'); }, () => {}));
+});
+
+test('lo bloqueado se explica: internet por un lado y los archivos por otro', () => {
+  const base = { target: { label: 'a.html' }, full: false, shots: [{ width: 390, file: 'a.png', overflow: 0, errors: [] }] };
+  assert.match(report({ ...base, blocked: ['api.ejemplo.com', 'file:'] }), /pedía a internet \(api\.ejemplo\.com\).*archivos de fuera del proyecto o que pueden llevar claves/);
+  const files = report({ ...base, blocked: ['file:'] });
+  assert.match(files, /archivos de fuera del proyecto/);
+  assert.doesNotMatch(files, /internet/);
+  // Lo que no se deja leer a un servidor de este equipo no es internet.
+  assert.deepEqual(['http://localhost:5173/.env', 'https://api.ejemplo.com/x'].map(blockedAs), ['file:', 'api.ejemplo.com']);
+});
+
+test('en el registro, la dirección capturada va sin parámetros ni contraseñas', () => {
+  assert.equal(shownLabel('http://localhost:5173/citas?token=abc123#x'), 'http://localhost:5173/citas');
+  assert.equal(shownLabel('http://ana:clave@localhost:5173/'), 'http://localhost:5173/');
+  assert.equal(shownLabel('docs\\demo.htm'), 'docs\\demo.htm');
 });
 
 test('la herramienta y la habilidad dicen que el CDN se carga y que se capture la página real', () => {

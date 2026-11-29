@@ -8,8 +8,7 @@
 // instrucciones completas con el hook UserPromptSubmit: así el usuario ve una línea y Claude
 // recibe el método entero. Solo si se ha confirmado con el botón hace poco (arm → consume).
 const fs = require('fs');
-const path = require('path');
-const { execFile } = require('child_process');
+const { findGit, gitNearBash, runGit, projectPrograms } = require('./git');
 const { localStamp } = require('./applog');
 
 // Principio de la petición que escribe la interfaz (OPTIMIZE_PROMPT en ui/constants.js).
@@ -17,40 +16,27 @@ const OPTIMIZE_START = 'Optimiza este proyecto';
 const ARM_MS = 2 * 60 * 1000; // la confirmación vale para la siguiente petición de esa pestaña, si llega a tiempo
 const GIT_MS = 8000;
 
-// git, aunque no esté en el PATH de la app (la instalación de Git for Windows lo deja junto a
-// su bash).
-function gitExe(gitBash) {
-  if (gitBash) {
-    const near = path.join(path.dirname(path.dirname(gitBash)), 'cmd', 'git.exe');
-    if (fs.existsSync(near)) return near;
-  }
-  return 'git';
-}
-function runGit(exe, args, cwd) {
-  return new Promise((resolve) => {
-    execFile(exe, args, { cwd, timeout: GIT_MS, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      resolve({ ok: !err, out: String(stdout || ''), missing: Boolean(err && err.code === 'ENOENT') });
-    });
-  });
-}
-
 // Cómo está el proyecto antes de empezar: { ok, git, dirty, branch } o { ok: false, error }.
 async function checkProject(folder, { gitBash = null } = {}) {
   let isDir = false;
   try { isDir = Boolean(folder) && fs.statSync(folder).isDirectory(); } catch { /* no existe */ }
   if (!isDir) return { ok: false, error: 'La carpeta de este proyecto ya no existe.' };
-  const exe = gitExe(gitBash);
-  const inside = await runGit(exe, ['rev-parse', '--is-inside-work-tree'], folder);
+  // Junto a su bash o en el PATH; nunca un «git» que haya en la carpeta del proyecto (git.js).
+  const options = { cwd: folder, exe: gitNearBash(gitBash) || findGit(), timeout: GIT_MS };
+  const inside = await runGit(['rev-parse', '--is-inside-work-tree'], options);
   if (inside.missing) {
     return { ok: false, error: 'Optimiza necesita git para trabajar en una rama aparte y que puedas deshacerlo todo. Instala Git for Windows (git-scm.com) y vuelve a pulsarlo.' };
   }
-  if (!inside.ok || inside.out.trim() !== 'true') return { ok: true, git: false, dirty: false, branch: null };
+  if (!inside.ok || inside.stdout.trim() !== 'true') return { ok: true, git: false, dirty: false, branch: null };
+  // Si el proyecto define programas que git ejecutaría al comparar, no se mira si hay cambios: se
+  // da por hecho que los hay (Claude los guarda en un primer commit, así que no se pierde nada).
+  const own = await projectPrograms(folder, { exe: options.exe, timeout: GIT_MS });
   const [status, head] = await Promise.all([
-    runGit(exe, ['status', '--porcelain'], folder),
-    runGit(exe, ['rev-parse', '--abbrev-ref', 'HEAD'], folder),
+    own.ok && !own.found.length ? runGit(['status', '--porcelain'], options) : { ok: false },
+    runGit(['rev-parse', '--abbrev-ref', 'HEAD'], options),
   ]);
-  const branch = head.ok ? head.out.trim() : '';
-  return { ok: true, git: true, dirty: status.ok ? status.out.trim() !== '' : true, branch: branch && branch !== 'HEAD' ? branch : null };
+  const branch = head.ok ? head.stdout.trim() : '';
+  return { ok: true, git: true, dirty: status.ok ? status.stdout.trim() !== '' : true, branch: branch && branch !== 'HEAD' ? branch : null };
 }
 
 // Las instrucciones para Claude. git/dirty/branch: cómo estaba el proyecto al confirmar.

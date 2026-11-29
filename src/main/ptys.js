@@ -1,8 +1,25 @@
-// Procesos de terminal de las pestañas (la sesión de Claude y la terminal extra).
-//
+// Procesos de terminal de las pestañas (la sesión de Claude y la terminal extra). Nunca hay dos
+// a la vez en la misma: dos Claude escribirían en la misma conversación.
+const path = require('path');
+const { execFile } = require('child_process');
+const { createOrder } = require('./in-order');
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+// Termina un proceso que no ha hecho caso, con todo lo que haya abierto.
+function forceKill(pid) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') { try { process.kill(pid, 'SIGKILL'); } catch { /* ya no está */ } resolve(); return; }
+    execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(pid), '/t', '/f'], { windowsHide: true, timeout: 10000 }, () => resolve());
+  });
+}
+
 // pty es node-pty; send(canal, …) avisa a la interfaz; log(texto) anota en el registro
-// de la app; label(id) da el nombre de la pestaña para ese registro.
-function createPtys({ pty, send, log, label }) {
+// de la app; label(id) da el nombre de la pestaña para ese registro. wait: lo que se espera a
+// que salga un proceso (ms); alive(pid) y force(pid), para las pruebas.
+function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, force = forceKill }) {
   const ptys = new Map(); // id → { proc, killed, waiters, buffer, timer }
   // El tamaño que pide la interfaz mientras el proceso aún no existe o se está cerrando (al abrir
   // una pestaña, la app tarda un poco en lanzarlo y la terminal puede cambiar de ancho entretanto,
@@ -10,7 +27,10 @@ function createPtys({ pty, send, log, label }) {
   // creería que la terminal es más ancha (o más estrecha) de lo que es y su texto saldría montado.
   const pending = new Map(); // id → { cols, rows }
 
+  const inOrder = createOrder(); // abrir una pestaña, cerrarla u olvidarla tarda: en orden
+
   function spawn(id, file, args, options) {
+    if (ptys.has(id)) throw new Error('la sesión anterior todavía se está cerrando; vuelve a intentarlo en unos segundos');
     const size = pending.get(id) || options;
     pending.delete(id);
     const proc = pty.spawn(file, args, {
@@ -46,18 +66,37 @@ function createPtys({ pty, send, log, label }) {
     return entry;
   }
 
-  // Termina un proceso y espera a que haya salido (o a un máximo de 2 s).
-  function kill(id) {
+  // Termina un proceso y espera a que haya salido; si no sale, se fuerza. Devuelve si ya no está.
+  async function kill(id) {
     const entry = ptys.get(id);
-    if (!entry) return Promise.resolve();
+    if (!entry) return true;
     entry.killed = true;
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      entry.waiters.push(() => { clearTimeout(timer); resolve(); });
-      try { entry.proc.kill(); } catch { clearTimeout(timer); resolve(); }
-    });
+    const gone = new Promise((resolve) => { entry.waiters.push(() => resolve(true)); });
+    const leaves = async () => {
+      let timer;
+      const left = await Promise.race([gone, new Promise((resolve) => { timer = setTimeout(resolve, wait, false); })]);
+      clearTimeout(timer);
+      return left || !alive(entry.proc.pid); // a veces sale sin avisar
+    };
+    try { entry.proc.kill(); } catch { /* ya había salido */ }
+    let left = await leaves();
+    if (!left) {
+      log(`el proceso de ${label(id)} no sale: se fuerza su cierre`);
+      await force(entry.proc.pid);
+      left = await leaves();
+    }
+    if (!left) log(`el proceso de ${label(id)} sigue sin salir`);
+    else if (ptys.get(id) === entry) ptys.delete(id);
+    return left;
   }
 
+  // Cierra todas, también las que se estén abriendo, y espera a que salgan; lo que se pida
+  // después para cada una, detrás.
+  function closeAll() {
+    return Promise.all([...new Set([...ptys.keys(), ...inOrder.ids()])].map((id) => inOrder(id, () => kill(id))));
+  }
+
+  // Al cerrar la app: sin esperar.
   function killAll() {
     for (const entry of ptys.values()) {
       entry.killed = true;
@@ -84,7 +123,7 @@ function createPtys({ pty, send, log, label }) {
     try { entry.proc.resize(cols | 0, rows | 0); } catch { /* el proceso acaba de salir */ }
   }
 
-  return { spawn, kill, killAll, write, resize, has: (id) => ptys.has(id) };
+  return { inOrder, spawn, kill, closeAll, killAll, write, resize, has: (id) => ptys.has(id) };
 }
 
 module.exports = { createPtys };

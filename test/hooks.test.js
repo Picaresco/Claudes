@@ -17,7 +17,7 @@ test('toolInputSummary se queda con lo que necesita el registro', () => {
   assert.deepEqual(toolInputSummary('Read', { file_path: 'a.txt', offset: 5 }), { file: 'a.txt', pages: '', offset: 5, limit: null });
   assert.deepEqual(toolInputSummary('Bash', { command: 'ls', run_in_background: true }), { command: 'ls' });
   assert.deepEqual(toolInputSummary('WebSearch', { query: 'x' }), { query: 'x' });
-  assert.equal(toolInputSummary('mcp__s__t', { a: 'b'.repeat(500) }).summary.length, 200);
+  assert.equal(toolInputSummary('mcp__s__t', { a: 'b'.repeat(20000) }).summary.length, 8000); // netlog.js tapa las claves y recorta
   assert.deepEqual(toolInputSummary('Edit', { file_path: 'a.js', old_string: 'x' }), { file: 'a.js' }); // de lo editado, solo el archivo
   assert.equal(toolInputSummary('TodoWrite', { todos: [] }), null);
   assert.equal(toolInputSummary('Read', null), null);
@@ -42,6 +42,17 @@ test('el archivo de ajustes lleva los hooks y los ajustes extra', async (t) => {
   }
 });
 
+test('la petición de cierre se reconoce aunque vaya detrás de un mensaje muy largo', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  const close = 'Voy a cerrar esta sesión ahora. No continúes con la tarea…';
+  const prompts = [`${'lo que tenía a medias '.repeat(1000)}${close}`, close, 'Voy a cerrar la ventana', ''];
+  for (const prompt of prompts) await post(urlOf('UserPromptSubmit'), { session_id: 's1', prompt });
+  await post(urlOf('PostToolUse'), { session_id: 's1', tool_name: 'Read', prompt: close }); // otro aviso, no
+  await waitFor(() => events.length === 5);
+  assert.deepEqual(events.map((e) => e.wrapUp), [true, true, false, false, false]);
+  assert.ok(!events[0].request.includes('Voy a cerrar')); // lo recortado no llega a ella
+});
+
 test('un aviso de hook llega con lo que interesa y sin token no se atiende', async (t) => {
   const { events, urlOf, post, server } = await startServer(t);
   const res = await post(urlOf('PostToolUse'), {
@@ -52,7 +63,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   await waitFor(() => events.length === 1);
   assert.deepEqual({ ...events[0], size: null }, {
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
-    toolName: 'Bash', toolInput: { command: 'npm test' }, background: true, size: null, prompt: null, request: null, plan: null, planTooBig: false, cwd: null, stopHookActive: false,
+    toolName: 'Bash', toolInput: { command: 'npm test' }, background: true, size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
     toolUseId: 'tu1', shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».

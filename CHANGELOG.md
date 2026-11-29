@@ -4,6 +4,27 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.33.3 — 2026-11-29
+- **Antes de actualizar:** si guardas archivos tuyos en la carpeta del programa (o en la que está a su lado y acaba en `.anterior`), cópialos a otra carpeta. Esta actualización la instala la versión que tienes ahora, que borra la carpeta `.anterior`. Desde esta versión, tus archivos se conservan en cada actualización.
+- Seguridad: abrir un proyecto de otra persona ya no puede ejecutar programas ocultos en su carpeta `.git`. Si el proyecto o sus submódulos los traen, Codex no lo revisa y te dice cuáles son. El git que usa Codex lleva las mismas protecciones, y para eso la revisión necesita Git 2.31 o posterior.
+- Seguridad: al pulsar una ruta o un enlace a un archivo, ClaudHome solo abre lo que no puede ejecutar nada (documentos, imágenes, páginas, texto…). Lo demás, también los documentos que pueden llevar macros (`.doc`, `.xls`, `.odt`…), te lo enseña en su carpeta, y tú decides.
+- Seguridad: las capturas de pantalla ya no pueden leer archivos con claves (`.env`, `.git`, `*.pem`…), tampoco a través de un servidor de tu equipo, y la página capturada ya no puede enviar datos a internet por vías que el filtro no veía.
+- Seguridad: la primera foto del git automático de SuperPowers solo incluye archivos revisados uno a uno. Si algo no cuadra, no se guarda nada.
+- La animación de Codex ya no se pierde. Si otra ventana tapa ClaudHome, la petición vuela al volver, si Codex sigue con ella, y la respuesta también, si llegó hace menos de un minuto. El paquete vuelve a salir de la línea de la llamada («Calling claudhome-codex…»).
+- El indicador de Codex enseña siempre lo que hace: la lista cuando critica un plan (salía el bocadillo si se lo pedía Claude) y, por primera vez, un icono cuando hace el mapa del «Workflow» y el bocadillo cuando da su visto bueno a una idea.
+- El «Log» tapa muchas más claves (nombres como `DB_PASSWORD`, datos en JSON, `mysql -p…`, `docker login -p…`, claves de más servicios) y ya no deja ver un trozo de las que quedaban cortadas. Los registros viejos se borran también con la app abierta.
+- Tus pestañas, notas y recientes ya no se pierden si `state.json` falta, se daña o está ocupado: ClaudHome recupera la última copia, nunca guarda encima de un archivo que no ha podido leer y te avisa.
+- Si Claude no consigue retomar una conversación, la pestaña ya no pasa a otra: `Intro` lo vuelve a intentar y `N` empieza una nueva, sin perder la anterior.
+- Al parar a Claude con `Esc`, aunque aún no haya empezado a responder, la pestaña y «Actividad» dejan de decir que está trabajando. Si Codex estaba revisando a la vez, también se para. Tampoco se quedan en «revisando» cuando Codex ya no va a revisar.
+- «Guardar estado y cerrar» ya no da por bueno un resumen que ha fallado, que has parado con `Esc` o que Claude no ha terminado porque se ha cerrado: te pregunta qué hacer.
+- Ya no puede haber dos Claude a la vez en la misma pestaña, aunque se crucen dos reinicios.
+- El mapa «Workflow» ya no congela la app en proyectos grandes o en carpetas de red lentas.
+- Contexto: dos documentos de Word con el mismo nombre ya no se mezclan y, si cambias uno, Claude recibe la versión nueva. Si haces varios cambios seguidos, vale siempre el último.
+- Si ClaudHome no puede arrancar, te dice por qué en lugar de quedarse abierto sin ventana. Si falla su ventana, se recarga sola y las sesiones retoman su conversación.
+- Al cerrar ClaudHome o cancelar una imagen, Codex deja de trabajar en ella.
+- Arreglados el espacio que faltaba entre el modelo y el esfuerzo y tres botones demasiado pequeños.
+- El README explica el aviso de Windows al instalar, cómo desinstalar y qué se envía y a quién.
+
 ## 0.33.2 — 2026-11-28
 - «Crear git aquí»: si una pestaña se abre con SuperPowers ya encendido en una carpeta sin git, la ventanita de SuperPowers lo avisa con un botón que crea el git local al momento, sin reiniciar la sesión ni tener que apagarlo y volver a encenderlo. Al crearlo sale el gas verde de Codex y el botón se queda en brasas. Solo aparece cuando hace falta: con git en la carpeta, sin Codex o con SuperPowers apagado, no está.
 - Mientras Claude trabaja, «Crear git aquí» espera a que termine, para que la foto de partida no se lleve sus cambios a medias.

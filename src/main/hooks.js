@@ -5,6 +5,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+const { WRAPUP_START } = require('./review');
 
 // SessionStart no admite hooks HTTP, así que el identificador de la
 // conversación se toma de los demás eventos, que también lo llevan.
@@ -42,7 +43,10 @@ const EDIT_TOOL_NAMES = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 const PATH_OVERLAP = 6 * 32768 + 64;
 
 // De la entrada de una herramienta, solo lo que necesita el registro («Log»,
-// netlog.js): el archivo, la dirección, la búsqueda, el comando o un resumen del MCP.
+// netlog.js): el archivo, la dirección, la búsqueda, el comando o un resumen del MCP. Con
+// margen de sobra: netlog.js tapa las claves y después recorta (de una clave cortada ya no se
+// sabe que lo era).
+const RAW_INPUT = 8000;
 function toolInputSummary(tool, input) {
   if (typeof tool !== 'string' || !input || typeof input !== 'object') return null;
   const text = (v, max) => String(v === undefined || v === null ? '' : v).slice(0, max);
@@ -50,14 +54,14 @@ function toolInputSummary(tool, input) {
   // De lo que edita Claude solo interesa qué archivo es (aviso de archivos que crecen,
   // growth.js). La ruta va entera: se usa para leer el archivo, no solo para mostrarla.
   if (EDIT_TOOL_NAMES.includes(tool)) return { file: text(input.file_path || input.notebook_path, 32768) };
-  if (tool === 'Grep') return { pattern: text(input.pattern, 200), path: text(input.path, 600) };
-  if (tool === 'WebFetch') return { url: text(input.url, 1000), prompt: text(input.prompt, 200) };
-  if (tool === 'WebSearch') return { query: text(input.query, 300) };
-  if (tool === 'Bash' || tool === 'PowerShell') return { command: text(input.command, 1000) };
+  if (tool === 'Grep') return { pattern: text(input.pattern, RAW_INPUT), path: text(input.path, 600) };
+  if (tool === 'WebFetch') return { url: text(input.url, RAW_INPUT), prompt: text(input.prompt, RAW_INPUT) };
+  if (tool === 'WebSearch') return { query: text(input.query, RAW_INPUT) };
+  if (tool === 'Bash' || tool === 'PowerShell') return { command: text(input.command, RAW_INPUT) };
   if (tool.startsWith('mcp__')) {
     let summary = '';
     try { summary = JSON.stringify(input); } catch { /* sin resumen */ }
-    return { summary: summary.slice(0, 200) };
+    return { summary: summary.slice(0, RAW_INPUT) };
   }
   return null;
 }
@@ -211,8 +215,9 @@ class HookServer {
   }
 
   start() {
-    // Los archivos de una ejecución anterior apuntan a un puerto que ya no existe.
-    fs.rmSync(this.dir, { recursive: true, force: true });
+    // Los archivos de una ejecución anterior apuntan a un puerto que ya no existe. Si alguno
+    // está ocupado, se deja: el de cada pestaña se escribe otra vez al abrirla.
+    try { fs.rmSync(this.dir, { recursive: true, force: true }); } catch { /* en uso */ }
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => this.handle(req, res));
       this.server.once('error', reject);
@@ -387,6 +392,8 @@ class HookServer {
         prompt: typeof payload.prompt === 'string' ? payload.prompt.slice(0, 80) : null,
         // El mensaje entero (hasta 4 000 caracteres), para la crítica de un plan.
         request: eventName === 'UserPromptSubmit' && typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4000) : null,
+        // ¿Es la petición de «Guardar estado y cerrar»? Se mira entero: va detrás de lo que hubiera en el cuadro.
+        wrapUp: eventName === 'UserPromptSubmit' && typeof payload.prompt === 'string' && payload.prompt.includes(WRAPUP_START),
         // El plan que presenta Claude (solo en PlanReview).
         // Si no cabe entero, no se manda a medias: se marca como demasiado grande.
         plan: rawPlan !== null && rawPlan.length <= PLAN_MAX ? rawPlan : null,

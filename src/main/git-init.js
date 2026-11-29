@@ -8,22 +8,29 @@
 //   sincronizadas con OneDrive; tampoco si git no puede decir si ya es un repositorio
 //   (permisos, propietario dudoso…), si dentro hay otro repositorio o si la foto sería muy
 //   grande (más de 5 000 archivos o 200 MB).
-// - Lo pesado y lo que suele llevar claves (node_modules, .env, *.pem…) se deja fuera en
-//   .git/info/exclude: no se crea ningún .gitignore en el proyecto. Los archivos en los que
-//   secrets.js ve algo con pinta de clave también se dejan fuera: no entran en la foto.
-// - git va aislado: sin hooks, sin plantilla, sin variables GIT_* heredadas y con la identidad
-//   ClaudHome solo para ese commit. Si algo falla, se borra el .git creado (solo si lleva la
-//   marca de ClaudHome) y se dice por qué.
+// - Los archivos se eligen aquí, uno a uno: fuera lo pesado y lo que suele llevar claves
+//   (node_modules, .env, *.pem…), los que llevan algo con pinta de clave (secrets.js) y los que no
+//   se pueden revisar (textos de más de 2 MB o que no se dejan leer). También se apuntan en
+//   .git/info/exclude para que no salgan como nuevos (no se crea ningún .gitignore en el
+//   proyecto), pero eso no basta: un «!» en el .gitignore del proyecto manda más.
+// - Lo que se guarda es exactamente lo revisado: se comprueba la lista de lo preparado y el
+//   contenido que git tiene dentro (un editor puede cambiar un archivo mientras tanto). Si algo
+//   no cuadra, no se guarda nada. Y si alguien hace un commit a la vez, se respeta.
+// - git va como siempre en la app (git.js) y además sin plantilla y con la identidad ClaudHome
+//   solo para ese commit. Si algo falla, se borra el .git creado (solo si lleva la marca de
+//   ClaudHome), con todo lo que tuviera dentro, y se dice por qué.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { findGit, scanText, decodeText } = require('./secrets');
+const { findGit, runGit } = require('./git');
+const { scanText, decodeText } = require('./secrets');
 const { repoRoot } = require('./review');
 
 const MAX_FILES = 5000;
 const MAX_TOTAL = 200 * 1024 * 1024;
-const MAX_SCAN = 2 * 1024 * 1024; // un texto mayor no se mira (no es una configuración a mano)
+const MAX_SCAN = 2 * 1024 * 1024; // un texto mayor no se revisa, así que tampoco entra
+const MAX_BATCH = 16 * 1024 * 1024; // lo que se lee de una vez al comprobar lo guardado
 const MARK = 'claudhome-init'; // dentro de .git: lo ha creado ClaudHome (solo entonces se borra)
 const MESSAGE = 'ClaudHome: punto de partida para que Codex revise los cambios';
 // Fuera de la foto: lo pesado que se regenera y lo que suele llevar claves.
@@ -32,6 +39,16 @@ const EXCLUDE = [
   '*.log', '.env', '.env.*', '*.pem', '*.key', '*.pfx', '*.p12', '.npmrc', '.pypirc', '.netrc', '.ssh/', '.aws/',
   'credentials*.json', 'service-account*.json', '.DS_Store', 'Thumbs.db', 'desktop.ini',
 ];
+
+// Lo mismo que EXCLUDE, para mirarlo aquí: una carpeta de la ruta o el nombre del archivo.
+const OUT_DIRS = new Set(EXCLUDE.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1).toLowerCase()));
+const OUT_NAMES = EXCLUDE.filter((p) => !p.endsWith('/'))
+  .map((p) => new RegExp(`^${p.replace(/[.+^$()|[\]{}\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
+function leftOut(rel) {
+  const parts = rel.split('/');
+  const name = parts.pop();
+  return parts.some((dir) => OUT_DIRS.has(dir.toLowerCase())) || OUT_NAMES.some((re) => re.test(name));
+}
 
 const win = process.platform === 'win32';
 const same = (a, b) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
@@ -59,22 +76,6 @@ function unsuitable(dir, env = process.env, home = os.homedir()) {
   return null;
 }
 
-// Entorno de git: sin GIT_* heredadas (un GIT_DIR o GIT_WORK_TREE lo mandaría a otra parte),
-// sin preguntar nada y sin buscar programas en la carpeta del proyecto.
-function gitEnv() {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^GIT_/i.test(key)) delete env[key];
-  return { ...env, GIT_TERMINAL_PROMPT: '0', NoDefaultCurrentDirectoryInExePath: '1' };
-}
-
-function runner(git, cwd, hooksDir) {
-  const config = ['core.fsmonitor=false', `core.hooksPath=${hooksDir}`, 'commit.gpgsign=false', 'core.quotepath=off', 'init.defaultBranch=main'];
-  return (args, timeout = 30000) => new Promise((resolve) => {
-    execFile(git, [...config.flatMap((c) => ['-c', c]), ...args], { cwd, env: gitEnv(), windowsHide: true, timeout, maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' },
-      (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout || ''), stderr: String(stderr || '') }));
-  });
-}
-
 // Unidades de Windows conectadas a carpetas de red («net use»): 'Z:' …
 function networkDrives() {
   if (!win) return Promise.resolve([]);
@@ -87,29 +88,89 @@ function networkDrives() {
 // Un patrón de .git/info/exclude que nombra exactamente ese archivo (desde la raíz).
 const literal = (rel) => `/${rel.replace(/\\/g, '/').replace(/[*?[\]!#\\ ]/g, (c) => `\\${c}`)}`;
 
-// ¿Lleva algo con pinta de clave? Los binarios y los textos enormes no se miran.
-async function risky(full, rel) {
+const HEAD = 8192; // lo que se lee de un archivo demasiado grande, para saber si es binario
+const isBinary = (buf) => buf.length > 0 && decodeText(buf) === null;
+const hasKey = (buf, rel) => { const text = decodeText(buf); return text !== null && scanText(text, rel).length > 0; };
+
+// Un archivo antes de elegirlo: { state: 'ok' | 'secret' | 'unchecked', size }. Un enlace solo
+// guarda a dónde apunta. De uno muy grande solo se lee el principio: si es binario, entra.
+async function inspect(full, rel) {
   try {
     const st = await fs.promises.lstat(full);
-    if (!st.isFile() || st.size > MAX_SCAN) return false;
-    const text = decodeText(await fs.promises.readFile(full));
-    return text !== null && scanText(text, rel).length > 0;
-  } catch { return false; }
+    if (st.isSymbolicLink()) return { state: 'ok', size: 0 };
+    if (!st.isFile()) return { state: 'unchecked', size: 0 };
+    if (st.size <= MAX_SCAN) return { state: hasKey(await fs.promises.readFile(full), rel) ? 'secret' : 'ok', size: st.size };
+    const handle = await fs.promises.open(full, 'r');
+    try {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD), 0, HEAD, 0);
+      return { state: isBinary(buffer.subarray(0, bytesRead)) ? 'ok' : 'unchecked', size: st.size };
+    } finally { await handle.close(); }
+  } catch { return { state: 'unchecked', size: 0 }; }
+}
+
+// Comprueba lo que hay dentro del árbol ya guardado: exactamente los archivos elegidos (chosen) y
+// ninguno con claves ni demasiado grande para revisarlo (los binarios, sí). Devuelve null si
+// está bien, o qué no cuadra.
+async function checkTree(git, tree, chosen) {
+  const listed = await git(['ls-tree', '-r', '-z', tree]);
+  if (!listed.ok) return 'git no ha podido listar lo preparado';
+  const entries = listed.stdout.split('\0').filter(Boolean).map((line) => {
+    const tab = line.indexOf('\t');
+    const [mode, type, sha] = line.slice(0, tab).split(' ');
+    return { mode, type, sha, rel: line.slice(tab + 1) };
+  });
+  if (entries.length !== chosen.size || entries.some((e) => e.type !== 'blob' || !chosen.has(e.rel))) {
+    return 'lo preparado no coincide con los archivos elegidos';
+  }
+  if (!entries.length) return null;
+  const sizes = await git(['cat-file', '--batch-check=%(objectsize)'], { input: entries.map((e) => `${e.sha}\n`).join('') });
+  const lengths = sizes.stdout.trim().split('\n').map(Number);
+  if (!sizes.ok || lengths.length !== entries.length || lengths.some((n) => !Number.isFinite(n))) return 'git no ha podido leer lo preparado';
+  let batch = [];
+  let total = 0;
+  const review = async () => {
+    const out = await git(['cat-file', '--batch'], { input: batch.map((e) => `${e.sha}\n`).join(''), encoding: 'buffer', maxBuffer: MAX_BATCH * 2 });
+    if (!out.ok) return 'git no ha podido leer lo preparado';
+    let at = 0;
+    for (const entry of batch) {
+      const start = out.stdout.indexOf(10, at) + 1; // «<sha> blob <tamaño>\n», el contenido y otro «\n»
+      if (!start || out.stdout.subarray(at, start - 1).toString() !== `${entry.sha} blob ${entry.length}`) return 'git no ha podido leer lo preparado';
+      if (hasKey(out.stdout.subarray(start, start + entry.length), entry.rel)) return `${entry.rel} ha cambiado mientras se preparaba y ahora parece llevar una clave`;
+      at = start + entry.length + 1;
+    }
+    batch = [];
+    total = 0;
+    return null;
+  };
+  for (const [i, entry] of entries.entries()) {
+    const length = lengths[i];
+    if (length > MAX_SCAN) {
+      // Lo que git tiene dentro, no el archivo que se miró antes: se corta tras el principio.
+      const head = await git(['cat-file', 'blob', entry.sha], { encoding: 'buffer', maxBuffer: HEAD });
+      if (isBinary(head.stdout.subarray(0, HEAD))) continue;
+      return `${entry.rel} ha cambiado mientras se preparaba y ahora es demasiado grande para revisarlo`;
+    }
+    if (total + length > MAX_BATCH) { const wrong = await review(); if (wrong) return wrong; }
+    batch.push({ ...entry, length });
+    total += length + 100;
+  }
+  return review();
 }
 
 const busy = new Map(); // una sola vez a la vez por carpeta
 
-// Crea el repositorio si hace falta. Devuelve { state, reason?, files?, excluded? }:
-// 'exists' (ya lo era), 'created', 'skipped' (no se debe: reason) o 'failed' (reason).
-function ensureRepo(folder, { hooksDir, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL } = {}) {
+// Crea el repositorio si hace falta. Devuelve { state, reason?, files?, excluded?, unchecked? }:
+// 'exists' (ya lo era), 'created', 'skipped' (no se debe: reason) o 'failed' (reason). excluded:
+// los que parecen llevar una clave; unchecked: los que no se han podido revisar. run: runGit.
+function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL } = {}) {
   const key = win ? String(folder).toLowerCase() : String(folder);
   const prev = busy.get(key) || Promise.resolve();
-  const next = prev.then(() => create(folder, { hooksDir, log, env, home, git, drives, maxFiles, maxTotal }));
+  const next = prev.then(() => create(folder, { run, log, env, home, git, drives, maxFiles, maxTotal }));
   busy.set(key, next.catch(() => {}));
   return next;
 }
 
-async function create(folder, { hooksDir, log, env, home, git, drives, maxFiles, maxTotal }) {
+async function create(folder, { run: launch, log, env, home, git, drives, maxFiles, maxTotal }) {
   if (typeof folder !== 'string' || !folder) return { state: 'failed', reason: 'la carpeta no es válida' };
   if (repoRoot(folder)) return { state: 'exists' };
   if (!git) return { state: 'skipped', reason: 'git no está instalado en este equipo' };
@@ -119,11 +180,11 @@ async function create(folder, { hooksDir, log, env, home, git, drives, maxFiles,
   if (why) return { state: 'skipped', reason: why };
   const drive = path.parse(path.resolve(folder)).root.slice(0, 2).toUpperCase();
   if (/^[A-Z]:$/.test(drive) && (await drives()).includes(drive)) return { state: 'skipped', reason: 'es una unidad de red' };
-  if (!hooksDir) return { state: 'failed', reason: 'falta la carpeta sin hooks' };
-  fs.mkdirSync(hooksDir, { recursive: true });
-  const run = runner(git, dir, hooksDir);
+  const run = (args, options = {}) => launch(args, {
+    cwd: dir, exe: git, config: ['core.quotepath=off', 'init.defaultBranch=main'], timeout: 60000, maxBuffer: 64 * 1024 * 1024, ...options,
+  });
   // ¿Es ya un repositorio para git (un .git que no se ve, otra forma)? Solo se sigue si git dice que no.
-  const probe = await run(['rev-parse', '--is-inside-work-tree']);
+  const probe = await run(['rev-parse', '--is-inside-work-tree'], { env: { LC_ALL: 'C' } }); // en inglés
   if (probe.ok) return { state: 'exists' };
   if (!/not a git repository/i.test(probe.stderr)) {
     const first = probe.stderr.split(/\r?\n/).find((l) => l.trim()) || 'sin respuesta';
@@ -131,9 +192,19 @@ async function create(folder, { hooksDir, log, env, home, git, drives, maxFiles,
   }
   const gitDir = path.join(dir, '.git');
   if (fs.existsSync(gitDir)) return { state: 'exists' };
-  const undo = (reason) => {
+  // Al fallar, se quita el .git creado; pero si ya tiene un commit (que no es el de la foto: ese se
+  // guarda al final), alguien lo está usando y no se toca.
+  const undo = async (reason) => {
+    if ((await run(['rev-parse', '--verify', '--quiet', 'HEAD'])).ok) {
+      log(`git local de SuperPowers en ${dir}: no se ha hecho la foto (${reason}), pero ya hay un commit de otro programa y no se toca`);
+      return { state: 'exists' };
+    }
     try { if (fs.existsSync(path.join(gitDir, MARK))) fs.rmSync(gitDir, { recursive: true, force: true }); } catch (err) { log(`git local de SuperPowers en ${dir}: no se ha podido quitar el .git a medias (${err.message})`); }
     return { state: 'failed', reason };
+  };
+  const skip = async (reason) => {
+    const undone = await undo(reason);
+    return undone.state === 'failed' ? { ...undone, state: 'skipped' } : undone;
   };
   const init = await run(['init', '-q', '--template=']);
   if (!init.ok || !fs.existsSync(gitDir)) return undo(`git init ha fallado: ${init.stderr.trim().slice(0, 160)}`);
@@ -147,26 +218,45 @@ async function create(folder, { hooksDir, log, env, home, git, drives, maxFiles,
   if (!listed.ok) return undo('git no ha podido listar los archivos');
   const files = listed.stdout.split('\0').filter(Boolean);
   const nested = files.find((rel) => rel.endsWith('/'));
-  if (nested) return { ...undo(`dentro hay otro repositorio git (${nested.replace(/\/$/, '')})`), state: 'skipped' };
-  if (files.length > maxFiles) return { ...undo(`el proyecto tiene demasiados archivos para la foto (más de ${maxFiles})`), state: 'skipped' };
+  if (nested) return skip(`dentro hay otro repositorio git (${nested.replace(/\/$/, '')})`);
+  if (files.length > maxFiles) return skip(`el proyecto tiene demasiados archivos para la foto (más de ${maxFiles})`);
   let total = 0;
+  const chosen = new Set();
   const excluded = [];
+  const unchecked = [];
   for (const rel of files) {
-    const full = path.join(dir, rel);
-    try { total += (await fs.promises.lstat(full)).size; } catch { /* desaparecido: git lo dirá */ }
-    if (total > maxTotal) return { ...undo(`el proyecto es demasiado grande para la foto (más de ${Math.round(maxTotal / 1048576)} MB)`), state: 'skipped' };
-    if (await risky(full, rel)) excluded.push(rel);
+    if (leftOut(rel)) continue; // aunque un «!» del .gitignore lo vuelva a incluir
+    const { state, size } = await inspect(path.join(dir, rel), rel);
+    if (state === 'secret') excluded.push(rel);
+    else if (state === 'unchecked') unchecked.push(rel);
+    else { chosen.add(rel); total += size; }
+    if (total > maxTotal) return skip(`el proyecto es demasiado grande para la foto (más de ${Math.round(maxTotal / 1048576)} MB)`);
   }
-  if (excluded.length) {
-    try { fs.appendFileSync(path.join(gitDir, 'info', 'exclude'), `# Parecen llevar una clave\n${excluded.map(literal).join('\n')}\n`); } catch (err) { return undo(`no se puede escribir en .git (${err.message})`); }
+  const out = [...excluded, ...unchecked];
+  if (out.length) {
+    try { fs.appendFileSync(path.join(gitDir, 'info', 'exclude'), `# Parecen llevar una clave o no se han podido revisar\n${out.map(literal).join('\n')}\n`); } catch (err) { return undo(`no se puede escribir en .git (${err.message})`); }
   }
-  const add = await run(['add', '-A'], 120000);
-  if (!add.ok) return undo(`git add ha fallado: ${add.stderr.trim().slice(0, 160)}`);
-  const commit = await run(['-c', 'user.name=ClaudHome', '-c', 'user.email=claudhome@localhost', 'commit', '-q', '--no-verify', '--allow-empty', '-m', MESSAGE], 60000);
-  if (!commit.ok) return undo(`git commit ha fallado: ${commit.stderr.trim().slice(0, 160)}`);
-  const kept = files.length - excluded.length;
-  log(`git local de SuperPowers creado en ${dir}: ${kept} archivo${kept === 1 ? '' : 's'} en la foto${excluded.length ? `, ${excluded.length} fuera por parecer llevar una clave` : ''}`);
-  return { state: 'created', files: kept, excluded };
+  const fail = (what, result) => undo(`${what} ha fallado: ${result.stderr.trim().slice(0, 160)}`);
+  if (chosen.size) {
+    // Solo los elegidos, por su nombre exacto (sin comodines).
+    const add = await run(['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: [...chosen].join('\0'), timeout: 120000 });
+    if (!add.ok) return fail('git add', add);
+  }
+  // Lo preparado se fija en un árbol, se comprueba ese árbol y se guarda ese mismo, no otro.
+  const tree = await run(['write-tree']);
+  if (!tree.ok) return fail('git write-tree', tree);
+  const wrong = await checkTree(run, tree.stdout.trim(), chosen);
+  if (wrong) return undo(wrong);
+  const who = ['user.name=ClaudHome', 'user.email=claudhome@localhost', 'core.quotepath=off'];
+  const commit = await run(['commit-tree', tree.stdout.trim(), '-m', MESSAGE], { config: who });
+  if (!commit.ok) return fail('git commit-tree', commit);
+  // Solo si la rama sigue sin ningún commit (los ceros): no se pisa uno hecho mientras tanto.
+  const sha = commit.stdout.trim();
+  const update = await run(['update-ref', 'HEAD', sha, '0'.repeat(sha.length)], { config: who });
+  if (!update.ok) return fail('git update-ref', update);
+  const left = [excluded.length ? `${excluded.length} fuera por parecer llevar una clave` : '', unchecked.length ? `${unchecked.length} fuera por no poder revisarse` : ''].filter(Boolean);
+  log(`git local de SuperPowers creado en ${dir}: ${chosen.size} archivo${chosen.size === 1 ? '' : 's'} en la foto${left.length ? `, ${left.join(' y ')}` : ''}`);
+  return { state: 'created', files: chosen.size, excluded, unchecked };
 }
 
-module.exports = { ensureRepo, unsuitable, inside, literal, EXCLUDE, MARK, MESSAGE };
+module.exports = { ensureRepo, unsuitable, inside, literal, leftOut, MARK };

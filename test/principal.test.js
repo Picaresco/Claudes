@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { Tabs } = require('../src/main/tabs');
 const { createStyle, EXPLAIN_PLUGIN, DESIGN_PLUGIN, SUPERPOWERS_PLUGIN, YOU_SHOULD_KNOW, BRIEF_TEXT } = require('../src/main/style');
-const { childEnv, quoteForCmd, shellList, shellCommand, SESSION_MARKERS } = require('../src/main/shells');
+const { childEnv, claudeCommand, shellList, shellCommand, SESSION_MARKERS } = require('../src/main/shells');
 const { createPtys } = require('../src/main/ptys');
 const { userSettings, usageFrom } = require('../src/main/claude-config');
 const { createAppLog, localStamp, safeFileName } = require('../src/main/applog');
@@ -139,10 +139,10 @@ test('el entorno de las pestañas no hereda las marcas de una sesión de Claude 
 });
 
 test('las consolas y las comillas para cmd.exe', () => {
-  assert.equal(quoteForCmd('simple'), 'simple');
-  assert.equal(quoteForCmd('C:\\Mis documentos\\a.txt'), '"C:\\Mis documentos\\a.txt"');
-  assert.equal(quoteForCmd('di "hola"'), '"di ""hola"""');
-  assert.equal(quoteForCmd('a&b'), '"a&b"');
+  const line = (...args) => claudeCommand('C:\\npm\\claude.cmd', args, {}).args;
+  assert.equal(line('simple'), '/d /s /c "C:\\npm\\claude.cmd simple"');
+  assert.equal(line('C:\\Mis documentos\\a.txt'), '/d /s /c "C:\\npm\\claude.cmd "C:\\Mis documentos\\a.txt""');
+  assert.equal(line('di "hola"', 'a&b'), '/d /s /c "C:\\npm\\claude.cmd "di ""hola""" "a&b""');
   assert.deepEqual(shellList().slice(0, 2).map((s) => s.key), ['powershell', 'cmd']);
   assert.equal(shellCommand('otra').file, 'powershell.exe');
   assert.deepEqual(shellCommand('cmd').args, []);

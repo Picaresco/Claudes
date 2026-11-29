@@ -8,12 +8,15 @@
 //   - todo pasa por maskSecrets: lo que tenga pinta de clave sale tapado.
 // La huella (ruta → hash del contenido) dice qué archivos han cambiado desde el último mapa,
 // sin depender de la sesión de Claude: así se sabe si hay que rehacerlo.
+// Todo se lee sin parar la app (es el proceso principal) y unos pocos archivos a la vez: en una
+// carpeta de red lenta, leerlos de golpe la dejaba congelada varios segundos.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
-const { scanText, maskSecrets, isEnvFile, findGit } = require('./secrets');
+const { runGit } = require('./git');
+const { scanText, maskSecrets, isEnvFile } = require('./secrets');
 
+const AT_ONCE = 8; // archivos que se leen a la vez
 const MAX_LIST = 4000; // archivos que se tienen en cuenta (los primeros por prioridad)
 const MAX_HASH_BYTES = 1024 * 1024; // un archivo mayor entra en la huella por tamaño y fecha
 const MAX_TREE = 1200; // rutas que se enseñan en el árbol
@@ -37,22 +40,33 @@ const LINK_LINE = /^\s*(import\b|from\s+\S+\s+import\b|export\b|module\.exports|
 const sha1 = (text) => crypto.createHash('sha1').update(text).digest('hex');
 const slash = (p) => p.replace(/\\/g, '/');
 
-// Lista de archivos del proyecto: con git, los que sigue y los nuevos que no deja fuera.
-function gitList(folder, git) {
-  return new Promise((resolve) => {
-    execFile(git, ['-C', folder, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
-      if (error) { resolve(null); return; }
-      resolve(String(stdout).split('\0').filter(Boolean));
-    });
-  });
+// task(elemento) con todos, unos pocos a la vez; los resultados, en el mismo orden.
+async function mapFew(items, task) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await task(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, worker));
+  return out;
 }
-function walkList(folder, limit = 20000) {
+
+// Lista de archivos del proyecto: con git, los que sigue y los nuevos que no deja fuera.
+async function gitList(folder) {
+  const { ok, stdout } = await runGit(['ls-files', '-co', '--exclude-standard', '-z'], { cwd: folder, timeout: 20000, maxBuffer: 64 * 1024 * 1024 });
+  return ok ? stdout.split('\0').filter(Boolean) : null;
+}
+async function walkList(folder, limit = 20000) {
   const out = [];
   const stack = [''];
   while (stack.length && out.length < limit) {
     const rel = stack.pop();
     let entries;
-    try { entries = fs.readdirSync(path.join(folder, rel), { withFileTypes: true }); } catch { continue; }
+    try { entries = await fs.promises.readdir(path.join(folder, rel), { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) {
       const child = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) continue;
@@ -82,39 +96,38 @@ function rank(rel) {
 
 // Archivos del proyecto, ordenados por interés: [{ rel, full }] y si se ha recortado la lista.
 async function listFiles(folder) {
-  const git = findGit();
-  let list = git ? await gitList(folder, git) : null;
-  if (!list) list = walkList(folder);
-  const all = list.map(slash).filter(wanted);
-  all.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  return { files: all.slice(0, MAX_LIST).map((rel) => ({ rel, full: path.join(folder, rel) })), total: all.length };
+  let list = await gitList(folder);
+  if (!list) list = await walkList(folder);
+  const all = list.map(slash).filter(wanted).map((rel) => ({ rel, order: rank(rel) }))
+    .sort((a, b) => a.order - b.order || a.rel.localeCompare(b.rel));
+  return { files: all.slice(0, MAX_LIST).map(({ rel }) => ({ rel, full: path.join(folder, rel) })), total: all.length };
 }
 
 // Lee un archivo de texto (null si no existe, es un enlace, es binario o es muy grande).
-function readText(full) {
-  let st;
-  try { st = fs.lstatSync(full); } catch { return null; }
-  if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_HASH_BYTES) return null;
-  let text;
-  try { text = fs.readFileSync(full, 'utf8'); } catch { return null; }
-  if (text.includes('\0')) return null;
-  return text;
+async function readText(full) {
+  try {
+    const st = await fs.promises.lstat(full);
+    if (!st.isFile() || st.size > MAX_HASH_BYTES) return null;
+    const text = await fs.promises.readFile(full, 'utf8');
+    return text.includes('\0') ? null : text;
+  } catch { return null; }
 }
 
 // Huella del proyecto: { rel: { h, s, m } } (hash del contenido, tamaño y fecha). `previous`
 // evita volver a leer los archivos con el mismo tamaño y la misma fecha.
 async function fingerprint(folder, previous = {}) {
   const { files, total } = await listFiles(folder);
-  const out = {};
-  for (const { rel, full } of files) {
+  const marks = await mapFew(files, async ({ rel, full }) => {
     let st;
-    try { st = fs.lstatSync(full); } catch { continue; }
-    if (!st.isFile()) continue;
+    try { st = await fs.promises.lstat(full); } catch { return null; }
+    if (!st.isFile()) return null;
     const old = previous[rel];
-    if (old && old.s === st.size && old.m === st.mtimeMs) { out[rel] = old; continue; }
-    const text = st.size <= MAX_HASH_BYTES ? readText(full) : null;
-    out[rel] = { h: text === null ? `${st.size}:${st.mtimeMs}` : sha1(text), s: st.size, m: st.mtimeMs };
-  }
+    if (old && old.s === st.size && old.m === st.mtimeMs) return old;
+    const text = st.size <= MAX_HASH_BYTES ? await readText(full) : null;
+    return { h: text === null ? `${st.size}:${st.mtimeMs}` : sha1(text), s: st.size, m: st.mtimeMs };
+  });
+  const out = {};
+  files.forEach(({ rel }, i) => { if (marks[i]) out[rel] = marks[i]; });
   return { manifest: out, total, partial: total > files.length };
 }
 
@@ -174,7 +187,7 @@ async function material(folder, { kind = 'full', only = null } = {}) {
   let codeShown = 0;
   for (const f of chosen) {
     if (cut) break;
-    const text = readText(f.full);
+    const text = await readText(f.full);
     if (text === null || !text.trim()) continue;
     if (MANIFEST.test(f.rel) || README.test(f.rel)) {
       add(f.rel, text.length > MAX_MANIFEST ? `${text.slice(0, MAX_MANIFEST)}\n[… recortado]` : text, f.rel);

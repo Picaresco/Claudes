@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { Updater, parseManifest, PACKAGE_DIR, EXE } = require('../src/main/updater');
 const { tempDir, makeZip } = require('./helpers');
 
@@ -133,16 +133,181 @@ function installScene(t) {
   const base = tempDir(t);
   const target = path.join(base, 'Programa');
   const source = path.join(base, 'trabajo', 'nueva');
-  for (const [dir, label] of [[target, 'viejo'], [source, 'nuevo']]) {
+  const build = (dir, label) => {
     fs.mkdirSync(path.join(dir, 'resources'), { recursive: true });
     fs.writeFileSync(path.join(dir, EXE), `programa ${label}`);
     fs.writeFileSync(path.join(dir, 'resources', 'app.asar'), `código ${label}`);
-  }
+  };
+  build(target, 'viejo');
+  build(source, 'nuevo');
   const dead = spawnSync(process.execPath, ['-e', '']).pid; // un proceso que ya ha terminado
   const log = path.join(base, 'instalar.log');
   const run = (options = {}) => spawnSync(process.execPath, [installer, String(dead), source, target, EXE, log, '0', '5'], { encoding: 'utf8', ...options });
-  return { base, target, source, log, run };
+  return { base, target, source, log, run, build };
 }
+const put = (root, rel, text = 'del usuario') => {
+  const file = path.join(root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+const has = (root, rel) => fs.existsSync(path.join(root, rel)) && fs.readFileSync(path.join(root, rel), 'utf8') === 'del usuario';
+// Todo lo que hay dentro de una carpeta, con «/».
+const tree = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => f.replace(/\\/g, '/')) : []);
+
+test('lo que el usuario tiene en la carpeta del programa sigue ahí tras dos actualizaciones', (t) => {
+  const { base, target, source, log, run, build } = installScene(t);
+  const mine = ['notas.txt', 'proyectos/web/index.html', 'resources/mi-configuracion.json', 'resources/copias/a.txt', 'locales/apuntes.txt',
+    'resources/app.asar.unpacked/suelto.txt', 'resources/app.asar.unpacked/node_modules/mio/b.txt'];
+  for (const rel of mine) put(target, rel);
+  // Una carpeta que es un enlace a otra: se mueve el enlace, no lo que hay al otro lado.
+  put(base, 'fuera/importante.txt');
+  fs.symlinkSync(path.join(base, 'fuera'), path.join(target, 'enlace'), 'junction');
+  // Piezas de la versión vieja que la nueva ya no trae: no son del usuario.
+  const app = ['libEGL.dll', 'locales/fr.pak', 'resources/default_app.asar', 'resources/app.asar.unpacked/node_modules/node-pty/viejo.js'];
+  for (const rel of app) put(target, rel, 'de la app');
+
+  for (const label of ['nuevo', 'más nuevo']) {
+    if (label !== 'nuevo') build(source, label);
+    assert.equal(run().status, 0);
+    assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), `programa ${label}`);
+    for (const rel of mine) assert.ok(has(target, rel), `falta ${rel} con «${label}»`);
+    assert.ok(fs.lstatSync(path.join(target, 'enlace')).isSymbolicLink());
+    assert.ok(has(base, 'fuera/importante.txt'));
+    for (const rel of app) assert.ok(!fs.existsSync(path.join(target, rel)), rel);
+  }
+  assert.equal(fs.readFileSync(path.join(`${target}.anterior`, EXE), 'utf8'), 'programa nuevo');
+  assert.ok(!tree(`${target}.anterior`).some((rel) => mine.includes(rel)), 'se mueven, no se duplican');
+  assert.ok(!fs.existsSync(`${target}-tus-archivos`));
+  assert.match(fs.readFileSync(log, 'utf8'), /archivos tuyos.*notas\.txt/);
+});
+
+test('lo del usuario que quedó en una copia anterior se aparta antes de borrarla', (t) => {
+  const { base, target, run } = installScene(t);
+  // Lo que dejaban las versiones de antes: los archivos del usuario, solo en la copia.
+  put(`${target}.anterior`, EXE, 'programa antiguo');
+  put(`${target}.anterior`, 'notas.txt');
+  put(`${target}.anterior`, 'resources/mio/a.txt');
+  put(`${target}.anterior`, 'resources/app.asar', 'código antiguo');
+  put(`${target}.anterior-1700000000000`, 'resources/app.asar', 'código antiguo'); // sin el programa, pero es una copia
+  put(`${target}.anterior-1700000000000`, 'otra.txt');
+  put(`${target}.anterior-mia`, 'no-es-de-la-app.txt'); // se llama parecido, pero no es una copia de la app
+  put(base, 'fuera/importante.txt');
+  fs.symlinkSync(path.join(base, 'fuera'), path.join(`${target}.anterior`, 'enlace'), 'junction');
+  assert.equal(run().status, 0);
+  const kept = tree(`${target}-tus-archivos`);
+  for (const rel of ['notas.txt', 'resources/mio/a.txt', 'otra.txt', 'enlace']) assert.ok(kept.some((file) => file.endsWith(`/${rel}`)), `falta ${rel} en ${kept}`);
+  assert.ok(!kept.some((file) => /app\.asar|\.exe$/.test(file)), 'lo de la app no se guarda');
+  assert.ok(has(base, 'fuera/importante.txt'), 'lo del otro lado del enlace no se toca');
+  assert.equal(fs.readFileSync(path.join(`${target}.anterior`, EXE), 'utf8'), 'programa viejo');
+  assert.ok(!fs.existsSync(`${target}.anterior-1700000000000`));
+  assert.ok(has(`${target}.anterior-mia`, 'no-es-de-la-app.txt'));
+});
+
+test('algo del usuario que se llama como una pieza nueva de la app no se pierde', (t) => {
+  const { target, source, run } = installScene(t);
+  put(target, 'resources/plantillas/mio.txt');
+  put(target, 'novedades.txt');
+  put(source, 'resources/plantillas/app.txt', 'de la app');
+  put(source, 'novedades.txt', 'de la app');
+  assert.equal(run().status, 0);
+  assert.equal(fs.readFileSync(path.join(target, 'resources/plantillas/app.txt'), 'utf8'), 'de la app');
+  assert.equal(fs.readFileSync(path.join(target, 'novedades.txt'), 'utf8'), 'de la app');
+  const kept = tree(`${target}-tus-archivos`);
+  for (const rel of ['resources/plantillas/mio.txt', 'novedades.txt']) assert.ok(kept.some((file) => file.endsWith(`/${rel}`)), `falta ${rel} en ${kept}`);
+});
+
+// Las piezas de la app son las de la lista: lo demás se considera del usuario.
+test('la lista de piezas de la app está completa', (t) => {
+  const dist = path.join(__dirname, '..', 'node_modules', 'electron', 'dist');
+  if (!fs.existsSync(dist)) { t.skip('Electron no está descargado'); return; }
+  const code = fs.readFileSync(installer, 'utf8');
+  const names = [...fs.readdirSync(dist), ...fs.readdirSync(path.join(dist, 'resources'))].filter((name) => name !== 'electron.exe');
+  assert.deepEqual(names.filter((name) => !code.includes(`'${name}'`)), []);
+});
+
+test('si una copia anterior no se puede leer, no se borra', (t) => {
+  const { base, target, log, run } = installScene(t);
+  put(`${target}.anterior`, EXE, 'programa antiguo');
+  put(`${target}.anterior`, 'notas.txt');
+  put(`${target}.anterior`, 'resources/mio.txt');
+  // Windows dice que «resources» está ocupada.
+  const hook = path.join(base, 'ocupada.js');
+  fs.writeFileSync(hook, `const fs = require('fs'); const real = fs.readdirSync;
+    fs.readdirSync = (dir, ...rest) => { if (/\\.anterior[\\\\/]resources$/.test(String(dir))) throw Object.assign(new Error('ocupada'), { code: 'EBUSY' }); return real(dir, ...rest); };`);
+  assert.equal(run({ env: { ...process.env, NODE_OPTIONS: `--require="${hook.replace(/\\/g, '/')}"` } }).status, 0);
+  assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), 'programa nuevo');
+  assert.ok(has(`${target}.anterior`, 'resources/mio.txt'));
+  assert.ok(has(`${target}.anterior`, 'notas.txt'));
+  assert.match(fs.readFileSync(log, 'utf8'), /no se ha podido leer.*anterior.*EBUSY/);
+});
+
+test('lo que se llama como una copia pero no lo es no se toca', (t) => {
+  // Un archivo, una carpeta del usuario, un enlace a otra carpeta (aunque dentro esté la app) y
+  // una carpeta con la app a la que se llega por un enlace.
+  for (const kind of ['archivo', 'carpeta', 'enlace', 'dentro']) {
+    const { base, target, run } = installScene(t);
+    const old = `${target}.anterior`;
+    put(base, `fuera/${EXE}`, 'otro programa');
+    put(base, 'fuera/app.asar', 'otro código');
+    put(base, 'fuera/importante.txt');
+    if (kind === 'archivo') fs.writeFileSync(old, 'del usuario');
+    if (kind === 'carpeta') put(old, 'notas.txt');
+    if (kind === 'enlace') fs.symlinkSync(path.join(base, 'fuera'), old, 'junction');
+    if (kind === 'dentro') { fs.mkdirSync(old); fs.symlinkSync(path.join(base, 'fuera'), path.join(old, 'resources'), 'junction'); }
+    const before = JSON.stringify([tree(path.join(base, 'fuera')), fs.lstatSync(old).isDirectory() ? tree(old).sort() : fs.lstatSync(old).isSymbolicLink()]);
+    assert.equal(run().status, 0);
+    assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), 'programa nuevo', kind);
+    assert.equal(JSON.stringify([tree(path.join(base, 'fuera')), fs.lstatSync(old).isDirectory() ? tree(old).sort() : fs.lstatSync(old).isSymbolicLink()]), before, kind);
+    assert.ok(!fs.existsSync(`${target}-tus-archivos`), kind);
+    // La versión que había se guarda con otro nombre.
+    const other = fs.readdirSync(base).find((name) => /\.anterior-\d{13}$/.test(name));
+    assert.equal(fs.readFileSync(path.join(base, other, EXE), 'utf8'), 'programa viejo', kind);
+  }
+});
+
+test('al buscar lo del usuario no se entra en carpetas enlazadas', (t) => {
+  const { base, target, run } = installScene(t);
+  put(base, 'fuera/node_modules/importante/a.txt');
+  put(base, 'fuera/importante.txt');
+  fs.symlinkSync(path.join(base, 'fuera'), path.join(target, 'resources', 'app.asar.unpacked'), 'junction');
+  assert.equal(run().status, 0);
+  assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), 'programa nuevo');
+  assert.ok(has(base, 'fuera/node_modules/importante/a.txt'));
+  assert.ok(has(base, 'fuera/importante.txt'));
+});
+
+test('si algo del usuario no se puede mover, la copia se conserva entera', { skip: !windows }, async (t) => {
+  const { target, log, run } = installScene(t);
+  put(`${target}.anterior`, EXE, 'programa antiguo');
+  put(`${target}.anterior`, 'en-uso/a.txt');
+  // Windows no deja mover la carpeta en la que trabaja un programa.
+  const busy = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000); console.log("listo")'], { cwd: path.join(`${target}.anterior`, 'en-uso') });
+  await new Promise((resolve) => { busy.stdout.once('data', resolve); });
+  try {
+    assert.equal(run().status, 0);
+    assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), 'programa nuevo'); // la actualización sigue
+    assert.ok(has(`${target}.anterior`, 'en-uso/a.txt'));
+    assert.ok(fs.existsSync(path.join(`${target}.anterior`, EXE)));
+    const other = fs.readdirSync(path.dirname(target)).find((name) => /\.anterior-\d+$/.test(name));
+    assert.equal(fs.readFileSync(path.join(path.dirname(target), other, EXE), 'utf8'), 'programa viejo');
+    assert.match(fs.readFileSync(log, 'utf8'), /no se ha podido mover.*en-uso/);
+  } finally {
+    const gone = new Promise((resolve) => { busy.once('exit', resolve); });
+    busy.kill();
+    await gone; // si no, la carpeta de la prueba no se puede borrar
+  }
+});
+
+test('si la versión nueva no se puede colocar, vuelve la que había con lo del usuario', { skip: !windows }, async (t) => {
+  const { base, target, source, run } = installScene(t);
+  put(target, 'notas.txt');
+  fs.rmSync(path.join(source, EXE));
+  fs.mkdirSync(path.join(source, EXE)); // existe, pero no es el programa
+  assert.equal(run().status, 0);
+  assert.ok(has(target, 'notas.txt'));
+  assert.equal(fs.readFileSync(path.join(target, EXE), 'utf8'), 'programa viejo');
+  assert.ok(!fs.readdirSync(base).some((name) => /tus-archivos/.test(name)));
+});
 
 test('el instalador cambia la carpeta del programa y guarda la anterior', (t) => {
   const { target, source, log, run } = installScene(t);

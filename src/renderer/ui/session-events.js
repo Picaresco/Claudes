@@ -1,5 +1,7 @@
 // Lo que pasa en cada sesión: avisos de los hooks de Claude Code y salida del proceso.
+import { AT_WORK } from './constants.js';
 import { api } from './dom.js';
+import { seen, afterExit } from './lifecycle.js';
 import { views, winFocused, visibleIds, isWatched, save, toast } from './state.js';
 import { applyPendingModel } from './model.js';
 import { setStatus } from './status.js';
@@ -63,16 +65,11 @@ export function onHook(tabId, ev) {
     view.keepAwake = true; // ha dejado algo en marcha: esta sesión no se duerme
     api.log(`«${view.tab.name}» deja ${ev.toolName} en marcha: no se dormirá`);
   }
-  // /clear abre una conversación con otro identificador: la pestaña lo sigue.
-  if (ev.sessionId && (ev.event === 'UserPromptSubmit' || ev.event === 'Stop') && ev.sessionId !== view.tab.sessionId) {
-    view.tab.sessionId = ev.sessionId;
-    save();
-  }
+  if (seen(view, ev)) save(); // la conversación de la pestaña ha cambiado (una nueva, /clear)
   if (view.closing) {
     // Durante el cierre ordenado solo interesa saber si la petición ha entrado
-    // y cuándo termina Claude de responderla.
-    if (ev.event === 'UserPromptSubmit' && view.closing.sent && !ev.agentReport) view.closing.submitted = true;
-    else if ((ev.event === 'Stop' || ev.event === 'StopFailure') && view.closing.submitted) view.closing.finish('saved');
+    // y cómo termina Claude de responderla (closing.js).
+    view.closing.event(ev);
     return;
   }
   switch (ev.event) {
@@ -95,6 +92,8 @@ export function onHook(tabId, ev) {
     case 'Notification':
       if (['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(ev.notificationType)) {
         needsYou(view, ev.notificationType === 'permission_prompt' ? 'Claude pide permiso para continuar.' : 'Claude necesita tu respuesta.');
+      } else if (ev.notificationType === 'idle_prompt' && view.status === 'working') {
+        finished(view, false); // lleva un minuto esperando un mensaje: el aviso de que terminó se ha perdido
       }
       break;
     case 'Stop':
@@ -106,6 +105,12 @@ export function onHook(tabId, ev) {
       break;
     case 'StopFailure':
       finished(view, true);
+      break;
+    case 'Interrupted': // lo has parado tú (lo comprueba src/main/interrupted.js)
+      if (!AT_WORK.includes(view.status)) break;
+      view.testsFailing = null;
+      setStatus(view, 'idle');
+      setTimeout(() => applyPendingModel(view), 0);
       break;
     default:
       break;
@@ -196,14 +201,10 @@ export function onPtyExit(id, code) {
   view.started = false;
   view.exited = true;
   if (view.onExit) { const notify = view.onExit; view.onExit = null; notify(); }
-  if (view.closing) view.closing.finish('forced'); // ha salido antes de terminar: no hay nada que esperar
+  if (view.closing) view.closing.finish('failed', 'gone'); // ha salido antes de terminar el resumen
   if (view.expectExit) return; // salida pedida por la app al cerrar
-  // Si falla nada más intentar retomar, esa conversación ya no existe.
-  const failedResume = view.resumed && code !== 0 && Date.now() - view.startedAt < 8000;
-  view.mode = failedResume ? 'new' : 'resume';
+  const { failed, text } = afterExit(view, code, Date.now());
+  view.resumeFailed = failed; // sigue unida a su conversación: puede ser un fallo pasajero
   setStatus(view, 'exited');
-  const text = failedResume
-    ? 'No se ha podido retomar la conversación. Pulsa Intro para empezar una nueva.'
-    : 'La sesión de Claude se ha cerrado. Pulsa Intro para retomarla.';
   view.term.write(`\r\n\x1b[2m[${text}]\x1b[0m\r\n`);
 }

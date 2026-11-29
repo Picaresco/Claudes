@@ -158,8 +158,8 @@ function reasonFor(parsed, text, effort = EFFORT) {
 // send(canal, …): avisa a la interfaz; log: registro de la app; logsDir(): carpeta de
 // registros; detailedLogs(): si se guarda la salida completa de cada revisión (el
 // interruptor de depuración); netlog(): el «Log» (o null si aún no existe);
-// checkSecrets(cwd, signal): { ok, files, aborted, empty } de lo que se enviaría a Codex
-// (secrets.js); checkLogin(): si Codex tiene ahora mismo la sesión de ChatGPT;
+// checkSecrets(cwd, signal): { ok, files, aborted, empty, programs, cannotCheck } de lo que se
+// enviaría a Codex (secrets.js); checkLogin(): si Codex tiene ahora mismo la sesión de ChatGPT;
 // onBusy(+1 | -1, tabId, qué, icono): Codex empieza o deja de trabajar para esa pestaña
 // (indicador de la barra superior; icono: 'review', 'plan', 'opinion' o 'security');
 // sandboxMissing(): a Codex le falta configurar su zona protegida de Windows;
@@ -203,12 +203,29 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     tab.reviewPending = false;
     tab.reviewArmed = reviews(tabId);
     tab.reviewSkip = typeof prompt === 'string' && prompt.startsWith(WRAPUP_START.slice(0, 30));
-    // Las de un turno ya pasado no siguen.
-    if (tab.reviewEarly) { tab.reviewEarly.abort(); tab.reviewEarly = null; }
-    if (tab.reviewFollow) { tab.reviewFollow.abort(); tab.reviewFollow = null; }
+    dropReviews(tab);
     tab.reviewEdits = 0;
     tab.reviewFiles = new Set(); // lo que ha cambiado Claude en este turno
     tab.secretAsked = false;
+  }
+
+  // Las revisiones en segundo plano de un turno ya pasado no siguen.
+  function dropReviews(tab) {
+    for (const key of ['reviewEarly', 'reviewFollow']) {
+      if (tab[key]) tab[key].abort();
+      tab[key] = null;
+    }
+  }
+
+  // El usuario ha parado a Claude: lo que Codex revisara a la vez se para, y si llega tarde no
+  // cambia el estado de la pestaña (a Claude ya no le llegaría).
+  function interrupted(tabId) {
+    const tab = tabs.get(tabId);
+    if (!tab) return;
+    tab.turn = (tab.turn || 0) + 1;
+    tab.reviewArmed = false; // hasta el siguiente mensaje
+    tab.reviewPending = false;
+    dropReviews(tab);
   }
 
   // Claude ha usado una herramienta: ¿ha editado código, y de qué repositorio? Si no se
@@ -365,7 +382,14 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       // Sin hallazgos, pero la pasada cambió código: lo último se revisa ahora (como antes).
       if (changed && early.state === 'clean') {
         const again = startFollow(tabId, tab);
-        if (!again) return null;
+        if (!again) { // p. ej., la pasada ha tocado otro repositorio: lo último no lo ha visto Codex
+          if (tab.turn === early.turn) {
+            send('review:result', tabId, reviews(tabId)
+              ? { state: 'skipped', reason: 'Codex revisó los cambios y no encontró problemas, pero no ha revisado lo que Claude ha cambiado después, en la pasada final.' }
+              : { state: 'nothing' });
+          }
+          return null;
+        }
         tab.reviewFollow = null;
         const second = await awaitEarly(again, signal);
         return second && second.reason ? { ...second, reason: `${FOLLOW_NOTE}\n\n${second.reason}` } : second;
@@ -417,6 +441,19 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       post({ state: 'nothing' });
       return null;
     }
+    // Comparar los archivos (aquí y en el git que lanza Codex) ejecutaría programas del proyecto.
+    if (input.programs && input.programs.length) {
+      const names = input.programs.slice(0, 5);
+      const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names.at(-1)}` : names[0];
+      log(`revisión de Codex: no se revisa porque el proyecto define programas de git (${input.programs.join(', ')})`);
+      post({ state: 'skipped', reason: `Codex no revisa este proyecto porque su .git trae programas que se ejecutarían en tu equipo al comparar los archivos (${list}). Si los has puesto tú y te fías de ellos, pásalos a tu configuración de git con «git config --global» y quítalos de la del proyecto.` });
+      return null;
+    }
+    if (input.cannotCheck) {
+      log('revisión de Codex: no se revisa porque no se ha podido mirar la configuración de git del proyecto');
+      post({ state: 'skipped', reason: 'Codex no revisa porque no se ha podido comprobar si este proyecto ejecutaría programas al comparar sus archivos. Hace falta Git 2.31 o posterior: actualízalo en git-scm.com.' });
+      return null;
+    }
     if (!input.ok || input.files.length) {
       log(`revisión de Codex: no se revisa porque ${input.ok ? `${input.files.length} archivo(s) llevan claves` : 'no se ha podido comprobar si lo que se enviaría lleva claves'}`);
       post({ state: 'secret', files: input.files.slice(0, 5), unchecked: !input.ok });
@@ -435,7 +472,8 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       post({ state: 'aborted', seconds: 0 });
       return null;
     }
-    if (tab.turn !== turn || !reviews(tabId)) return null;
+    if (tab.turn !== turn) return null;
+    if (!reviews(tabId)) { post({ state: 'nothing' }); return null; } // apagado justo ahora
     post({ state: 'running' });
     const effort = capEffort(reviewEffort(input), cap);
     log(`revisión de Codex: empieza en ${cwd} (${MODEL}, razonamiento ${effort}: ${input.lines || 0} líneas en ${(input.paths || []).length} archivos)`);
@@ -587,8 +625,9 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     log(`segunda opinión: ${tabs.label ? tabs.label(tabId) : tabId} pregunta a Codex (${scope}, razonamiento ${effort}, ${question.length} caracteres)`);
     recordOut(tabId, 'opinion', `Segunda opinión (${codex.SCOPES[scope]})`, cwd, effort);
     send('review:result', tabId, { state: 'opinion-running' });
-    // Una consulta de seguridad se distingue en el indicador (un escudo en vez del bocadillo).
-    const job = scope === 'seguridad' ? ['segunda opinión de seguridad', 'security'] : ['segunda opinión', 'opinion'];
+    // En el indicador, el escudo si es de seguridad, la lista si es de un plan y, si no, el bocadillo.
+    const job = scope === 'seguridad' ? ['segunda opinión de seguridad', 'security']
+      : scope === 'plan' ? ['segunda opinión de un plan', 'plan'] : ['segunda opinión', 'opinion'];
     onBusy(1, tabId, ...job);
     const link = linked(signal);
     let result;
@@ -648,6 +687,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     sessionStarted,
     compacted,
     turnStarted,
+    interrupted,
     toolUsed,
     willReview,
     startEarly,

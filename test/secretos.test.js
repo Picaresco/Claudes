@@ -6,7 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { Secrets, scanText, isEnvFile, findGit, splitDiff, reviewInput, decodeText } = require('../src/main/secrets');
+const { Secrets, scanText, isEnvFile, splitDiff, reviewInput, decodeText } = require('../src/main/secrets');
+const { findGit } = require('../src/main/git');
 const { tempDir } = require('./helpers');
 
 const rnd = (n, set = 'aB3dE5fG7hJ9kL2mN4pQ6rS8tV1wX0yZ') => Array.from({ length: n }, (_, i) => set[(i * 7 + 3) % set.length]).join('');

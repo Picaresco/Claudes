@@ -247,7 +247,8 @@ h1, p { margin: 0; }
 /* Codex, junto a la rueda: verde si está detectado, gris si no está instalado, ámbar si le
    falta la sesión. Mientras trabaja, un icono animado por cada cosa que hace: revisar el
    código (</>), criticar un plan (una lista que se va marcando), dar una segunda opinión
-   (un bocadillo; un escudo si es de seguridad) o generar una imagen (un pincel pintando). */
+   (un bocadillo; un escudo si es de seguridad), generar una imagen (un pincel pintando) o hacer
+   el mapa del Workflow (tres piezas unidas que se van encendiendo). */
 .codex-status { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: #7A818C; }
 .codex-status:hover { background: rgba(255, 255, 255, 0.06); }
 .codex-status[data-state="ready"] { color: var(--ok); }
@@ -279,9 +280,10 @@ h1, p { margin: 0; }
 .cx-code-l { animation: cx-left 1.2s ease-in-out infinite; }
 .cx-code-r { animation: cx-right 1.2s ease-in-out infinite; }
 .cx-code-s, .cx-say { animation: cx-blink 1.2s ease-in-out infinite; }
+.cx-node { animation: cx-blink 1.2s ease-in-out infinite; }
 .cx-say { stroke-width: 2.6; }
-.cx-say2 { animation-delay: 0.2s; }
-.cx-say3 { animation-delay: 0.4s; }
+.cx-say2, .cx-node2 { animation-delay: 0.2s; }
+.cx-say3, .cx-node3 { animation-delay: 0.4s; }
 .cx-tick { animation: cx-tick 2.4s linear infinite both; }
 .cx-tick2 { animation-delay: 0.5s; }
 .cx-tick3 { animation-delay: 1s; }
@@ -297,7 +299,7 @@ h1, p { margin: 0; }
 @keyframes cx-stroke { 0%, 100% { stroke-dashoffset: 9; } 50% { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .cx-work * { animation: none; } }
 /* En ventanas estrechas queda el punto de color (y los iconos): el sitio es para las pestañas. */
-@media (max-width: 860px) { .cx-name, .cx-limit, .cx-time { display: none; } .codex-status { padding: 0 6px; } }
+@media (max-width: 860px) { .cx-name, .cx-limit, .cx-time { display: none; } .codex-status { justify-content: center; min-width: 24px; padding: 0 6px; } }
 .settings-menu { width: 360px; }
 .opt-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 10px; border-radius: 6px; text-align: left; }
 .opt-row:hover, .opt-row:focus-visible { background: var(--bg1); }
@@ -422,7 +424,7 @@ body.dragging #workspace * { pointer-events: none; }
 @keyframes empty-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* Pestaña lateral que abre y cierra el panel «Actividad». */
-.act-toggle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; flex: none; width: 22px; padding: 12px 0; background: var(--bg0); border-left: 1px solid var(--line); color: var(--dim); font-size: 12px; font-weight: 500; }
+.act-toggle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; flex: none; width: 24px; padding: 12px 0; background: var(--bg0); border-left: 1px solid var(--line); color: var(--dim); font-size: 12px; font-weight: 500; }
 .act-toggle:hover { background: var(--bg2); color: var(--txt); }
 .act-toggle-label { writing-mode: vertical-rl; letter-spacing: 0.04em; }
 .act-toggle[aria-expanded="true"] .act-toggle-arrow { transform: rotate(180deg); }
@@ -505,7 +507,7 @@ body.dragging #workspace * { pointer-events: none; }
   gap: 4px 20px;
   flex: none;
   min-height: 30px;
-  padding: 4px 16px;
+  padding: 3px 16px;
   background: var(--bg0);
   border-top: 1px solid var(--line);
   font-size: 12px;
@@ -529,7 +531,7 @@ body.dragging #workspace * { pointer-events: none; }
 #statusbar[data-compact="5"] #sb-count, #statusbar[data-compact="5"] .sb-meter { display: none; }
 /* El modelo y el esfuerzo de la pestaña activa, junto al gasto (solo informa: se cambian en la
    tarjeta del proyecto, con el botón derecho sobre la pestaña). */
-.sb-model { display: flex; align-items: center; gap: 0; padding: 1px 8px; color: var(--txt); font-size: 12px; font-weight: 500; }
+.sb-model { display: flex; align-items: center; gap: 0; padding: 1px 8px; white-space: pre; color: var(--txt); font-size: 12px; font-weight: 500; }
 .mm-seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 3px; background: var(--bg0); border: 1px solid var(--line); border-radius: 9px; }
 .mm-effort { padding: 6px 0; border-radius: 6px; font-size: 12px; color: var(--dim); text-align: center; }
 .mm-effort:hover { color: var(--txt); background: rgba(255, 255, 255, 0.05); }
@@ -654,7 +656,7 @@ body.dragging #workspace * { pointer-events: none; }
 .sb-attn { color: var(--alert); }
 .sb-done { color: var(--ok); }
 .sb-failed { color: var(--warn); }
-#sb-zoom { padding: 2px 8px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; color: var(--txt); }
+#sb-zoom { min-height: 24px; padding: 2px 8px; border: 1px solid var(--line2); border-radius: 6px; font-size: 12px; color: var(--txt); }
 #sb-zoom:hover, #sb-zoom[aria-expanded="true"] { border-color: var(--mute); }
 /* Panel del tamaño del texto: encima del número, alineado a su derecha. */
 .zoom-wrap { position: relative; display: flex; }

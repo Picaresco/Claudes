@@ -1,4 +1,5 @@
 // Ajuste de las vistas a su hueco: tamaño de las terminales, foco, zoom y terminal extra.
+import { canStart } from './lifecycle.js';
 import { renderToolbar, renderStatusbar } from './render.js';
 import { ensureExtra, startShell, startClaude } from './sessions.js';
 import { S, views, renamingId, fitQueued, setFitQueued, clamp, fontSizeFor, visibleIds, dialogOpen, save } from './state.js';
@@ -34,7 +35,7 @@ export function showView(view) {
   }
   syncExtra(view);
   fitView(view);
-  if (!view.started && !view.exited && !view.goingToSleep) startClaude(view);
+  if (canStart(view)) startClaude(view);
 }
 
 export function queueFit() {

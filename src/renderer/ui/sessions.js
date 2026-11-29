@@ -1,8 +1,9 @@
 // La vista de cada pestaña y sus procesos: la sesión de Claude y la terminal extra.
 import { loadIdea } from './ideas.js';
-import { SVG, THEME, THEME_EXTRA } from './constants.js';
+import { AT_WORK, SVG, THEME, THEME_EXTRA } from './constants.js';
 import { buildContextPanel, syncContextPanel, wireDropChoice } from './context.js';
 import { api, el } from './dom.js';
+import { restart, afterStart, keyAfterExit } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
 import { renderToolbar } from './render.js';
 import { S, views, terms, info, clamp, visibleIds, save, startDrag, toast } from './state.js';
@@ -34,12 +35,29 @@ export function createView(tab, mode) {
   terms.set(tab.id, view.term);
   view.term.onData((data) => {
     view.lastActive = Date.now();
-    if (view.started) api.ptyWrite(tab.id, data);
-    else if (view.exited && data === '\r') { view.term.reset(); startClaude(view); }
+    if (view.started) {
+      api.ptyWrite(tab.id, data);
+      if (['\x1b', '\x03'].includes(data) && [...AT_WORK, 'closing'].includes(view.status)) api.maybeInterrupted(tab.id); // Esc o Ctrl+C
+    } else {
+      const what = keyAfterExit(view, data);
+      if (what === 'new') view.mode = 'new';
+      if (what) { view.term.reset(); startClaude(view); }
+    }
   });
-  // Al contestar a una petición de permiso, la sesión vuelve a estar trabajando.
+  // Claude Code gira el título mientras trabaja y lo deja en «✳» al parar: hace falta para saber si
+  // lo has parado antes de que empezara a responder (src/main/interrupted.js).
+  let resting = null;
+  view.term.onTitleChange((title) => {
+    const still = title.startsWith('✳');
+    if (still !== resting) api.claudeResting(tab.id, still);
+    resting = still;
+  });
+  // Al contestar a una petición de permiso, la sesión vuelve a estar trabajando (o se para, si
+  // la respuesta es que no).
   view.term.onKey(({ domEvent }) => {
-    if (view.status === 'needs' && /^(Enter|Escape|[0-9])$/.test(domEvent.key)) setStatus(view, 'working');
+    if (view.status !== 'needs' || !/^(Enter|Escape|[0-9])$/.test(domEvent.key)) return;
+    setStatus(view, 'working');
+    api.maybeInterrupted(tab.id);
   });
   view.term.onResize(({ cols, rows }) => { if (view.started) api.ptyResize(tab.id, cols, rows); });
   wireKeys(view.term, tab.id, view, true);
@@ -126,9 +144,11 @@ export async function startShell(view) {
 export async function startClaude(view) {
   const tab = view.tab;
   const mode = view.mode || 'resume';
-  view.mode = 'resume';
+  const run = (view.run || 0) + 1;
+  view.run = run;
   view.started = true;
   view.exited = false;
+  view.resumeFailed = false;
   view.startedAt = Date.now();
   view.images = new Map(); // otra sesión de Claude: su numeración de imágenes empieza de nuevo
   view.usage = null; // llenado de la conversación: llega con la línea de estado
@@ -147,6 +167,7 @@ export async function startClaude(view) {
     cols: view.term.cols, rows: view.term.rows,
   });
   if (!views.has(tab.id)) { api.ptyKill(tab.id); return; } // se cerró mientras arrancaba
+  if (view.run !== run) return; // se ha reiniciado entretanto: vale lo que conteste ese arranque
   if (!res.ok) {
     view.started = false;
     view.exited = true;
@@ -162,7 +183,9 @@ export async function startClaude(view) {
   view.gitReason = res.git && res.git.reason ? res.git.reason : ''; // por qué no se creó (ventanita de SuperPowers)
   if (initGit) gitWanted.delete(tab.id);
   if (res.git) gitNotice(tab, res.git);
-  tab.sessionId = res.sessionId;
+  const next = afterStart(tab.sessionId, res, mode);
+  tab.sessionId = next.sessionId;
+  view.mode = next.mode;
   save();
   if (view.status === 'starting') setStatus(view, 'idle');
   if (tab.superpowers) loadIdea(tab.id); // SuperPowers: una idea para el proyecto que esperaba
@@ -174,23 +197,29 @@ const gitWanted = new Set();
 export function wantGit(tabId, on) { if (on) gitWanted.add(tabId); else gitWanted.delete(tabId); }
 export function gitNotice(tab, git) {
   if (git.state === 'created') {
-    const out = git.excluded ? ` ${git.excluded === 1 ? 'Un archivo que parece llevar una clave se ha quedado' : `${git.excluded} archivos que parecen llevar una clave se han quedado`} fuera.` : '';
+    const out = [
+      git.excluded ? `${git.excluded === 1 ? 'Un archivo que parece llevar una clave se ha quedado' : `${git.excluded} archivos que parecen llevar una clave se han quedado`} fuera.` : '',
+      git.unchecked ? `${git.unchecked === 1 ? 'Otro se ha quedado fuera porque no se ha podido revisar' : `${git.unchecked} se han quedado fuera porque no se han podido revisar`} (por ejemplo, por su tamaño).` : '',
+    ].filter(Boolean).map((text) => ` ${text}`).join('');
     toast(`«${tab.name}»: la carpeta no tenía git y he creado uno local con una foto del proyecto tal como está, para que Codex pueda revisar lo que cambie Claude. No tiene remoto: no se sube a ningún sitio.${out}`, 12000);
   } else if (git.state === 'skipped' || git.state === 'failed') {
     toast(`«${tab.name}»: Codex no podrá revisar los cambios aquí, porque la carpeta no tiene git y no lo he creado: ${git.reason}.`, 12000);
   }
 }
 
-// Reinicia Claude en la pestaña conservando su conversación (para que tome
-// ajustes que solo se aplican al arrancar, como la herramienta de Codex).
-export async function restartSession(view) {
+// Reinicia Claude en la pestaña conservando su conversación (para que tome ajustes que solo
+// se aplican al arrancar, como la herramienta de Codex). prepare(): lo que cambia para el
+// próximo arranque; rest: el estado en el que queda si la pestaña no está a la vista.
+export function restartSession(view, { prepare, rest = 'asleep' } = {}) {
   const id = view.tab.id;
-  view.started = false;
-  view.exited = false;
-  await api.ptyKill(id);
-  if (!views.has(id)) return;
-  view.term.reset();
-  view.mode = 'resume';
-  if (visibleIds().includes(id) && view.opened) startClaude(view);
-  else setStatus(view, 'asleep');
+  return restart(view, {
+    kill: () => api.ptyKill(id),
+    exists: () => views.has(id),
+    prepare,
+    reset: () => view.term.reset(),
+    start: () => {
+      if (visibleIds().includes(id) && view.opened) startClaude(view);
+      else setStatus(view, rest);
+    },
+  });
 }

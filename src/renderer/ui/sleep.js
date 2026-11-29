@@ -6,9 +6,8 @@
 // si te necesita o tiene algo que no has visto, ni si Claude dejó algo en marcha
 // (una tarea en segundo plano, una vigilancia o una tarea programada).
 import { api } from './dom.js';
-import { startClaude } from './sessions.js';
+import { restartSession } from './sessions.js';
 import { views, visibleIds } from './state.js';
-import { setStatus } from './status.js';
 
 export let sleepAfterMs = 45 * 60 * 1000;
 export const setSleepAfterMs = (value) => { sleepAfterMs = value; };
@@ -23,17 +22,7 @@ export function sleepIdleSessions() {
   }
 }
 
-async function putToSleep(view) {
-  const id = view.tab.id;
+function putToSleep(view) {
   api.log(`«${view.tab.name}» se duerme tras ${Math.round((Date.now() - view.lastActive) / 60000)} min sin actividad`);
-  view.started = false;
-  view.exited = false;
-  view.goingToSleep = true; // si abres la pestaña mientras se cierra, arranca al terminar
-  await api.ptyKill(id);
-  view.goingToSleep = false;
-  if (!views.has(id)) return;
-  view.term.reset();
-  view.mode = 'resume';
-  if (visibleIds().includes(id) && view.opened) startClaude(view);
-  else setStatus(view, 'sleeping');
+  restartSession(view, { rest: 'sleeping' }); // si abres la pestaña mientras se cierra, arranca al terminar
 }

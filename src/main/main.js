@@ -33,17 +33,21 @@ const { createWorkflow } = require('./workflow');
 const { createPlanTracker, PLAN_NOTE } = require('./plan');
 const { isAgentReport } = require('./turns');
 const { createSuperpowers, powerEffort, powerEnv } = require('./superpowers');
-const { createCapture, CAPTURE_TOOL, worktreeRoots, tabDir, inside } = require('./capture');
+const { boot } = require('./boot');
+const { isFolder } = require('./open-file');
+const { createInterruptWatch, trackSession } = require('./interrupted');
+const { createCapture, hardenNetwork, CAPTURE_TOOL, tabDir, inside } = require('./capture');
 const { createIdeas } = require('./ideas');
 const { createPowerStats } = require('./power-stats');
 const digest = require('./workflow-digest');
-const { findGit, maskSecrets } = require('./secrets');
+const { maskSecrets } = require('./secrets');
+const { worktreeRoots } = require('./worktrees');
 const { jsonIn } = require('./haiku');
 const { readRule } = require('./context');
 const { compactTarget, compactEnv } = require('./project-card');
 const { Tabs } = require('./tabs');
 const { createAppLog, localStamp, safeFileName } = require('./applog');
-const { gitBash, shellList, shellCommand, childEnv, quoteForCmd } = require('./shells');
+const { gitBash, shellList, shellCommand, childEnv, claudeCommand } = require('./shells');
 const { createPtys } = require('./ptys');
 const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
@@ -69,6 +73,7 @@ let review = null; // Codex como segundo revisor del código (review.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let superpowers = null; // SuperPowers por pestaña: pasada final y cómo trabajar (superpowers.js)
+let maybeInterrupted = null; // ¿ha parado el usuario a Claude? (interrupted.js)
 let capture = null; // capturas de pantalla para la revisión visual de SuperPowers (capture.js)
 let ideas = null; // ideas para el proyecto de SuperPowers (ideas.js)
 let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stats.js)
@@ -123,7 +128,8 @@ const ptys = createPtys({
 // Claude del usuario (su plan), nunca con una clave de API ni a través de Bedrock o Vertex,
 // que se cobran aparte: sin la cuenta, no se pregunta y la app sigue sin Haiku.
 const haikuEnv = () => {
-  const env = childEnv({});
+  // Como en claudeCommand: si Claude es un .cmd, no buscar «node» en la carpeta de trabajo.
+  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1' });
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[name];
   return env;
 };
@@ -188,11 +194,12 @@ function restartToUpdate() {
 
 // ── Sesiones de las pestañas ───────────────────────────────────────
 
+// ¿Está guardando su estado para cerrarse? (lo dice la interfaz: ui/status.js)
+const isClosing = (tabId) => Boolean((tabs.get(tabId) || {}).closing);
+
 async function createPty(o) {
   if (!o || typeof o.id !== 'string' || typeof o.cwd !== 'string') return { ok: false, error: 'Petición no válida.' };
-  let isDir = false;
-  try { isDir = fs.statSync(o.cwd).isDirectory(); } catch { /* no existe */ }
-  if (!isDir) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
+  if (!(await isFolder(o.cwd))) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
 
   await ptys.kill(o.id);
   const base = { cwd: o.cwd, cols: o.cols, rows: o.rows };
@@ -205,6 +212,7 @@ async function createPty(o) {
   }
 
   const tab = tabs.ensure(o.id);
+  tab.closing = false;
   if (typeof o.name === 'string' && o.name) tab.name = o.name;
   // SuperPowers (botón de la barra, por pestaña): lo leen la pasada final y la revisión de Codex.
   const powers = o.superpowers === true;
@@ -296,14 +304,8 @@ async function createPty(o) {
     + `${powers ? ' · con SuperPowers' : ''}`
     + `${plugins.length ? ` · plugins: ${plugins.map((p) => p.name).join(', ')}` : ''}`
     + `${logFile ? ` · registro ${path.basename(logFile)}` : ''} · ${path.basename(exe)}`);
-  const env = childEnv(extraEnv);
-  if (/\.(cmd|bat)$/i.test(exe)) {
-    // Instalación por npm: claude es un .cmd y hay que lanzarlo a través de cmd.exe.
-    const line = `/d /s /c "${[exe, ...args].map(quoteForCmd).join(' ')}"`;
-    ptys.spawn(o.id, process.env.ComSpec || 'cmd.exe', line, { ...base, env });
-  } else {
-    ptys.spawn(o.id, exe, args, { ...base, env });
-  }
+  const cmd = claudeCommand(exe, args, childEnv(extraEnv));
+  ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
   // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
@@ -311,11 +313,11 @@ async function createPty(o) {
 }
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
-// pueda revisar (git-init.js). Devuelve { state, reason, excluded (cuántos), repo }.
+// pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), repo }.
 async function powerGit(folder) {
-  const git = await ensureRepo(folder, { hooksDir: path.join(app.getPath('userData'), 'git-sin-hooks'), log: appLog });
+  const git = await ensureRepo(folder, { log: appLog });
   if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de SuperPowers en ${folder}: no se crea (${git.reason})`);
-  return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, repo: isGitRepo(folder) };
+  return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, repo: isGitRepo(folder) };
 }
 
 // «Crear git aquí» (ventanita de SuperPowers): para una pestaña que se abrió con SuperPowers ya
@@ -334,18 +336,31 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (wm) wm.show(); });
+  hardenNetwork(app); // antes de que arranque Chromium
 
-  app.whenReady().then(async () => {
+  const start = async () => {
     Menu.setApplicationMenu(null); // los atajos del menú por defecto chocarían con la terminal
-    store = new Store(path.join(app.getPath('userData'), 'state.json'));
+    store = new Store(path.join(app.getPath('userData'), 'state.json'), {
+      // Al arrancar aún no hay ventana: la interfaz lo pide con app:info (stateProblem).
+      onProblem: (problem) => {
+        appLog(`ERROR con el estado guardado (${problem.kind}): ${problem.detail}`);
+        if (wm) send('state:problem', problem);
+      },
+    });
     logger.enabled = store.get('debugLogs', true) !== false; // activado salvo que se haya apagado
     logger.clean();
+    setInterval(() => logger.clean(), 6 * 3600 * 1000).unref(); // la app puede pasar semanas abierta
     wm = createWindowManager({
       electron: { app, BrowserWindow, dialog, screen },
       store,
       log: appLog,
       dev: DEV,
       onCloseCancelled: () => { if (updater) updater.relaunch = false; }, // ya no se cierra: tampoco se reinicia
+      // La interfaz se ha caído: las sesiones se retoman al recargarla.
+      onCrash: () => {
+        if (workflow) workflow.closeAll(); // los mapas que tenía abiertos ya no lo están
+        return ptys.closeAll();
+      },
     });
     appLog(`──── Claudes ${app.getVersion()} arranca (Electron ${process.versions.electron}, ${app.isPackaged ? 'ejecutable' : 'desde el código'}) ────`);
     process.on('uncaughtException', (err) => {
@@ -399,7 +414,7 @@ if (!app.requestSingleInstanceLock()) {
         const cwd = path.join(app.getPath('temp'), 'Claudes-haiku');
         fs.mkdirSync(cwd, { recursive: true });
         if (netlog) netlog.record({ tabId, kind: 'idea', target: `${folder} (visto bueno de Codex)`, detail: `${review.MODEL} · ¿merece la pena la idea «${idea.title}»?`, dest: 'OpenAI (Codex)', external: true });
-        const result = await codex.askCodex({
+        const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'visto bueno a una idea', tabId }, () => codex.askCodex({
           cwd, model: review.MODEL, effort: 'low', timeout: 3 * 60 * 1000,
           prompt: [
             `Otro asistente propone esta mejora para el proyecto «${path.basename(folder)}». Mira con criterio, en el material de abajo, si el problema existe de verdad y si la mejora merece la pena ahora para quien usa el proyecto.`,
@@ -407,7 +422,7 @@ if (!app.requestSingleInstanceLock()) {
             `Material del proyecto (recortado; lo que parecía una clave va tapado):\n${text}`,
             'Responde solo con este JSON: {"coincide": true o false, "motivo": "una frase en español"}',
           ].join('\n\n'),
-        });
+        }));
         const answer = result.ok ? jsonIn(result.text) : null;
         return answer && typeof answer.coincide === 'boolean' ? { agrees: answer.coincide, why: String(answer.motivo || '').slice(0, 200) } : null;
       },
@@ -456,6 +471,8 @@ if (!app.requestSingleInstanceLock()) {
       // El informe de un agente (o el aviso de una tarea terminada) llega como un mensaje, pero no
       // empieza un turno nuevo: lo que el turno lleva hecho sigue contando (turns.js).
       if (event.event === 'UserPromptSubmit' && isAgentReport(event)) event.agentReport = true;
+      const known = tabs.get(tabId);
+      if (known) trackSession(known, event);
       const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
       if (newTurn) {
         review.turnStarted(tabId, event.prompt, event.request);
@@ -487,7 +504,8 @@ if (!app.requestSingleInstanceLock()) {
       // Codex. Si el turno se para con las pruebas sin pasar, la interfaz se lo dice al usuario.
       // Con SuperPowers, antes que todo eso, la pasada final (una vez por turno, si cambió algo):
       // en ella pasa las pruebas, así que el recordatorio de pruebas llega después solo si no lo hizo.
-      if (event.event === 'Stop') {
+      // Al cerrarla con «Guardar estado y cerrar», no se le pide nada más: solo el resumen.
+      if (event.event === 'Stop' && !isClosing(tabId)) {
         event.superAsk = superpowers.willAsk(tabId);
         // Codex revisa mientras Claude hace la pasada final (lo que encuentre, al terminarla).
         if (event.superAsk) review.startEarly(tabId);
@@ -524,6 +542,16 @@ if (!app.requestSingleInstanceLock()) {
       delete event.narr; // solo para el panel «Actividad»
       send('hook', tabId, event);
     });
+    // El usuario ha parado a Claude: no hay aviso de Claude Code, así que se le da uno a todo.
+    maybeInterrupted = createInterruptWatch({
+      tabs,
+      stopped: (tabId) => {
+        appLog(`el usuario ha parado a Claude en ${tabLabel(tabId)}`);
+        review.interrupted(tabId);
+        narrator.event(tabId, { event: 'Interrupted' });
+        send('hook', tabId, { event: 'Interrupted' });
+      },
+    });
     // Solo para pruebas: los mensajes se bloquean antes de llegar al modelo (no gastan tokens).
     hookServer.blockPrompts = DEV && Boolean(process.env.CLAUDES_BLOCK_PROMPTS);
     // Si el contexto del proyecto cambió con la sesión abierta, se le da a Claude con el siguiente mensaje.
@@ -559,6 +587,7 @@ if (!app.requestSingleInstanceLock()) {
     hookServer.respond = async (tabId, eventName, event, signal) => {
       // Al pararse Claude: la revisión de Codex, si toca.
       if (eventName === 'Stop') {
+        if (isClosing(tabId)) return null;
         if (event.superAsk) return superpowers.answer(tabId);
         return event.testsAsk ? testcheck.answer(tabId) : review.onStop(tabId, event, signal);
       }
@@ -606,22 +635,21 @@ if (!app.requestSingleInstanceLock()) {
       // La segunda opinión siempre; las imágenes, si están activadas; las capturas de pantalla,
       // solo en las pestañas con SuperPowers (también al llamarla: mcp.js mira la lista).
       tools: (tabId) => [...codexState.tools(), ...(superpowers && superpowers.on(tabId) ? [CAPTURE_TOOL] : [])],
-      callTool: (tabId, name, args, signal) => {
+      callTool: async (tabId, name, args, signal) => {
         if (name === CAPTURE_TOOL.name) {
           const tab = tabs.get(tabId) || {};
           // Las páginas de la carpeta del proyecto y de sus copias de trabajo de git (las ideas se
           // prueban en una). La carpeta en la que trabaja la sesión solo sirve para las rutas
           // relativas, y solo si es una de ellas: no abre otras.
-          return worktreeRoots(tab.folder, findGit()).then(async (copies) => {
-            const roots = [tab.folder, ...copies].filter(Boolean);
-            const base = tab.cwd && inside(tab.cwd, roots) ? tab.cwd : tab.folder;
-            const shot = await capture.take(tabId, args, { roots, base, signal });
+          const roots = [tab.folder, ...await worktreeRoots(tab.folder)].filter(Boolean);
+          const base = tab.cwd && inside(tab.cwd, roots) ? tab.cwd : tab.folder;
+          return capture.take(tabId, args, { roots, base, signal }).then((shot) => {
             superpowers.captured(tabId, shot.images); // la pasada final sabe que ha mirado la pantalla
             logCdn(tabId, shot);
             return shot;
           });
         }
-        return name === codex.OPINION_TOOL.name ? review.secondOpinion(tabId, args, signal) : codexState.drawImage(tabId, args);
+        return name === codex.OPINION_TOOL.name ? review.secondOpinion(tabId, args, signal) : codexState.drawImage(tabId, args, signal);
       },
     });
     const innerMcp = hookServer.mcp;
@@ -681,11 +709,12 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits,
-      previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere,
+      previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
     });
-    wm.create();
     limits.start();
-  });
+    await wm.create();
+  };
+  app.whenReady().then(() => boot(start, { app, dialog, logsDir }));
 
   app.on('window-all-closed', () => {
     ptys.killAll();

@@ -4,16 +4,23 @@ const fs = require('fs');
 const path = require('path');
 
 const CLOSE_BUTTONS = ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'];
+const WAIT_BUTTONS = ['Cerrar ya', 'Seguir esperando'];
+const MAX_RELOADS = 3; // si la interfaz se cae, veces que se recarga sola…
+const RELOAD_WINDOW = 10 * 60 * 1000; // …en este tiempo
 
 // electron: { app, BrowserWindow, dialog, screen }; store: el guardado de la app;
 // log(texto): registro de la app; dev: se ejecuta desde el código;
-// onCloseCancelled(): el usuario ha elegido «Cancelar» al preguntarle si cerrar.
-function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
+// onCloseCancelled(): al final no se cierra («Cancelar», o «No cerrar» si falla un resumen).
+// onCrash(): la interfaz se ha caído: cierra las sesiones (devuelve una promesa).
+function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCrash = async () => {}, now = Date.now }) {
   const { app, BrowserWindow, dialog, screen } = electron;
   let win = null;
   let busy = 0; // sesiones trabajando o esperándote: se pregunta antes de cerrar
   let closeApproved = false; // el usuario ya ha decidido cerrar aunque haya sesiones trabajando
   let closeDialogOpen = false;
+  let crashes = []; // cuándo se ha caído la interfaz
+  let crashed = false; // se ha recargado tras caerse: la interfaz lo cuenta al volver
+  let saving = false; // la interfaz está guardando el estado de las sesiones para cerrar
 
   function initialBounds() {
     const saved = store.get('window', null);
@@ -39,6 +46,36 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
     if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
   }
 
+  // La interfaz se ha caído. Sin ella, las sesiones seguirían donde nadie puede verlas ni
+  // contestarles, y al abrir su pestaña habría dos Claude en la misma conversación: se cierran
+  // y, al recargar, retoman su conversación. Si se cae una y otra vez, se pregunta.
+  async function recover() {
+    busy = 0; // ya no hay nada que guardar antes de cerrar
+    saving = false;
+    crashed = true;
+    crashes = [...crashes, now()].filter((at) => now() - at < RELOAD_WINDOW);
+    await onCrash();
+    if (!win || win.isDestroyed()) return;
+    if (crashes.length > MAX_RELOADS) {
+      win.show(); // puede no haberse llegado a ver
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'error',
+        message: 'La ventana de ClaudHome se ha cerrado varias veces por un fallo',
+        detail: 'Tus conversaciones están guardadas. Puedes volver a intentarlo o cerrar ClaudHome y abrirlo más tarde.',
+        buttons: ['Volver a intentarlo', 'Cerrar ClaudHome'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (!win || win.isDestroyed()) return;
+      if (response === 1) { closeApproved = true; win.close(); return; }
+      crashes = [];
+    }
+    win.webContents.reload();
+  }
+
+  // Devuelve una promesa: falla si la interfaz no se puede cargar. Si se ha caído mientras
+  // cargaba (ya se está recargando) o se ha cerrado la ventana, eso no es un fallo.
   function create() {
     win = new BrowserWindow({
       ...initialBounds(),
@@ -60,7 +97,7 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
     });
     if (store.get('window', {}).maximized) win.maximize();
 
-    win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+    const loaded = Promise.resolve(win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html')));
     win.once('ready-to-show', () => (process.env.CLAUDES_SHOT ? win.showInactive() : win.show()));
 
     let boundsTimer = null;
@@ -85,6 +122,22 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
       const ask = (dev && process.env.CLAUDES_AUTO_CONFIRM)
         ? () => Promise.resolve({ response: 0 }) // solo para pruebas automáticas
         : (options) => dialog.showMessageBox(win, options);
+      if (saving) {
+        // Ya se está cerrando: no se empieza otro cierre, pero se puede no esperar.
+        ask({
+          type: 'question',
+          message: 'ClaudHome está guardando el estado de las sesiones',
+          detail: 'Se cerrará solo al terminar. Si cierras ya, la conversación queda guardada igualmente: solo puede faltar el resumen de por dónde iba.',
+          buttons: WAIT_BUTTONS,
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        }).then(({ response }) => {
+          closeDialogOpen = false;
+          if (response === 0 && win) { closeApproved = true; win.close(); }
+        });
+        return;
+      }
       ask({
         type: 'question',
         message: n === 1 ? 'Claude está trabajando en una sesión' : `Claude está trabajando en ${n} sesiones`,
@@ -99,7 +152,7 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
         if (response === 2) onCloseCancelled(); // ya no se cierra
         if (!win) return;
         if (response === 1) { closeApproved = true; win.close(); }
-        else if (response === 0) send('app:wrapup'); // la interfaz avisa con app:closeNow al terminar
+        else if (response === 0) { saving = true; send('app:wrapup'); } // la interfaz avisa con app:closeNow (o app:closeCancelled) al terminar
       });
     });
     win.on('closed', () => { win = null; });
@@ -110,12 +163,17 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
     win.webContents.on('before-input-event', (_event, input) => {
       if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
     });
-    // Si la interfaz se cae o deja de responder, que quede constancia.
-    win.webContents.on('render-process-gone', (_event, details) => log(`la interfaz se ha caído: ${details.reason} (código ${details.exitCode})`));
+    win.webContents.on('render-process-gone', (_event, details) => {
+      if (details.reason === 'clean-exit') return; // se está cerrando
+      log(`la interfaz se ha caído: ${details.reason} (código ${details.exitCode})`);
+      recover().catch((err) => log(`no se ha podido recargar la interfaz: ${(err && err.message) || err}`));
+    });
+    // Si deja de responder, que quede constancia.
     win.on('unresponsive', () => log('la ventana ha dejado de responder'));
     win.on('responsive', () => log('la ventana vuelve a responder'));
 
     if (dev) devTools();
+    return loaded.then(() => undefined, (err) => { if (win && !crashes.length) throw err; });
   }
 
   // Ayudas solo para desarrollo: mensajes de la interfaz en la consola y captura
@@ -155,6 +213,10 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled }) {
     close() { if (win) win.close(); },
     // Cierra sin preguntar: el usuario ya lo ha decidido.
     closeNow() { closeApproved = true; if (win) win.close(); },
+    // Al final no se cierra.
+    closeCancelled() { saving = false; onCloseCancelled(); },
+    // ¿Se ha recargado tras una caída? Se dice una vez.
+    takeCrash() { const was = crashed; crashed = false; return was; },
     setBusy(n) { busy = Math.max(0, Number(n) || 0); },
     get win() { return win; },
   };

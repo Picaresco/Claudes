@@ -1,4 +1,5 @@
 // ── Estado de las sesiones y avisos ──────────────────────────────
+import { askSummary, failedQuestion, statusBefore } from './closing.js';
 import { WRAPUP_PROMPT } from './constants.js';
 import { api } from './dom.js';
 import { renderTabs, renderHeads, renderStatusbar } from './render.js';
@@ -20,32 +21,42 @@ export function setStatus(view, status) {
   showPendingIdea(view); // una idea que esperaba a que Claude terminase
 }
 
-// Cierre ordenado: interrumpe lo que Claude esté haciendo y le pide que deje
-// anotado su estado. La promesa se resuelve con:
-//   'saved'  → Claude ha terminado de escribir su resumen
-//   'forced' → el usuario no ha querido esperar
-//   'failed' → no se pudo enviar la petición o ha tardado demasiado
+// Cierre ordenado: pide a Claude que deje anotado su estado (closing.js). Devuelve la promesa
+// con el resultado; si el intento anterior falló, es uno nuevo. Mientras dura, el proceso
+// principal no le pide las pruebas ni la revisión de Codex.
 export function wrapUp(view) {
-  if (view.closing) return view.closing.promise;
-  if (!view.started) return Promise.resolve('failed');
-  const closing = { sent: false, submitted: false, result: null, timers: [] };
-  closing.promise = new Promise((resolve) => {
-    closing.finish = (result) => {
-      if (closing.result) return;
-      closing.result = result;
-      closing.timers.forEach(clearTimeout);
-      resolve(result);
-    };
+  if (!view.started) return Promise.resolve('gone');
+  if (view.closing && view.closing.result !== 'failed') return view.closing.promise;
+  api.sessionClosing(view.tab.id, true);
+  view.closing = askSummary({
+    status: view.closing ? view.closing.status : statusBefore(view.status),
+    interrupt: () => {
+      api.ptyWrite(view.tab.id, '\x1b'); // Esc interrumpe el turno en curso (o rechaza el permiso pendiente)
+      api.maybeInterrupted(view.tab.id); // y eso no manda ningún aviso
+    },
+    paste: () => view.term.paste(WRAPUP_PROMPT),
+    enter: () => api.ptyWrite(view.tab.id, '\r'),
+    after: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
   });
-  view.closing = closing;
   setStatus(view, 'closing');
-  const later = (ms, fn) => closing.timers.push(setTimeout(fn, ms));
-  api.ptyWrite(view.tab.id, '\x1b'); // Esc interrumpe el turno en curso (o rechaza el permiso pendiente)
-  later(1500, () => view.term.paste(WRAPUP_PROMPT));
-  later(1900, () => { closing.sent = true; api.ptyWrite(view.tab.id, '\r'); });
-  later(1900 + 15000, () => { if (!closing.submitted) closing.finish('failed'); });
-  later(3 * 60 * 1000, () => closing.finish('failed'));
-  return closing.promise;
+  view.closing.promise.then((result) => api.log(`resumen para cerrar «${view.tab.name}»: ${result}${view.closing && view.closing.why ? ` (${view.closing.why})` : ''}`));
+  return view.closing.promise;
+}
+
+// Qué hacer con las sesiones que no han podido: 'retry', 'close' o 'cancel'.
+export async function askFailed(failed) {
+  const { answers, ...question } = failedQuestion(failed.map((view) => ({ name: view.tab.name, why: view.closing && view.closing.why })));
+  return answers[await api.choose(question)] || 'cancel';
+}
+
+// Al final no se cierra: la sesión vuelve al estado en el que esté.
+export function cancelWrapUp(view) {
+  const { closing } = view;
+  if (!closing) return;
+  closing.finish('forced');
+  view.closing = null;
+  api.sessionClosing(view.tab.id, false);
+  setStatus(view, view.started ? closing.status : 'exited');
 }
 
 // Deja que Claude salga por sí mismo, como al pulsar Ctrl+C hasta salir: la

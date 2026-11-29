@@ -105,6 +105,48 @@ test('la huella dice qué archivos han cambiado, sin releer los que no', async (
   assert.deepEqual(changes.removed, ['README.md']);
 });
 
+test('mirar un proyecto grande no congela la app: nada de lecturas que la paren, y unas pocas a la vez', async (t) => {
+  const dir = tempDir(t);
+  for (let i = 0; i < 120; i += 1) {
+    const sub = path.join(dir, `m${i % 6}`);
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, `f${i}.js`), `import x from './x${i}';\n`);
+  }
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"grande"}');
+  fs.writeFileSync(path.join(dir, 'binario.js'), 'a\0b');
+  // Las lecturas síncronas dentro del proyecto, apuntadas; y cuántas de las otras hay a la vez.
+  const blocking = [];
+  for (const name of ['lstatSync', 'statSync', 'readFileSync', 'readdirSync', 'openSync', 'existsSync']) {
+    const original = fs[name];
+    t.mock.method(fs, name, (file, ...rest) => {
+      if (String(file).startsWith(dir)) blocking.push(`${name} ${file}`);
+      return original(file, ...rest);
+    });
+  }
+  let open = 0;
+  let most = 0;
+  const { lstat } = fs.promises;
+  t.mock.method(fs.promises, 'lstat', async (...args) => {
+    open += 1;
+    most = Math.max(most, open);
+    try { await new Promise((resolve) => { setTimeout(resolve, 2); }); return await lstat(...args); } finally { open -= 1; }
+  });
+  const print = await digest.fingerprint(dir);
+  assert.equal(Object.keys(print.manifest).length, 122);
+  assert.equal(Object.keys(print.manifest)[0], 'package.json'); // en el mismo orden: por interés
+  assert.ok(most > 1 && most <= 8, `${most} a la vez`);
+  const shown = await digest.material(dir);
+  assert.ok(shown.used.includes('package.json') && shown.used.includes('m0/f0.js') && !shown.used.includes('binario.js'));
+  assert.deepEqual(blocking, []);
+});
+
+test('arrancar una sesión y elegir carpetas tampoco esperan al disco parando la app', () => {
+  const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', file), 'utf8');
+  assert.doesNotMatch(read('ipc.js'), /statSync/);
+  const main = read('main.js');
+  assert.doesNotMatch(main.slice(main.indexOf('async function createPty'), main.indexOf('// SuperPowers con Codex: git local')), /statSync/);
+});
+
 test('lo que devuelve el modelo se comprueba: referencias rotas fuera y reglas solo con su archivo', () => {
   const map = validate(MAP, new Set(['src/index.js', 'src/db.js', 'package.json']));
   assert.deepEqual(map.bloques.map((b) => b.id), ['cliente', 'api', 'bd', 'pago']);
@@ -231,6 +273,34 @@ test('«Empieza aquí», «datos sensibles» y las reglas del bloque tienen su f
   }
 });
 
+// Si Codex se puede usar y lo que enseña su indicador mientras hace un mapa.
+const working = [];
+const codexIs = (usable) => ({
+  usable: () => usable,
+  during: async (job, task) => { working.push(`+ ${job.kind} ${job.icon} ${job.name}`); try { return await task(); } finally { working.push(`- ${job.name}`); } },
+});
+
+test('si la interfaz se cae con mapas abiertos, dejan de actualizarse solos', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'm') });
+  wf.open(dir, 't1');
+  wf.open(dir, 't2');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.ok(wf.get(dir).next > 0); // hay otra comprobación programada
+  wf.closeAll();
+  assert.equal(wf.get(dir).next, 0);
+  fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'cambio\n');
+  await wait(200);
+  assert.equal(asked, 1);
+  wf.open(dir, 't1'); // y al volver a abrirlo, sigue como siempre
+  assert.ok(await until(() => asked === 2));
+  wf.stop();
+  working.length = 0;
+});
+
 test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambia con la ventana abierta', async (t) => {
   const dir = project(t);
   const data = tempDir(t);
@@ -241,7 +311,7 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
     askCodex: async ({ prompt, effort }) => { asked.push({ prompt, effort }); return { ok: true, text: JSON.stringify(MAP) }; },
   };
   const make = (extra = {}) => createWorkflow({
-    codexState: { usable: () => true }, codex, model: 'modelo', findClaude: () => null,
+    codexState: codexIs(true), codex, model: 'modelo', findClaude: () => null,
     workDir: () => path.join(data, 'vacia'), dir: () => path.join(data, 'mapas'), send: (ch, snap) => sent.push(snap), ...extra,
   });
   const wf = make();
@@ -250,6 +320,7 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
   assert.ok(await until(() => wf.get(dir).status === 'ready'));
   assert.equal(asked.length, 1);
   assert.equal(asked[0].effort, 'medium');
+  assert.deepEqual(working.splice(0), [`+ map map ${path.basename(dir)}`, `- ${path.basename(dir)}`]); // el indicador de Codex lo enseña
   assert.match(asked[0].prompt, /Dibuja el mapa/);
   assert.ok(!asked[0].prompt.includes(fakeKey()));
   assert.equal(wf.get(dir).map.bloques.length, 4);
@@ -339,7 +410,7 @@ test('al entrar en un proyecto el mapa se prepara solo, de uno en uno y como muc
       return { ok: true, text: JSON.stringify({ ...MAP, stack: [{ nombre: 'Node.js', version: '22', para: 'el servidor' }] }) };
     },
   };
-  const wf = createWorkflow({ codexState: { usable: () => true }, codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
   t.after(() => wf.stop());
   wf.enter(one, 't1');
   wf.enter(two, 't2'); // otro proyecto: espera su turno
@@ -360,7 +431,7 @@ test('al entrar en un proyecto el mapa se prepara solo, de uno en uno y como muc
 test('sin Codex y con el plan al 80 %, al entrar no se dibuja el primer mapa; al pulsar «Workflow» sí', async (t) => {
   const dir = project(t);
   const data = tempDir(t);
-  const wf = createWorkflow({ codexState: { usable: () => false }, codex: {}, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), planBusy: () => true });
+  const wf = createWorkflow({ codexState: codexIs(false), codex: {}, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), planBusy: () => true });
   t.after(() => wf.stop());
   wf.enter(dir, 't1');
   assert.ok(await until(() => wf.get(dir)?.paused));
@@ -375,11 +446,11 @@ test('sin Codex y con el plan de Claude al 80 %, el mapa no se rehace solo', asy
   const data = tempDir(t);
   const codex = { chatgptLogin: async () => true, askCodex: async () => ({ ok: true, text: JSON.stringify(MAP) }) };
   const opts = { codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') };
-  const withCodex = createWorkflow({ ...opts, codexState: { usable: () => true } });
+  const withCodex = createWorkflow({ ...opts, codexState: codexIs(true) });
   withCodex.open(dir, 't1');
   assert.ok(await until(() => withCodex.get(dir).status === 'ready'));
   withCodex.stop();
-  const noCodex = createWorkflow({ ...opts, codexState: { usable: () => false }, planBusy: () => true });
+  const noCodex = createWorkflow({ ...opts, codexState: codexIs(false), planBusy: () => true });
   noCodex.open(dir, 't1');
   fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'cambio\n');
   assert.ok(await until(() => noCodex.get(dir).paused));

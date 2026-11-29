@@ -30,7 +30,7 @@ export function renderCodex(info) {
   } else if (codexInfo.busy > 0) {
     state = 'busy';
     label = 'Codex trabajando…';
-    title = 'Codex está trabajando para una sesión: una segunda opinión, la crítica de un plan o una imagen.';
+    title = 'Codex está trabajando: una segunda opinión, la crítica de un plan, una revisión, una imagen o el mapa de un proyecto.';
   } else if (!codexInfo.enabled) {
     state = 'ready';
     label = 'Desactivadas';
@@ -58,8 +58,8 @@ export function renderCodex(info) {
 // para qué proyecto y cuánto lleva.
 const LIMIT_WARN = 80; // % del límite de uso de Codex a partir del cual se avisa
 // Un icono por cada cosa que hace: revisar el código, criticar un plan, dar una segunda
-// opinión (un escudo si es de seguridad) o generar una imagen.
-const JOB_ICONS = { review: '#codex-job-review', plan: '#codex-job-plan', opinion: '#codex-job-opinion', security: '#codex-job-security', draw: '#codex-job-draw' };
+// opinión (un escudo si es de seguridad), generar una imagen o hacer el mapa del Workflow.
+const JOB_ICONS = { review: '#codex-job-review', plan: '#codex-job-plan', opinion: '#codex-job-opinion', security: '#codex-job-security', draw: '#codex-job-draw', map: '#codex-job-map' };
 const iconOf = (job) => (JOB_ICONS[job.icon] ? job.icon : job.kind === 'draw' ? 'draw' : 'opinion');
 const quoted = (name) => (name ? `«${name}»` : 'una sesión');
 const listed = (items) => (items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}` : items.join(''));
@@ -69,6 +69,7 @@ function renderCodexStatus() {
   const jobs = usable ? codexInfo.jobs || [] : [];
   const advising = jobs.filter((job) => job.kind === 'advise');
   const drawing = jobs.filter((job) => job.kind === 'draw');
+  const mapping = jobs.filter((job) => job.kind === 'map');
   const limits = usable ? codexInfo.limits : null;
   const level = !limits ? '' : limits.reached ? 'reached' : limits.pct >= LIMIT_WARN ? 'high' : '';
   let text;
@@ -76,10 +77,11 @@ function renderCodexStatus() {
   else if (!codexInfo.loggedIn) text = 'Codex está instalado, pero sin sesión iniciada: ejecuta «codex login». Pulsa para volver a comprobar.';
   else if (!usable) text = 'Codex está instalado, pero con una clave de API: ClaudHome solo lo usa con tu cuenta de ChatGPT. Pulsa para volver a comprobar.';
   else {
-    const doing = [
+    const doing = listed([
       advising.length ? `asesorando a Claude en ${listed(advising.map((job) => `${quoted(job.tab)} (${job.what})`))}` : '',
       drawing.length ? `generando una imagen para ${listed(drawing.map((job) => quoted(job.tab)))}` : '',
-    ].filter(Boolean).join(' y ');
+      mapping.length ? `haciendo el mapa de ${listed(mapping.map((job) => quoted(job.tab)))}` : '',
+    ].filter(Boolean));
     const week = limits && limits.windowMins === 10080 ? ' semanal' : ' de uso';
     const limit = level === 'reached' ? ' Ha agotado su límite de uso: hasta que se renueve no puede asesorar ni dibujar (la barra inferior dice cuándo).'
       : level === 'high' ? ` Ojo: lleva el ${Math.round(limits.pct)} % de su límite${week} (la barra inferior dice cuándo se renueva).` : '';

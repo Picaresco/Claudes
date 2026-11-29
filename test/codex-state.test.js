@@ -99,6 +99,27 @@ test('cada trabajo de Codex se ve con su pestaña, su icono y desde cuándo, y d
   s.state.stop();
 });
 
+test('lo que Codex hace para la app por su cuenta también se ve, y se quita aunque falle', async () => {
+  const s = await setup();
+  await s.state.refresh();
+  const ends = [];
+  const map = (name) => s.state.during({ kind: 'map', name, what: 'el mapa del proyecto', icon: 'map' }, () => new Promise((resolve) => { ends.push(resolve); }));
+  const first = map('web');
+  const second = map('tienda');
+  s.state.adviseBusy(1, 't1', 'segunda opinión', 'opinion');
+  assert.deepEqual(s.state.info().jobs.map((j) => [j.kind, j.tab, j.icon, j.background]), [['map', 'web', 'map', true], ['map', 'tienda', 'map', true], ['advise', 'Web', 'opinion', false]]);
+  assert.equal(s.sent.at(-1)[1].busy, 3); // la interfaz lo sabe
+  ends[1]('listo'); // acaba el segundo: se quita ese y no el primero
+  assert.equal(await second, 'listo');
+  assert.deepEqual(s.state.info().jobs.map((j) => j.tab), ['web', 'Web']);
+  ends[0]();
+  await first;
+  await assert.rejects(s.state.during({ kind: 'advise', tabId: 't1', what: 'visto bueno a una idea', icon: 'opinion' }, () => { throw new Error('sin respuesta'); }), /sin respuesta/);
+  assert.equal(s.sent.at(-1)[1].busy, 1);
+  s.state.adviseBusy(-1, 't1', 'segunda opinión', 'opinion');
+  s.state.stop();
+});
+
 test('una imagen: se niega si no toca y, pase lo que pase, el pincel se quita al terminar', async () => {
   const s = setup();
   await s.state.refresh();

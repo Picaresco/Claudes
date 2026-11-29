@@ -2,6 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { guardedEnv } = require('./git');
 const { execFile, execFileSync, spawn } = require('child_process');
 const { localStamp } = require('./applog');
 
@@ -236,70 +237,39 @@ function resolveOutput(cwd, file) {
   return freePath(target);
 }
 
-// Pide una imagen a Codex y la copia a la carpeta de la sesión.
+// Pide una imagen a Codex y la copia a la carpeta de la sesión. Se para como todo lo de Codex
+// (runCodex): con `signal`, si tarda demasiado o al cerrar la app.
 // Devuelve { path } o lanza un error con un mensaje explicable al usuario.
-function generateImage({ description, shape, transparent, file, cwd, workDir }) {
-  return new Promise((resolve, reject) => {
-    const exe = findCodex();
-    if (!exe) { reject(new Error('Codex no está instalado en este equipo.')); return; }
-    if (typeof description !== 'string' || !description.trim()) { reject(new Error('Falta la descripción de la imagen.')); return; }
-    let target;
-    try {
-      target = resolveOutput(cwd, file); // se comprueba antes de gastar una generación
-    } catch (err) {
-      reject(err);
-      return;
-    }
-
-    fs.mkdirSync(workDir, { recursive: true });
-    const started = Date.now() - 2000; // margen por la resolución del reloj del disco
-    // La petición va por la entrada estándar («-»): así no hay límites ni comillas que escapar.
-    // --ephemeral: no deja la petición en el historial de sesiones de Codex.
-    // --sandbox read-only: Codex no puede cambiar nada del equipo; la imagen la guarda él en su carpeta.
-    // La carpeta de trabajo, como directorio (con -C, una ruta con espacios se partiría en cmd.exe).
-    const args = ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-'];
-    const l = launcher(exe);
-    const child = spawn(l.command, [...l.prefix, ...args], { cwd: workDir, env: reviewEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: l.shell });
-
-    // Su salida se lee evento a evento, sin guardarla: interesan el último mensaje y los errores.
-    const tracker = messageTracker();
-    const out = lineReader((line) => { const event = jsonEvent(line); if (event) tracker.event(event); });
-    let stderr = ''; // solo lo último
-    let settled = false;
-    const finish = (fn, value) => { if (!settled) { settled = true; clearTimeout(timer); fn(value); } };
-    const timer = setTimeout(() => {
-      try { child.kill(); } catch { /* ya había salido */ }
-      finish(reject, new Error('Codex ha tardado más de 5 minutos y se ha cancelado la petición.'));
-    }, GENERATE_TIMEOUT);
-
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => out.push(chunk));
-    child.stderr.on('data', (chunk) => { stderr = keepTail(stderr + chunk, MAX_LOG); });
-    child.on('error', (err) => finish(reject, new Error(`No se pudo ejecutar Codex: ${err.message}`)));
-    child.on('close', (code) => {
-      out.end();
-      const { message: lastMessage, failure } = tracker.result();
-      const named = lastMessage.replace(/^["'`]+|["'`]+$/g, '');
-      const source = IMAGE_FILE.test(named) && fs.existsSync(named) ? named : newestGeneratedImage(started);
-      if (!source) {
-        const reason = failure || lastMessage || stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `Codex terminó con el código ${code}.`;
-        finish(reject, new Error(`Codex no ha generado ninguna imagen. ${reason}`.slice(0, 800)));
-        return;
-      }
-      try {
-        const final = freePath(target); // por si alguien creó ese archivo mientras tanto
-        fs.mkdirSync(path.dirname(final), { recursive: true });
-        fs.copyFileSync(source, final);
-        finish(resolve, { path: final });
-      } catch (err) {
-        finish(reject, new Error(`La imagen se generó (${source}) pero no se pudo copiar a su destino: ${err.message}`));
-      }
-    });
-
-    child.stdin.on('error', () => { /* Codex cerró la entrada antes de tiempo */ });
-    child.stdin.end(buildPrompt({ description: description.trim(), shape, transparent }));
+async function generateImage({ description, shape, transparent, file, cwd, workDir, signal = null, timeout = GENERATE_TIMEOUT }) {
+  if (!findCodex()) throw new Error('Codex no está instalado en este equipo.');
+  if (typeof description !== 'string' || !description.trim()) throw new Error('Falta la descripción de la imagen.');
+  const target = resolveOutput(cwd, file); // se comprueba antes de gastar una generación
+  fs.mkdirSync(workDir, { recursive: true });
+  const started = Date.now() - 2000; // margen por la resolución del reloj del disco
+  // La petición va por la entrada estándar («-»): así no hay límites ni comillas que escapar.
+  // --ephemeral: no deja la petición en el historial de sesiones de Codex.
+  // --sandbox read-only: Codex no puede cambiar nada del equipo; la imagen la guarda él en su carpeta.
+  // La carpeta de trabajo, como directorio (con -C, una ruta con espacios se partiría en cmd.exe).
+  const result = await runCodex({
+    args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-'],
+    cwd: workDir, stdin: buildPrompt({ description: description.trim(), shape, transparent }), signal, timeout, json: true,
   });
+  if (result.timedOut) throw new Error(`Codex ha tardado más de ${Math.round(timeout / 60000)} minutos y se ha cancelado la petición.`);
+  if (result.aborted) throw new Error('Se ha cancelado la petición de la imagen.');
+  const named = result.message.replace(/^["'`]+|["'`]+$/g, '');
+  const source = IMAGE_FILE.test(named) && fs.existsSync(named) ? named : newestGeneratedImage(started);
+  if (!source) {
+    const reason = result.failure || result.message || result.log.trim().split(/\r?\n/).slice(-3).join(' ') || `Codex terminó con el código ${result.code}.`;
+    throw new Error(`Codex no ha generado ninguna imagen. ${reason}`.slice(0, 800));
+  }
+  try {
+    const final = freePath(target); // por si alguien creó ese archivo mientras tanto
+    fs.mkdirSync(path.dirname(final), { recursive: true });
+    fs.copyFileSync(source, final);
+    return { path: final };
+  } catch (err) {
+    throw new Error(`La imagen se generó (${source}) pero no se pudo copiar a su destino: ${err.message}`, { cause: err });
+  }
 }
 
 // La herramienta tal como la ve Claude en sus sesiones.
@@ -346,7 +316,7 @@ const REVIEW_TIMEOUT = 12 * 60 * 1000;
 // factura aparte) y sin buscar programas en la carpeta del proyecto (codex.cmd lanza
 // «node» sin ruta).
 function reviewEnv() {
-  const env = { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' };
+  const env = guardedEnv(); // el git que lanza, con las mismas protecciones que el de la app (git.js)
   for (const key of Object.keys(env)) if (/^(OPENAI_API_KEY|CODEX_API_KEY)$/i.test(key)) delete env[key];
   return env;
 }
@@ -398,15 +368,16 @@ function isolation() {
 // Lanza Codex con estos argumentos y, si se da, este texto por la entrada estándar.
 // Siempre sin claves de API del entorno; se para con `signal`, al pasar `timeout` o al
 // cerrar la app (stopReviews). Devuelve { ok, code, text (salida), log (errores y
-// progreso, solo lo último), seconds, aborted, blocked, partial }. Con `json` (codex exec --json)
+// progreso, solo lo último), seconds, aborted, timedOut, blocked, partial }. Con `json` (codex exec --json)
 // la salida se lee evento a evento y no se guarda: `text` queda vacío y se devuelven `message`
 // (el último mensaje de Codex) y `failure` (su error).
 function runCodex({ args, cwd, stdin = null, signal = null, timeout, json = false }) {
   return new Promise((resolve) => {
     const start = Date.now();
     const exe = findCodex();
-    if (!exe) { resolve({ ok: false, code: null, text: '', log: 'Codex no está instalado.', seconds: 0, aborted: false }); return; }
-    if (signal && signal.aborted) { resolve({ ok: false, code: null, text: '', log: '', seconds: 0, aborted: true }); return; }
+    const none = { ok: false, code: null, text: '', log: '', message: '', failure: '', seconds: 0, aborted: false, timedOut: false };
+    if (!exe) { resolve({ ...none, log: 'Codex no está instalado.' }); return; }
+    if (signal && signal.aborted) { resolve({ ...none, aborted: true }); return; }
     const l = launcher(exe);
     // La ruta completa (sin nombres abreviados de Windows), que es la que la zona protegida reconoce.
     let dir = cwd;
@@ -416,6 +387,7 @@ function runCodex({ args, cwd, stdin = null, signal = null, timeout, json = fals
     let log = '';
     let settled = false;
     let aborted = false;
+    let timedOut = false;
     // Con un .cmd, lo que corre es cmd.exe: hay que terminar también lo que lanzó.
     const kill = () => {
       try {
@@ -438,12 +410,12 @@ function runCodex({ args, cwd, stdin = null, signal = null, timeout, json = fals
       if (signal) signal.removeEventListener('abort', onAbort);
       if (json) out.end();
       err.end();
-      resolve({ ...result, ...(tracker ? tracker.result() : {}), ...access.report(), seconds: Math.round((Date.now() - start) / 1000), aborted });
+      resolve({ ...result, ...(tracker ? tracker.result() : {}), ...access.report(), seconds: Math.round((Date.now() - start) / 1000), aborted, timedOut });
     };
     const onAbort = () => { aborted = true; kill(); };
     const stop = () => onAbort();
     activeRuns.add(stop);
-    const timer = setTimeout(() => { kill(); log += '\n[ClaudHome] Codex ha tardado demasiado y se ha cancelado'; }, timeout);
+    const timer = setTimeout(() => { timedOut = true; kill(); log += '\n[ClaudHome] Codex ha tardado demasiado y se ha cancelado'; }, timeout);
     if (signal) {
       if (signal.aborted) { onAbort(); } else signal.addEventListener('abort', onAbort);
     }
@@ -694,5 +666,5 @@ function parseReview(text) {
 module.exports = {
   detect, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
-  readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
+  reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
 };

@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const { createOrder } = require('./in-order');
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const PDF = /\.pdf$/i;
@@ -145,6 +146,11 @@ function createContext({ app, net, log }) {
   const baseDir = () => path.join(app.getPath('userData'), 'contexto');
   const dirFor = (tabId) => path.join(baseDir(), String(tabId).replace(/[^\w-]/g, '_'));
   const sessions = new Map(); // pestaña → { delivered, current, text }
+  // Preparar el contexto de una pestaña, cambiarlo y olvidarlo tarda (documentos en carpetas de
+  // red): se hace en orden, para que lo que quede en el disco, en los permisos y para Claude sea lo
+  // último que se ha pedido.
+  const inOrder = createOrder();
+  const extracted = new Map(); // texto de un Word → de qué versión del documento salió
 
   // Datos de cada elemento para el panel: si existe, qué es, tamaño, archivos…
   async function describe(items) {
@@ -169,21 +175,38 @@ function createContext({ app, net, log }) {
     }));
   }
 
-  // Texto de un Word, guardado junto al resumen; se rehace si el Word es más nuevo.
+  // Texto de un Word, guardado junto al resumen. El nombre lleva una huella de la ruta completa:
+  // dos «informe.docx» de carpetas distintas no pueden compartir texto. Se rehace si el documento
+  // cambia en cualquier sentido; el momento del cambio (ctime) lo pone Windows, así que se nota
+  // también al restaurar una versión con la misma fecha y tamaño.
   async function wordText(tabId, file) {
-    const out = path.join(dirFor(tabId), `${safeName(path.basename(file))}.md`);
+    const full = path.resolve(file);
+    const key = crypto.createHash('sha1').update(process.platform === 'win32' ? full.toLowerCase() : full).digest('hex').slice(0, 10);
+    const out = path.join(dirFor(tabId), `${safeName(path.basename(file))}-${key}.md`);
     try {
-      const [src, dst] = await Promise.all([fs.promises.stat(file), fs.promises.stat(out).catch(() => null)]);
-      if (!dst || dst.mtimeMs < src.mtimeMs) {
+      const src = await fs.promises.stat(file);
+      const version = `${src.size} ${src.mtimeMs} ${src.ctimeMs}`;
+      if (extracted.get(out) !== version || !fs.existsSync(out)) {
         const text = docxToText(file);
         await fs.promises.mkdir(dirFor(tabId), { recursive: true });
         await fs.promises.writeFile(out, `# Texto de ${file}\n\n(Extraído por ClaudHome del documento de Word.)\n\n${text}\n`, 'utf8');
+        extracted.set(out, version);
       }
       return out;
     } catch (err) {
       log(`contexto: no se pudo pasar a texto ${file} (${err.message})`);
       return null;
     }
+  }
+
+  // Quita los textos de documentos que ya no están en el contexto (y los de versiones anteriores
+  // de la app, que podían ser de otro documento con el mismo nombre): Claude puede leer la carpeta.
+  async function pruneTexts(tabId, used) {
+    const names = await fs.promises.readdir(dirFor(tabId)).catch(() => []);
+    await Promise.all(names.filter((name) => name.endsWith('.md') && name !== 'instrucciones.md' && !used.has(name)).map((name) => {
+      extracted.delete(path.join(dirFor(tabId), name));
+      return fs.promises.rm(path.join(dirFor(tabId), name), { force: true }).catch(() => { /* en uso */ });
+    }));
   }
 
   // Resumen que recibe Claude, reglas de lectura y firma del contexto.
@@ -194,7 +217,7 @@ function createContext({ app, net, log }) {
     const allow = [];
     const lines = [];
     const links = [];
-    let wordDir = false;
+    const texts = new Set();
     for (const info of infos) {
       if (info.isLink) {
         const item = enabled.find((i) => isLink(i) && i.url === info.url);
@@ -210,13 +233,14 @@ function createContext({ app, net, log }) {
         lines.push(`- ${info.path}\\ — carpeta con ${count}`);
       } else if (info.kind === 'Word') {
         const text = await wordText(tabId, info.path);
-        if (text) wordDir = true;
+        if (text) texts.add(path.basename(text));
         lines.push(`- ${info.path} — documento de Word${text ? `; su texto está en ${text}` : ''}`);
       } else {
         lines.push(`- ${info.path} — ${info.kind}`);
       }
     }
-    if (wordDir) { const rule = readRule(dirFor(tabId), true); if (rule) allow.push(rule); }
+    await pruneTexts(tabId, texts);
+    if (texts.size) { const rule = readRule(dirFor(tabId), true); if (rule) allow.push(rule); }
     if (!note && !lines.length && !links.length) return { text: '', allow, hash: signature(context) };
     const parts = [
       `# Contexto del proyecto «${tabName || 'sin nombre'}»`,
@@ -332,12 +356,16 @@ function createContext({ app, net, log }) {
   }
 
   // Pestaña cerrada: se borra lo generado (se rehace si se reabre desde Recientes).
-  function forget(tabId) {
+  async function forget(tabId) {
     sessions.delete(tabId);
-    fs.rm(dirFor(tabId), { recursive: true, force: true }, () => { /* en uso */ });
+    for (const file of extracted.keys()) if (path.dirname(file) === dirFor(tabId)) extracted.delete(file);
+    await fs.promises.rm(dirFor(tabId), { recursive: true, force: true }).catch(() => { /* en uso */ });
   }
 
-  return { describe, build, prepare, update, pendingUpdate, linkInfo, forget };
+  const ordered = (task) => (tabId, ...args) => inOrder(tabId, () => task(tabId, ...args));
+  return {
+    describe, build: ordered(build), prepare: ordered(prepare), update: ordered(update), forget: ordered(forget), pendingUpdate, linkInfo,
+  };
 }
 
 module.exports = { createContext, docxToText, readRule, parseTitle };

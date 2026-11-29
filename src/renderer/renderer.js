@@ -24,8 +24,8 @@ import { onHook, onPtyExit, onReviewResult } from './ui/session-events.js';
 import { createView } from './ui/sessions.js';
 import { sleepAfterMs, setSleepAfterMs, sleepIdleSessions } from './ui/sleep.js';
 import { S, views, terms, info, setInfo, byId, clamp, touchMru, toast, save } from './ui/state.js';
-import { setStatus, wrapUp, gracefulExit } from './ui/status.js';
-import { activate } from './ui/tabs.js';
+import { setStatus } from './ui/status.js';
+import { activate, closeAll } from './ui/tabs.js';
 import { pasteClip } from './ui/terminals.js';
 import { renderVoice, renderBrief, renderReview } from './ui/toggles.js';
 import { renderUpdate } from './ui/update.js';
@@ -84,6 +84,15 @@ function restore(saved) {
     S.split = { left: saved.split.left, right: saved.split.right, ratio: clamp(Number(saved.split.ratio) || 0.5, 0.2, 0.8) };
   }
 }
+
+// Lo que se le dice al usuario si algo va mal con lo guardado (src/main/store.js). No se quita solo.
+const STATE_PROBLEMS = {
+  locked: 'No he podido leer tus pestañas, recientes y notas: otro programa está usando el archivo. No se ha perdido nada. Cierra ClaudHome y vuelve a abrirlo; hasta entonces no se guardarán los cambios, para no pisar lo que había.',
+  recovered: 'El archivo con tus pestañas y notas faltaba o estaba dañado, y lo he recuperado de la última copia. Puede faltar algún cambio reciente.',
+  reset: 'El archivo con tus pestañas y notas estaba dañado y no había copia, así que empiezas de cero. Tus conversaciones con Claude siguen ahí: abre cada carpeta con «Continuar la última conversación». El archivo dañado está guardado junto a los datos de la app.',
+  save: 'No se pueden guardar tus pestañas y notas. Comprueba que queda espacio en el disco; mientras tanto, lo sigo intentando.',
+};
+const tellStateProblem = (problem) => { if (problem && STATE_PROBLEMS[problem.kind]) toast(STATE_PROBLEMS[problem.kind], true); };
 
 async function init() {
   setInfo(await api.info());
@@ -243,23 +252,16 @@ async function init() {
   // Los errores de la interfaz también quedan en el registro de la app.
   window.addEventListener('error', (e) => api.log(`ERROR: ${e.message} (${String(e.filename).split('/').pop()}:${e.lineno})`));
   window.addEventListener('unhandledrejection', (e) => api.log(`promesa rechazada: ${(e.reason && e.reason.stack) || e.reason}`));
-  // Cierre de la app con «Guardar estado y cerrar»: cada sesión que trabaja deja
-  // anotado su estado y, cuando todas han terminado, la app se cierra.
-  api.onWrapUpAll(async () => {
-    const busy = [...views.values()].filter((v) => v.started && (v.closing || ['working', 'reviewing', 'planreview', 'consulting', 'needs'].includes(v.status)));
-    if (busy.length) toast(busy.length === 1 ? 'Claude está guardando su estado antes de cerrar…' : 'Las sesiones están guardando su estado antes de cerrar…', true);
-    await Promise.all(busy.map(async (view) => {
-      const result = await wrapUp(view);
-      if (result === 'saved' && views.has(view.tab.id)) await gracefulExit(view);
-    }));
-    api.closeNow();
-  });
+  api.onWrapUpAll(closeAll); // «Guardar estado y cerrar»
 
   for (const tab of S.tabs) createView(tab, 'resume');
   if (S.activeId) touchMru(S.activeId);
   layout();
 
   if (!info.claudeFound) toast('No encuentro Claude Code en este equipo: instálalo o añádelo al PATH.');
+  if (info.crashed) toast('ClaudHome ha tenido un fallo y se ha vuelto a cargar. Las sesiones retoman su conversación; si Claude estaba a medias, dile que continúe.', 15000);
+  api.onStateProblem(tellStateProblem);
+  tellStateProblem(info.stateProblem); // lo último: que otro aviso del arranque no lo tape
 }
 
 init();

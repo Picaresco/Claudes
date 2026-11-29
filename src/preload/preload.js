@@ -124,8 +124,13 @@ contextBridge.exposeInMainWorld('api', {
   log: (text) => ipcRenderer.send('log', String(text)),
 
   // Cierre de la app con sesiones trabajando.
+  onStateProblem: on('state:problem'),
   onWrapUpAll: on('app:wrapup'),
   closeNow: () => ipcRenderer.send('app:closeNow'),
+  closeCancelled: () => ipcRenderer.send('app:closeCancelled'), // al final no se cierra
+  claudeResting: (tabId, resting) => ipcRenderer.send('session:resting', tabId, resting), // lo dice el título de su terminal
+  maybeInterrupted: (tabId) => ipcRenderer.send('session:maybeInterrupted', tabId), // quizá el usuario ha parado a Claude
+  sessionClosing: (tabId, on) => ipcRenderer.send('session:closing', tabId, on), // guarda su estado para cerrarse
 
   // Solo responde al ejecutar desde el código: ratón y teclado simulados para las pruebas.
   devInput: (event) => ipcRenderer.send('dev:input', event),

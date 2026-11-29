@@ -1,7 +1,7 @@
 // ── Tarjeta del proyecto (botón derecho sobre una pestaña) ─────────
 // Lo que necesita del proceso principal: cuándo se compacta la conversación y la dirección del
 // proyecto en GitHub (para compartirla).
-const { execFile } = require('child_process');
+const { runGit } = require('./git');
 
 // Autocompactar: al llegar la conversación a este porcentaje del contexto, Claude Code la resume
 // sola y sigue. 85 % de serie en todos los proyectos; cada pestaña puede tener el suyo.
@@ -55,17 +55,14 @@ function githubUrl(remote) {
 // La dirección en GitHub del proyecto de una carpeta: la del remoto «origin» si es de GitHub;
 // si no, la del primero que lo sea. Sin git, sin remoto o sin GitHub: null. No registra nada
 // de lo que devuelve git (una dirección puede llevar una clave dentro).
-function repoUrl(folder, { run = execFile } = {}) {
-  return new Promise((resolve) => {
-    if (typeof folder !== 'string' || !folder) { resolve(null); return; }
-    run('git', ['-C', folder, 'config', '--get-regexp', '^remote\\..*\\.url$'], { timeout: 5000, windowsHide: true }, (err, stdout) => {
-      if (err || typeof stdout !== 'string') { resolve(null); return; }
-      const remotes = stdout.split(/\r?\n/).map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim())).filter(Boolean)
-        .map(([, name, url]) => ({ name, url: githubUrl(url) })).filter((r) => r.url);
-      const origin = remotes.find((r) => r.name === 'origin');
-      resolve((origin || remotes[0] || {}).url || null);
-    });
-  });
+async function repoUrl(folder, { run = runGit } = {}) {
+  if (typeof folder !== 'string' || !folder) return null;
+  const { ok, stdout } = await run(['config', '--get-regexp', '^remote\\..*\\.url$'], { cwd: folder, timeout: 5000 });
+  if (!ok) return null;
+  const remotes = stdout.split(/\r?\n/).map((line) => /^remote\.(.+)\.url\s+(.+)$/.exec(line.trim())).filter(Boolean)
+    .map(([, name, url]) => ({ name, url: githubUrl(url) })).filter((r) => r.url);
+  const origin = remotes.find((r) => r.name === 'origin');
+  return (origin || remotes[0] || {}).url || null;
 }
 
 module.exports = { DEFAULT_COMPACT, MIN_COMPACT, MAX_COMPACT, compactTarget, compactEnv, githubUrl, repoUrl };

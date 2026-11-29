@@ -5,6 +5,8 @@
 //   folder   carpeta de su sesión
 //   session  conversación de Claude que tiene abierta
 //   log      registro de depuración de Claude de su último arranque
+//   transcript, turns  el registro de su conversación y cuántos mensajes lleva (interrupted.js)
+//   closing  guarda su estado para cerrarse: al pararse no se le pide nada más
 //   usage    último llenado de la conversación enviado a la interfaz
 //   style    estilo de respuesta que ya conoce su sesión: 'explain', 'brief' o null (ninguno
 //            todavía); undefined hasta que arranca una sesión

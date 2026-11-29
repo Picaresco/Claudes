@@ -6,8 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { tempDir } = require('./helpers');
-const { findGit } = require('../src/main/secrets');
-const { ensureRepo, unsuitable, inside, literal, MARK } = require('../src/main/git-init');
+const { findGit } = require('../src/main/git');
+const { runGit } = require('../src/main/git');
+const { ensureRepo, unsuitable, inside, literal, leftOut, MARK } = require('../src/main/git-init');
 
 const git = findGit();
 const noGit = git ? false : 'git no está instalado';
@@ -24,7 +25,7 @@ function project(t, files) {
     fs.writeFileSync(path.join(dir, rel), text);
   }
   fs.mkdirSync(dir, { recursive: true });
-  const opts = { hooksDir: path.join(base, 'sin-hooks'), env: {}, home: path.join(base, 'casa'), drives: async () => [] };
+  const opts = { env: {}, home: path.join(base, 'casa'), drives: async () => [] };
   return { base, dir, opts };
 }
 
@@ -117,4 +118,124 @@ test('ni en la carpeta del usuario ni en una unidad de red', { skip: noGit }, as
     assert.equal(net.state, 'skipped');
     assert.match(net.reason, /unidad de red/);
   }
+});
+
+const committed = (dir) => run(dir, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n').filter(Boolean).sort();
+
+test('lo que se deja fuera se reconoce por su nombre, esté donde esté', () => {
+  for (const rel of ['.env', 'api/.env.local', '.ENV', 'certs/clave.pem', 'web/node_modules/x/a.js', '.ssh/config', 'config/credentials-prod.json', 'salida.log', 'app/dist/a.js']) assert.equal(leftOut(rel), true, rel);
+  for (const rel of ['src/env.js', 'environment.ts', 'docs/pem.md', 'distribucion.md', 'src/build.js', 'credentials.js', 'logs.txt']) assert.equal(leftOut(rel), false, rel);
+});
+
+test('un «!» en .gitignore no mete en la foto ni el .env ni los archivos con claves', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, {
+    '.gitignore': '*\n!*/\n!.gitignore\n!*.js\n!.env\n!*.pem\n',
+    'app.js': 'console.log(1);\n',
+    'src/b.js': 'console.log(2);\n',
+    'config.js': `module.exports = "${fakeKey()}";\n`,
+    '.env': 'VALOR=inventado\n',
+    'certs/clave.pem': 'inventado\n',
+  });
+  const result = await ensureRepo(dir, opts);
+  assert.equal(result.state, 'created');
+  assert.deepEqual(result.excluded, ['config.js']);
+  assert.deepEqual(committed(dir), ['.gitignore', 'app.js', 'src/b.js']);
+  assert.equal(result.files, 3);
+});
+
+test('un texto enorme se queda fuera porque no se revisa; un binario grande sí entra', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, {
+    'app.js': 'console.log(1);\n',
+    'datos.json': `{"k":"${fakeKey()}","relleno":"${'x'.repeat(2200000)}"}\n`,
+  });
+  fs.writeFileSync(path.join(dir, 'foto.bin'), Buffer.alloc(2200000, 0));
+  const result = await ensureRepo(dir, opts);
+  assert.equal(result.state, 'created');
+  assert.deepEqual(result.unchecked, ['datos.json']);
+  assert.deepEqual(committed(dir), ['app.js', 'foto.bin']);
+  assert.equal(run(dir, 'status', '--porcelain'), ''); // no sale como nuevo: si saliera, Codex no podría revisar
+});
+
+test('si un archivo cambia entre que se revisa y se guarda, no queda ninguna clave en la foto', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, { 'app.js': 'console.log(1);\n', 'config.js': 'module.exports = {};\n' });
+  // Justo antes de preparar los archivos, un editor guarda una clave en uno ya revisado.
+  const git2 = (args, options) => {
+    if (args.includes('add')) fs.writeFileSync(path.join(dir, 'config.js'), `module.exports = "${fakeKey()}";\n`);
+    return runGit(args, options);
+  };
+  const result = await ensureRepo(dir, { ...opts, run: git2 });
+  assert.equal(result.state, 'failed');
+  assert.match(result.reason, /ha cambiado/);
+  assert.equal(fs.existsSync(path.join(dir, '.git')), false); // no queda nada, tampoco dentro de .git
+});
+
+test('lo grande también se mira ya preparado: un binario que se cambia por un texto enorme no entra', { skip: noGit }, async (t) => {
+  for (const text of [`${fakeKey()}\n${'x'.repeat(2200000)}`, 'y'.repeat(2200000)]) {
+    const { dir, opts } = project(t, { 'app.js': 'console.log(1);\n' });
+    fs.writeFileSync(path.join(dir, 'datos.bin'), Buffer.alloc(2200000, 0)); // al revisarlo, un binario
+    const git2 = (args, options) => {
+      if (args.includes('add')) fs.writeFileSync(path.join(dir, 'datos.bin'), text);
+      return runGit(args, options);
+    };
+    const result = await ensureRepo(dir, { ...opts, run: git2 });
+    assert.equal(result.state, 'failed');
+    assert.match(result.reason, /datos\.bin ha cambiado/);
+    assert.equal(fs.existsSync(path.join(dir, '.git')), false);
+  }
+});
+
+test('si mientras tanto alguien hace un commit, ni se pisa ni se borra', { skip: noGit }, async (t) => {
+  for (const moment of ['commit-tree', 'update-ref', 'write-tree']) {
+    const { dir, opts } = project(t, { 'app.js': 'console.log(1);\n' });
+    let mine = '';
+    const git2 = async (args, options) => {
+      if (args.includes(moment) && !mine) {
+        run(dir, '-c', 'user.name=Ana', '-c', 'user.email=ana@localhost', 'commit', '-q', '--allow-empty', '-m', 'mío');
+        mine = run(dir, 'rev-parse', 'HEAD');
+      }
+      // En un caso, además, la foto falla por otra cosa: tampoco se borra.
+      return moment === 'write-tree' && args.includes('write-tree') ? { ok: false, code: 1, stdout: '', stderr: 'fallo inventado' } : runGit(args, options);
+    };
+    const result = await ensureRepo(dir, { ...opts, run: git2 });
+    assert.equal(result.state, 'exists', moment);
+    assert.equal(run(dir, 'rev-parse', 'HEAD'), mine, moment);
+    assert.equal(run(dir, 'log', '--format=%s'), 'mío');
+  }
+});
+
+test('si se prepara algo que no se había elegido, no se hace la foto', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, { 'app.js': 'console.log(1);\n', '.env': 'VALOR=inventado\n' });
+  const git2 = async (args, options) => {
+    const result = await runGit(args, options);
+    if (args.includes('add')) await runGit(['add', '-f', '.env'], { cwd: dir });
+    return result;
+  };
+  const result = await ensureRepo(dir, { ...opts, run: git2 });
+  assert.equal(result.state, 'failed');
+  assert.equal(fs.existsSync(path.join(dir, '.git')), false);
+});
+
+test('los nombres raros entran tal cual (comodines, espacios, tildes y los que empiezan por «:» o «!»)', { skip: noGit }, async (t) => {
+  const names = ['a [1].js', 'ñandú é.js', '!importante.js', '#nota.js', '-rf.js', 'sub dir/x.js'];
+  const { dir, opts } = project(t, Object.fromEntries(names.map((n) => [n, '1;\n'])));
+  const result = await ensureRepo(dir, opts);
+  assert.equal(result.state, 'created');
+  assert.equal(result.files, names.length);
+  assert.equal(run(dir, 'ls-files', '-z').split('\0').filter(Boolean).length, names.length);
+});
+
+test('un nombre con comodines no arrastra a otro archivo que se ha dejado fuera', { skip: noGit }, async (t) => {
+  // Como comodín, «a [1].js» también nombraría a «a 1.js», que lleva una clave y que el «!» vuelve a incluir.
+  const { dir, opts } = project(t, { '.gitignore': '!*.js\n', 'a [1].js': '1;\n', 'a 1.js': `module.exports = "${fakeKey()}";\n` });
+  const result = await ensureRepo(dir, opts);
+  assert.equal(result.state, 'created');
+  assert.deepEqual(result.excluded, ['a 1.js']);
+  assert.deepEqual(committed(dir), ['.gitignore', 'a [1].js']);
+});
+
+test('muchos archivos: se revisan y guardan todos', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`src/m${i}.js`, `module.exports = ${i}; // ${'y'.repeat(i * 10)}\n`])));
+  const result = await ensureRepo(dir, opts);
+  assert.deepEqual([result.state, result.files], ['created', 400]);
+  assert.equal(committed(dir).length, 400);
 });

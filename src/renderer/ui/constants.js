@@ -75,6 +75,9 @@ export const STATUS = {
 export const OPTIMIZE_PROMPT = 'Optimiza este proyecto con el método de ClaudHome: limpieza, orden y eficiencia, sin cambiar lo que hace.';
 
 // Lo que se le escribe a Claude cuando se cierra una sesión que está trabajando.
+// Los estados en los que Claude trabaja o te espera.
+export const AT_WORK = ['working', 'reviewing', 'planreview', 'consulting', 'needs'];
+
 export const WRAPUP_PROMPT = 'Voy a cerrar esta sesión ahora. No continúes con la tarea: deja lo que estabas haciendo en un estado coherente y escribe un resumen breve de qué has hecho, qué queda pendiente y cuál es el siguiente paso, para retomarlo cuando vuelva a abrir esta sesión.';
 
 export const THEME = {

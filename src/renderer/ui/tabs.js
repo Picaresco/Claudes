@@ -1,12 +1,13 @@
 // ── Acciones sobre pestañas ──────────────────────────────────────
 import { forgetActivity } from './activity.js';
-import { MAX_RECENTS, MAX_TABS } from './constants.js';
+import { saveAll } from './closing.js';
+import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
 import { cleanContext } from './context.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
-import { createView, startClaude } from './sessions.js';
-import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, visibleIds, newId, save, touchMru } from './state.js';
-import { setStatus, wrapUp, gracefulExit } from './status.js';
+import { createView, restartSession } from './sessions.js';
+import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru } from './state.js';
+import { wrapUp, askFailed, cancelWrapUp, gracefulExit } from './status.js';
 import { focusTerminal } from './views.js';
 
 export function activate(id, side) {
@@ -75,11 +76,15 @@ function addRecent(tab) {
   ].slice(0, MAX_RECENTS);
 }
 
+const savingTabs = new Map(); // pestañas que guardan su estado para cerrarse → promesa con 'close' o 'cancel'
+let closingAll = false; // y la app entera
+
 export async function closeTab(id) {
   const tab = byId(id);
   const view = views.get(id);
   if (!tab || !view) return;
   if (view.closing) {
+    if (view.closing.result) return; // ya se está cerrando, o hay una pregunta abierta
     // Segundo intento mientras guarda su estado: se ofrece no esperar.
     const now = await api.confirm({
       message: `«${tab.name}» está guardando su estado`,
@@ -89,21 +94,57 @@ export async function closeTab(id) {
     if (now && view.closing) view.closing.finish('forced');
     return;
   }
-  if (['working', 'reviewing', 'planreview', 'consulting', 'needs'].includes(view.status)) {
+  if (AT_WORK.includes(view.status)) {
     const choice = await api.choose({
       message: `Claude está trabajando en «${tab.name}»`,
       detail: '«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al reabrir la sesión desde Recientes. '
         + '«Cerrar ya» interrumpe el trabajo en el punto en que esté; la conversación queda guardada igualmente.',
       buttons: ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'],
     });
-    if (choice === 2 || !views.has(id)) return;
+    if (choice === 2 || !views.has(id) || view.closing) return;
     if (choice === 0) {
-      const result = await wrapUp(view);
-      if (result === 'saved' && views.has(id)) await gracefulExit(view);
-      if (!views.has(id)) return;
+      const saving = saveAndClose(view).finally(() => savingTabs.delete(id));
+      savingTabs.set(id, saving);
+      await saving;
+      return;
     }
   }
   removeTab(id);
+}
+
+async function saveAndClose(view) {
+  const { id } = view.tab;
+  const decision = await saveAll([view], { start: wrapUp, ask: askFailed });
+  if (!views.has(id)) return 'close';
+  if (decision === 'cancel') { cancelWrapUp(view); return 'cancel'; }
+  if (view.closing && view.closing.result === 'saved') await gracefulExit(view);
+  if (views.has(id)) removeTab(id);
+  return 'close';
+}
+
+// Cierre de la app con «Guardar estado y cerrar»: cada sesión que trabaja deja anotado su
+// estado y, cuando todas han terminado, la app se cierra. Si alguna no puede, se pregunta una
+// vez por todas; hasta que se decide, ninguna se cierra.
+export async function closeAll() {
+  if (closingAll) return;
+  closingAll = true;
+  try {
+    // Las pestañas que ya se estaban cerrando siguen con lo suyo (y con su pregunta, si hace falta).
+    const mine = [...views.values()].filter((view) => view.started && !savingTabs.has(view.tab.id) && AT_WORK.includes(view.status));
+    const waiting = mine.length + savingTabs.size;
+    if (waiting) toast(waiting === 1 ? 'Claude está guardando su estado antes de cerrar…' : 'Las sesiones están guardando su estado antes de cerrar…', true);
+    const decisions = await Promise.all([saveAll(mine, { start: wrapUp, ask: askFailed }), ...savingTabs.values()]);
+    if (decisions.includes('cancel')) {
+      mine.forEach(cancelWrapUp);
+      api.closeCancelled(); // si era para actualizar, ya no se reinicia
+      toast('No se ha cerrado ClaudHome: tus sesiones siguen abiertas.');
+      return;
+    }
+    await Promise.all(mine.map((view) => (views.has(view.tab.id) && view.closing && view.closing.result === 'saved' ? gracefulExit(view) : null)));
+    api.closeNow();
+  } finally {
+    closingAll = false;
+  }
 }
 
 function removeTab(id) {
@@ -145,16 +186,7 @@ export async function newConversation(id = S.activeId) {
     confirmLabel: 'Empezar nueva',
   });
   if (!ok || !views.has(id)) return;
-  view.started = false;
-  view.exited = false;
-  await api.ptyKill(id);
-  if (!views.has(id)) return;
-  view.term.reset();
-  view.mode = 'new';
-  view.tab.sessionId = null;
-  save();
-  if (visibleIds().includes(id) && view.opened) startClaude(view);
-  else setStatus(view, 'asleep');
+  await restartSession(view, { prepare: () => { view.mode = 'new'; view.tab.sessionId = null; save(); } });
 }
 
 export function startRename(id) {

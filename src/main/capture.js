@@ -3,15 +3,18 @@
 // una página del proyecto en una ventana invisible a varios anchos y le devuelve a Claude las
 // imágenes (y las guarda en <datos de la app>/capturas/<pestaña>), para que vea cómo queda lo
 // que ha cambiado: solapes, textos cortados, desbordes, contraste.
-// Carga archivos de la carpeta del proyecto (su ruta real, sin salirse por un enlace), lo que sirve
-// un servidor en este equipo (localhost) y, de CDN públicos conocidos, solo estilos, fuentes,
-// guiones e imágenes (descargas por https). Todo lo demás que pida la página (otras webs, también
+// Carga archivos de la carpeta del proyecto (su ruta real, sin salirse por un enlace, y nunca los
+// que suelen llevar claves: .env, .git, *.pem…), lo que sirve un servidor en este equipo
+// (localhost; tampoco esos) y, de CDN públicos conocidos, solo estilos, fuentes, guiones e
+// imágenes (descargas por https). Todo lo demás que pida la página (otras webs, también
 // por una redirección) se bloquea y se le avisa: así la herramienta no sirve para sacar nada a
-// internet ni para traer páginas de fuera. Cada captura,
-// en una sesión del navegador aparte, en memoria y sin permisos ni descargas.
+// internet ni para traer páginas de fuera. Lo que no pasa por ese filtro de peticiones se cierra
+// aparte (comprobado con el registro de red de Chromium): un proxy que no lleva a ningún sitio
+// (WebTransport…), sin WebRTC (quitado de la página y, por si acaso, sin UDP) y sin consultas
+// anticipadas al DNS. Cada captura, en una sesión del navegador aparte, en memoria y sin permisos
+// ni descargas.
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const { pathToFileURL, fileURLToPath } = require('url');
 
 const DEFAULT_WIDTHS = [390, 1024, 1440];
@@ -92,7 +95,45 @@ function inside(file, roots) {
   return roots.some((root) => within(target, real(root)));
 }
 
-// ¿Se deja cargar esta dirección? Archivos de las carpetas, este equipo y datos en línea.
+// Lo que suele llevar claves: una página no lo necesita, y desde ella se podría leer. Los nombres
+// de MAYBE también son páginas o datos normales de una web (/admin/credentials), así que solo
+// cuentan en los archivos, no en lo que sirve un servidor.
+const PRIVATE_DIRS = new Set(['.git', '.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker']);
+const anyOf = (list) => new RegExp(`^(?:${list.join('|')})$`, 'i');
+const PRIVATE_FILE = anyOf([
+  '\\.env(?:\\..*)?',
+  '\\.(?:npmrc|yarnrc(?:\\.yml)?|pypirc|netrc|pgpass|htpasswd|git-credentials|dockercfg)',
+  '_netrc',
+  'id_(?:rsa|dsa|ecdsa|ed25519).*',
+  '.*\\.(?:pem|key|pfx|p12|ppk|jks|keystore|kdbx|ovpn|tfstate|tfvars)',
+]);
+const MAYBE = anyOf(['credentials', '(?:.*secret.*|.*credential.*|service-account.*)\\.(?:json|ya?ml|toml|ini|txt|cfg|conf)']);
+// Los nombres de una ruta, sin los puntos y espacios del final, que Windows quita.
+const namesOf = (rel) => rel.split(/[\\/]/).map((part) => part.replace(/[. ]+$/, '').toLowerCase()).filter(Boolean);
+// ¿Lleva claves esta ruta, contada desde la carpeta del proyecto?
+const isPrivate = (rel) => {
+  const names = namesOf(rel);
+  const last = names.at(-1) || '';
+  return names.some((name) => PRIVATE_DIRS.has(name)) || PRIVATE_FILE.test(last) || MAYBE.test(last);
+};
+// ¿Y lo que se pide a un servidor de este equipo? Muchos sirven la carpeta entera del proyecto.
+// Como lo leería él: con los %xx ya cambiados y sin lo que Windows pone tras «:» (.env::$DATA).
+const isPrivateRoute = (pathname) => {
+  const route = pathname.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const names = namesOf(route.split(/[\\/]/).map((part) => part.split(':')[0]).join('/'));
+  return names.some((name) => PRIVATE_DIRS.has(name)) || PRIVATE_FILE.test(names.at(-1) || '');
+};
+// ¿Se puede leer este archivo? Dentro de las carpetas y sin claves, por la ruta pedida y por la de
+// verdad (un enlace con otro nombre no las cuela). Con «:» tras la unidad, Windows lee otro
+// contenido escondido en el archivo, o el mismo con otro nombre (.env::$DATA).
+function readable(file, roots) {
+  const full = path.resolve(file);
+  if (full.slice(2).includes(':') || !inside(full, roots)) return false;
+  const clean = (target, bases) => bases.some((base) => within(target, base) && !isPrivate(path.relative(base, target)));
+  return clean(full, roots.flatMap((root) => [path.resolve(root), real(root)])) && clean(real(full), roots.map(real));
+}
+
+// ¿Se deja cargar esta dirección? Archivos de las carpetas, este equipo (sin claves) y datos en línea.
 function allowRequest(url, roots) {
   let parsed;
   try { parsed = new URL(url); } catch { return false; }
@@ -104,13 +145,13 @@ function allowRequest(url, roots) {
     case 'file:': {
       let file;
       try { file = fileURLToPath(parsed); } catch { return false; }
-      return inside(file, roots);
+      return readable(file, roots);
     }
     case 'http:':
     case 'https:':
     case 'ws:':
     case 'wss:':
-      return isLoopback(parsed.hostname);
+      return isLoopback(parsed.hostname) && !isPrivateRoute(parsed.pathname);
     default:
       return false;
   }
@@ -127,12 +168,71 @@ const CDN_HOSTS = new Set([
   'rsms.me', 'fonts.bunny.net', 'use.typekit.net', 'p.typekit.net', 'cdn.socket.io',
 ]);
 const CDN_TYPES = new Set(['stylesheet', 'font', 'script', 'image']);
-function allowCdn(details) {
+function allowCdn(details, hosts = CDN_HOSTS) {
   if (!details || details.method !== 'GET' || !CDN_TYPES.has(details.resourceType)) return false;
   let parsed;
   try { parsed = new URL(details.url); } catch { return false; }
   return parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.port
-    && CDN_HOSTS.has(parsed.hostname.toLowerCase());
+    && hosts.has(parsed.hostname.toLowerCase());
+}
+
+// Dos ajustes de Chromium para toda la app (su propia ventana no tiene marcos ni consulta nada);
+// tienen que ir antes de que arranque:
+// - Las consultas al DNS que pide <link rel="dns-prefetch"> no pasan por ningún filtro, y
+//   --dns-prefetch-disable no las apaga en Electron.
+// - Los marcos con «sandbox», en el proceso de su página: los que son srcdoc no se pueden detener
+//   hasta quitarles WebRTC (removeWebRtc), y en otro proceso arrancarían antes.
+function hardenNetwork(app) {
+  app.commandLine.appendSwitch('blink-settings', 'dnsPrefetchingEnabled=false');
+  app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes');
+}
+
+// Por dónde va la red de las capturas, también la que no pasa por el filtro de peticiones: este
+// equipo, directo; cada CDN conocido, por donde salga el equipo (puede haber un proxy de empresa, y
+// distinto según el sitio); lo demás, a un proxy que no existe. Un CDN del que no se sepa a
+// tiempo por dónde ir no se carga: nunca «directo» por si acaso, que se saltaría ese proxy.
+const CLOSED = 'PROXY 127.0.0.1:9';
+const proxyScript = (routes) => `function FindProxyForURL(url, host) {
+  var routes = ${JSON.stringify(routes)};
+  if (/^(localhost|.*\\.localhost|127\\.0\\.0\\.1|\\[?::1\\]?)$/.test(host)) return 'DIRECT';
+  if (url.slice(0, 8) === 'https://' && Object.prototype.hasOwnProperty.call(routes, host)) return routes[host];
+  return '${CLOSED}';
+}`;
+// Pone esa red en la sesión y comprueba que ha quedado puesta: si no, no se captura. system: la
+// sesión normal de la app, que sale como el resto del equipo. Devuelve los CDN que se pueden usar.
+async function fence(ses, system, ms = 5000) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); }); // buscar el proxy puede tardar mucho
+  const found = await Promise.all([...CDN_HOSTS].map(async (host) => [
+    host, await Promise.race([Promise.resolve(system.resolveProxy(`https://${host}/`)).catch(() => null), late]),
+  ]));
+  clearTimeout(timer);
+  const routes = Object.fromEntries(found.filter(([, route]) => route));
+  const script = Buffer.from(proxyScript(routes)).toString('base64');
+  await ses.setProxy({ mode: 'pac_script', pacScript: `data:application/x-ns-proxy-autoconfig;base64,${script}` });
+  if (await ses.resolveProxy('https://example.com/') !== CLOSED) throw new Error('No se ha podido cerrar la red de la captura, así que no se hace.');
+  return new Set(Object.keys(routes));
+}
+
+// WebRTC consulta el DNS por su cuenta: ni el filtro de peticiones ni el proxy lo ven, y en el
+// nombre que se busca se podrían sacar datos. Se quita de la página y de todos sus marcos antes de
+// que se ejecute nada suyo, con el protocolo de DevTools (un preload no llega a los marcos
+// vacíos). Los marcos de otro proceso (los de otro sitio) arrancan parados y solo siguen cuando ya
+// lo tienen; para los marcos con «sandbox», hardenNetwork.
+const NO_WEBRTC = "for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete globalThis[name];";
+async function removeWebRtc(send, on) {
+  const guard = async (sessionId) => {
+    await send('Page.enable', {}, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: NO_WEBRTC }, sessionId);
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }] }, sessionId);
+  };
+  on((method, params) => {
+    if (method !== 'Target.attachedToTarget') return;
+    const { sessionId } = params;
+    guard(sessionId).then(() => send('Runtime.runIfWaitingForDebugger', {}, sessionId)).catch(() => { /* se queda parado (o ya no existe) */ });
+  });
+  await guard();
+  await send('Page.setPrerenderingAllowed', { isAllowed: false }); // una página cargada por adelantado no lo tendría
 }
 
 // Qué se va a capturar: { url, label }. Lanza un error con un mensaje para Claude si no se puede.
@@ -150,6 +250,7 @@ function resolveTarget(objetivo, roots, base = roots[0]) {
     if (!['http:', 'https:'].includes(url.protocol) || !isLoopback(url.hostname)) {
       throw new Error('Solo se capturan páginas de este equipo (http://localhost…) o archivos de la carpeta del proyecto, no webs de internet.');
     }
+    if (isPrivateRoute(url.pathname)) throw new Error('Esa dirección puede llevar claves (.env, .git…): no se captura.');
     return { url: url.href, label: url.href };
   }
   let file = text;
@@ -160,6 +261,7 @@ function resolveTarget(objetivo, roots, base = roots[0]) {
   const outside = 'Ese archivo está fuera de la carpeta del proyecto: solo se capturan páginas del proyecto.';
   if (!PAGE_FILE.test(file)) throw new Error('Solo se capturan páginas .html, .htm o .svg (para una app con servidor, usa su dirección de localhost).');
   if (!inside(file, roots)) throw new Error(outside); // antes de abrir nada (inside no toca lo de fuera)
+  if (!readable(file, roots)) throw new Error('Ese archivo puede llevar claves (.env, .git…): no se captura.');
   let stat = null;
   try { stat = fs.statSync(file); } catch { /* no existe */ }
   if (!stat || !stat.isFile()) throw new Error(`No encuentro el archivo ${file}.`);
@@ -188,6 +290,14 @@ const waitMs = (ms, signal) => new Promise((resolve, reject) => {
 const two = (n) => String(n).padStart(2, '0');
 const stamp = (d = new Date()) => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 const hostOf = (url) => { try { const u = new URL(url); return u.host || u.protocol; } catch { return 'otra dirección'; } };
+// Lo bloqueado, para avisar: los archivos (también los de un servidor de este equipo) o el sitio de internet.
+const blockedAs = (url) => { try { return isLoopback(new URL(url).hostname) ? 'file:' : hostOf(url); } catch { return hostOf(url); } };
+
+// La dirección para el registro: sin parámetros ni contraseñas.
+const shownLabel = (label) => {
+  if (!/^https?:/i.test(label)) return label;
+  try { const url = new URL(label); return url.origin + url.pathname; } catch { return 'dirección no válida'; }
+};
 
 // El texto para Claude que acompaña a las imágenes.
 function report({ target, shots, blocked, full, cdn = [] }) {
@@ -200,7 +310,9 @@ function report({ target, shots, blocked, full, cdn = [] }) {
   for (const s of shots) {
     if (s.overflow > 0) warn.push(`a ${s.width} px la página es más ancha que la pantalla (desborde horizontal de ${s.overflow} px)`);
   }
-  if (blocked.length) warn.push(`se ha bloqueado lo que pedía a internet (${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? '…' : ''}): con conexión puede verse algo distinto`);
+  const web = blocked.filter((where) => where !== 'file:');
+  if (web.length) warn.push(`se ha bloqueado lo que pedía a internet (${web.slice(0, 5).join(', ')}${web.length > 5 ? '…' : ''}): con conexión puede verse algo distinto`);
+  if (web.length < blocked.length) warn.push('no se han cargado archivos de fuera del proyecto o que pueden llevar claves');
   const errors = [...new Set(shots.flatMap((s) => s.errors))].slice(0, 5);
   if (errors.length) warn.push(`errores en la consola de la página: ${errors.map((e) => `«${e}»`).join('; ')}`);
   if (warn.length) lines.push('', `Avisos: ${warn.join('; ')}.`);
@@ -228,10 +340,10 @@ function createCapture({ electron, dir, log = () => {} }) {
   }
 
   // Una orden del protocolo de DevTools, con un límite de tiempo.
-  const cdp = (dbg, method, params, ms = 15000) => {
+  const cdp = (dbg, method, params, sessionId, ms = 15000) => {
     let timer;
     const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${method}: sin respuesta`)), ms); });
-    return Promise.race([dbg.sendCommand(method, params), timeout]).finally(() => clearTimeout(timer));
+    return Promise.race([dbg.sendCommand(method, params, sessionId), timeout]).finally(() => clearTimeout(timer));
   };
 
   // Una anchura. El tamaño de la página lo fija el protocolo de DevTools (como las herramientas de
@@ -250,6 +362,7 @@ function createCapture({ electron, dir, log = () => {} }) {
     const contents = win.webContents;
     const dbg = contents.debugger;
     try {
+      contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
       contents.setWindowOpenHandler(() => ({ action: 'deny' }));
       contents.on('will-navigate', (event, url) => { if (!allowRequest(url, roots)) event.preventDefault(); });
       contents.on('console-message', (event) => {
@@ -259,6 +372,7 @@ function createCapture({ electron, dir, log = () => {} }) {
       // Primero una página en blanco: el protocolo no responde hasta que hay una cargada.
       await contents.loadURL('about:blank');
       dbg.attach('1.3');
+      await removeWebRtc((...args) => cdp(dbg, ...args), (fn) => dbg.on('message', (_event, method, params) => fn(method, params)));
       await cdp(dbg, 'Emulation.setDeviceMetricsOverride', { width, height: HEIGHT, deviceScaleFactor: 1, mobile: width < 600 });
       let timer;
       const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), LOAD_MS); });
@@ -328,10 +442,11 @@ function createCapture({ electron, dir, log = () => {} }) {
       const ses = electron.session.fromPartition(`capturas-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); // en memoria
       const blocked = new Set();
       const cdn = new Set();
+      const usable = await fence(ses, electron.session.defaultSession);
       ses.webRequest.onBeforeRequest((details, callback) => {
         let ok = allowRequest(details.url, roots);
-        if (!ok && allowCdn(details)) { ok = true; cdn.add(hostOf(details.url)); }
-        if (!ok) blocked.add(hostOf(details.url));
+        if (!ok && allowCdn(details, usable)) { ok = true; cdn.add(hostOf(details.url)); }
+        if (!ok) blocked.add(blockedAs(details.url));
         callback({ cancel: !ok });
       });
       ses.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
@@ -350,7 +465,7 @@ function createCapture({ electron, dir, log = () => {} }) {
         ses.webRequest.onBeforeRequest(null);
         ses.clearStorageData().catch(() => {});
       }
-      log(`capturas de pantalla: ${target.label} a ${widths.join(', ')} px${cdn.size ? ` (CDN: ${[...cdn].slice(0, 5).join(', ')})` : ''}${blocked.size ? ` (bloqueado: ${[...blocked].slice(0, 5).join(', ')})` : ''}`);
+      log(`capturas de pantalla: ${shownLabel(target.label)} a ${widths.join(', ')} px${cdn.size ? ` (CDN: ${[...cdn].slice(0, 5).join(', ')})` : ''}${blocked.size ? ` (bloqueado: ${[...blocked].slice(0, 5).join(', ')})` : ''}`);
       return {
         content: [
           { type: 'text', text: report({ target, shots, blocked: [...blocked], full, cdn: [...cdn] }) },
@@ -372,16 +487,4 @@ function createCapture({ electron, dir, log = () => {} }) {
 // La carpeta de las capturas de una pestaña (cada pestaña solo puede volver a leer las suyas).
 const tabDir = (base, tabId) => path.join(base, String(tabId).replace(/[^\w-]/g, '_'));
 
-// Las copias de trabajo de git del proyecto (git worktree): las ideas de SuperPowers se prueban
-// en una, junto a la carpeta del proyecto, y sus páginas también se pueden capturar. git: su ruta.
-function worktreeRoots(folder, git) {
-  if (!folder || !git) return Promise.resolve([]);
-  return new Promise((resolve) => {
-    execFile(git, ['worktree', 'list', '--porcelain'], { cwd: folder, timeout: 3000, windowsHide: true }, (err, stdout) => {
-      if (err) { resolve([]); return; }
-      resolve(String(stdout).split(/\r?\n/).filter((l) => l.startsWith('worktree ')).map((l) => path.resolve(l.slice(9).trim())).slice(0, 20));
-    });
-  });
-}
-
-module.exports = { worktreeRoots, tabDir, inside, createCapture, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, DEFAULT_WIDTHS };
+module.exports = { tabDir, inside, createCapture, hardenNetwork, proxyScript, fence, removeWebRtc, shownLabel, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, blockedAs, DEFAULT_WIDTHS };

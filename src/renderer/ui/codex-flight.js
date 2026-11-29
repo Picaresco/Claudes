@@ -3,9 +3,10 @@
 // imagen), un paquete de caracteres sale del final del texto de la llamada en la terminal y vuela
 // hasta el indicador «Codex» de la barra superior; al llegar, el indicador hace un destello. Cuando
 // Codex termina, vuelve un paquete más pequeño al mismo sitio. Mientras trabaja, el indicador sigue
-// como siempre (late y enseña su icono). El mapa del Workflow no pasa por aquí: no lo pide Claude.
-// Sin vuelo si el sistema pide reducir el movimiento o la ventana no se ve.
+// como siempre (late y enseña su icono). Qué vuela y cuándo (también al volver a la ventana) lo
+// decide flight-queue.js. Sin vuelo si el sistema pide reducir el movimiento.
 import { $ } from './dom.js';
+import { createFlights, callOf } from './flight-queue.js';
 import { views, visibleIds } from './state.js';
 
 const GLYPHS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ0101100111';
@@ -15,13 +16,7 @@ const FRAMES = Array.from({ length: 5 }, () => Array.from({ length: 15 }, pick))
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// La línea de la terminal desde la que sale cada cosa: la llamada a la herramienta, si se ve.
-const CALL = { opinion: /segunda_opinion/, security: /segunda_opinion/, draw: /generar_imagen/ };
 const RULE = /^\s*[─━]{8,}/; // las rayas del cuadro donde se escribe a Claude
-
-const keyOf = (job) => `${job.kind}|${job.tabId}|${job.what}|${job.startedAt}`;
-let known = null; // trabajos de la última vez: id → trabajo
-const origins = new Map(); // id del trabajo → { tabId, pattern } (para volver al mismo sitio)
 
 function center(node) {
   const r = node.getBoundingClientRect();
@@ -58,9 +53,10 @@ function lineEnd(view, pattern) {
 }
 
 // De dónde sale (o adónde vuelve) el paquete de una pestaña: su terminal si se ve; si no, su pestaña.
-function originOf({ tabId, pattern }) {
+function originOf(job) {
+  const { tabId } = job;
   if (visibleIds().includes(tabId)) {
-    const at = lineEnd(views.get(tabId), pattern);
+    const at = lineEnd(views.get(tabId), callOf(job));
     if (at) return at;
   }
   const tab = document.querySelector(`#tabs .tab[data-id="${CSS.escape(String(tabId))}"]`);
@@ -117,38 +113,28 @@ function hit() {
   setTimeout(() => badge.classList.remove('cx-hit'), 700);
 }
 
-async function send(job) {
-  const from = originOf(origins.get(keyOf(job)));
+// Dónde está el indicador de Codex, o null si no se ve.
+function badgeSpot() {
   const badge = $('#codex-status');
-  const to = badge.hidden ? null : center(badge.querySelector('.cx-dot') || badge);
-  if (!from || !to) return;
+  return badge.hidden ? null : center(badge.querySelector('.cx-dot') || badge);
+}
+async function go(job) {
+  const from = originOf(job);
+  const to = badgeSpot();
+  if (!from || !to || reduced()) return;
   await fly(from, to);
   hit();
 }
-
-function answer(id) {
-  const where = origins.get(id);
-  origins.delete(id);
-  const badge = $('#codex-status');
-  const from = badge.hidden ? null : center(badge.querySelector('.cx-dot') || badge);
-  const to = where ? originOf(where) : null;
-  if (from && to) fly(from, to, { duration: 650, back: true });
+function back(job) {
+  const from = badgeSpot();
+  const to = originOf(job);
+  if (from && to && !reduced()) fly(from, to, { duration: 650, back: true });
 }
 
-// Con cada cambio del estado de Codex: lo que empieza vuela hacia él y lo que acaba vuelve.
-export function codexFlights(info) {
-  const jobs = (info && info.usable && info.jobs) || [];
-  const now = new Map(jobs.filter((job) => job.tabId).map((job) => [keyOf(job), job]));
-  if (known === null) { known = now; return; } // al arrancar no vuela lo que ya estaba en marcha
-  const quiet = reduced() || document.hidden;
-  for (const [id, job] of now) {
-    if (known.has(id)) continue;
-    origins.set(id, { tabId: job.tabId, pattern: CALL[job.icon] || null });
-    if (!quiet) send(job);
-  }
-  for (const id of known.keys()) {
-    if (now.has(id)) continue;
-    if (quiet) origins.delete(id); else answer(id);
-  }
-  known = now;
-}
+const flights = createFlights({ visible: () => !document.hidden, go, back });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) setTimeout(flights.shown, 600); // cuando la ventana ya está delante
+});
+
+// Con cada cambio del estado de Codex.
+export const codexFlights = (info) => flights.update((info && info.usable && info.jobs) || []);
