@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.35.0 — 2026-12-01
+- El botón «Contexto» ahora es una carpeta del color de la pestaña. Asoma una hoja por cada tipo de lo que recibe Claude (cuatro como mucho) y el número dice cuántos elementos son. Si está vacío o todo desactivado, se ve gris hasta que abres el panel.
+- En el botón «Contexto» aparece «!» si hay algo activado que Claude quizá no pueda leer, por ejemplo, un archivo que se ha movido o borrado; en el panel está señalado cuál es. Se revisa al cambiar de pestaña o la lista, y al volver a ClaudHome. Al pasar el ratón por el botón, dice qué hay dentro.
+- Todas las pestañas tienen el mismo ancho. Si no caben, se estrechan por igual; el nombre entero se ve al pasar el ratón. Cuando Codex hace una tarea, ya no cambian de tamaño (si hace varias a la vez, todavía pueden estrecharse).
+- La pestaña elegida está arriba y las demás, un poco más abajo. Al elegir otra, una sube y la otra baja con una animación suave, también al abrir y cerrar pestañas. Con la vista dividida, sube la del lado en el que estás. Si en Windows tienes desactivados los efectos de animación, el cambio es inmediato.
+- Arreglado: al cambiar el nombre de una pestaña, el cuadro para escribir era más alto de la cuenta y, si había poco sitio, se salía de ella.
+
 ## 0.34.0 — 2026-11-30
 - **Antes de actualizar:** desde esta versión, ClaudHome envía a Anthropic (Haiku) el contenido de lo que tengas activado en «Contexto», aunque Claude no llegue a usarlo: al añadirlo, cuando ve que ha cambiado y, lo que ya tenías, al abrir su pestaña. Si hay algo que no deba enviarse (por ejemplo, datos personales o confidenciales), desactívalo o quítalo antes, también si está dentro de una carpeta. Los PDF de hasta 100 páginas y las imágenes que añades se envían sin tapar nada; en los textos se tapa lo que parece una clave. Cada envío queda en el «Log», y el README lo explica con detalle.
 - Claude sabe desde el principio qué contiene cada documento, carpeta o enlace de «Contexto», gracias a una ficha que prepara Haiku. Cuando necesita un dato, y siempre antes de buscar fuera, se le pide que abra el original. La primera vez, la sesión puede esperar hasta 45 segundos a que estén las fichas; si un documento muy largo tarda más, Claude la recibe con un mensaje posterior.
