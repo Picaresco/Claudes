@@ -225,6 +225,7 @@ src/main/          proceso principal, una pieza por archivo
   shells.js          consolas disponibles y entorno de esos procesos
   interrupted.js     si el usuario ha parado a Claude
   in-order.js        tareas de una pestaña, de una en una y en orden
+  programs.js        busca programas en el PATH (Claude Code, Codex, node y git), sin lanzar nada
   git.js             todas las llamadas a git, sin ejecutar lo que traiga el proyecto
   worktrees.js       las copias de trabajo de git del proyecto (git worktree)
   open-file.js       abrir un archivo sin poder ejecutarlo
