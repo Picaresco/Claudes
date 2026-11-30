@@ -10,8 +10,9 @@
 // Lo demás (nombres sin definir, imports sin usar…) lo revisa ESLint: npm run lint.
 // Un fallo de sintaxis en la interfaz deja la ventana en blanco: esto lo caza antes.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pending, CODE } from './sizes.mjs';
 
@@ -31,10 +32,22 @@ function walk(dir, out = []) {
 
 // 1. Sintaxis
 const files = [...walk('src'), ...walk('scripts'), ...(fs.existsSync(path.join(root, 'test')) ? walk('test') : [])];
-for (const file of files) {
-  const res = spawnSync(process.execPath, ['--check', path.join(root, file)], { encoding: 'utf8' });
-  if (res.status !== 0) fail(`Sintaxis: ${file}\n${String(res.stderr).split('\n').slice(0, 5).join('\n')}`);
-}
+// Un proceso por archivo, varios a la vez. Los fallos salen en el orden de los archivos.
+const syntax = (file) => new Promise((resolve) => {
+  execFile(process.execPath, ['--check', path.join(root, file)], { encoding: 'utf8' }, (err, _stdout, stderr) => resolve(err ? stderr || err.message : null));
+});
+const results = new Array(files.length).fill(null);
+let next = 0;
+await Promise.all(Array.from({ length: Math.min(8, os.availableParallelism()) }, async () => {
+  while (next < files.length) {
+    const i = next;
+    next += 1;
+    results[i] = await syntax(files[i]);
+  }
+}));
+results.forEach((error, i) => {
+  if (error !== null) fail(`Sintaxis: ${files[i]}\n${error.split('\n').slice(0, 5).join('\n')}`);
+});
 
 // 2. Los #id de la interfaz
 const html = read('src/renderer/index.html');
