@@ -15,6 +15,11 @@
   --accent: #6AA5F8; /* azul de la app: actualizar */
   --claude: #E08A68; /* gasto de Claude (barra inferior) */
   --codex: #6FC3A8;  /* gasto de Codex (barra inferior) */
+  --ink: #12151A; /* texto y detalles oscuros encima de un color */
+  --wf-key: #5FC8D6; /* en el mapa del Workflow: credenciales */
+  --wf-back: #9AA7FF; /* …lo que corre en segundo plano */
+  --wf-sens: #D69BF2; /* …datos sensibles */
+  --wf-canvas: #0B0D10; /* …y su fondo */
   /* SuperPowers (por pestaña): violeta → rosa → oro. */
   --sp1: #8B5CF6;
   --sp2: #EC4899;
@@ -747,9 +752,9 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-btn-sheets i { position: relative; flex: 0 1 24px; min-width: 0; margin-right: -2px; border-radius: 3px; background: var(--c); clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%); transform: translateY(calc(0px - var(--up))) rotate(-3deg); transform-origin: 50% 100%; transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
 .ctx-btn-sheets i:nth-child(even) { transform: translateY(calc(2px - var(--up))) rotate(3deg); }
 .ctx-btn-sheets i::after { content: ''; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-bottom-left-radius: 2.5px; background: color-mix(in srgb, var(--c) 58%, #000); }
-.ctx-btn-front { position: relative; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 13px; border-radius: 5px 5px 8px 8px; background: var(--p); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--p) 55%, #fff); color: #12151A; transform-origin: 50% 100%; transition: transform 0.25s, background 0.18s; }
-.ctx-btn .count { background: #12151A; color: #fff; }
-.ctx-btn .ctx-btn-lost { min-width: 0; width: 18px; margin-left: -2px; padding: 0; background: var(--attn); box-shadow: 0 0 0 2px #12151A; color: #12151A; font-size: 12px; font-weight: 700; }
+.ctx-btn-front { position: relative; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 13px; border-radius: 5px 5px 8px 8px; background: var(--p); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--p) 55%, #fff); color: var(--ink); transform-origin: 50% 100%; transition: transform 0.25s, background 0.18s; }
+.ctx-btn .count { background: var(--ink); color: #fff; }
+.ctx-btn .ctx-btn-lost { min-width: 0; width: 18px; margin-left: -2px; padding: 0; background: var(--attn); box-shadow: 0 0 0 2px var(--ink); color: var(--ink); font-size: 12px; font-weight: 700; }
 .ctx-btn:is(:hover, [aria-pressed="true"]) { --up: 2px; }
 .ctx-btn:hover .ctx-btn-front { transform: perspective(220px) rotateX(-9deg); }
 .ctx-btn[aria-pressed="true"] .ctx-btn-front { background: color-mix(in srgb, var(--p) 62%, #fff); transform: perspective(220px) rotateX(-16deg); }
@@ -793,10 +798,10 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-folder-back, .ctx-folder-front { position: absolute; bottom: 0; left: 10px; width: 240px; border-radius: 14px; }
 .ctx-folder-back { height: 112px; background: color-mix(in srgb, var(--p) 56%, #0E1014); }
 .ctx-folder-back::before { content: ''; position: absolute; top: -15px; left: 0; width: 96px; height: 34px; border-radius: 12px 12px 0 0; background: inherit; }
-.ctx-folder-front { display: flex; align-items: flex-end; height: 82px; padding: 0 16px 12px; background: var(--p); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--p) 60%, #fff); color: #12151A; font-size: 15px; font-weight: 600; text-align: left; transform: perspective(520px) rotateX(-16deg); transform-origin: 50% 100%; transition: transform 0.25s; }
+.ctx-folder-front { display: flex; align-items: flex-end; height: 82px; padding: 0 16px 12px; background: var(--p); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--p) 60%, #fff); color: var(--ink); font-size: 15px; font-weight: 600; text-align: left; transform: perspective(520px) rotateX(-16deg); transform-origin: 50% 100%; transition: transform 0.25s; }
 .ctx-folder-front span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx-ask:hover .ctx-folder-front { transform: perspective(520px) rotateX(-27deg); }
-.ctx-sheet { position: absolute; bottom: 52px; left: 50%; width: 72px; height: 100px; margin-left: -36px; padding: 9px 0 0 8px; border-radius: 8px; background: var(--c); color: #12151A; font-size: 13px; font-style: normal; font-weight: 600; line-height: 1.2; text-align: left; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); transform: rotate(var(--r)) translateY(var(--y)); transform-origin: 50% 135%; }
+.ctx-sheet { position: absolute; bottom: 52px; left: 50%; width: 72px; height: 100px; margin-left: -36px; padding: 9px 0 0 8px; border-radius: 8px; background: var(--c); color: var(--ink); font-size: 13px; font-style: normal; font-weight: 600; line-height: 1.2; text-align: left; clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); transform: rotate(var(--r)) translateY(var(--y)); transform-origin: 50% 135%; }
 .ctx-sheet::after, .ctx-leaf::after { content: ''; position: absolute; top: 0; right: 0; width: 18px; height: 18px; border-bottom-left-radius: 6px; background: color-mix(in srgb, var(--c) 58%, #000); }
 /* Los elementos: una hoja del color de su tipo, con su miniatura si la tiene. */
 .ctx-items { display: flex; flex-direction: column; gap: 8px; }
@@ -804,7 +809,7 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-item { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 12px; background: var(--bg1); transition: background 0.18s; }
 .ctx-item:hover { background: var(--bg2); }
 .ctx-item.missing { box-shadow: inset 0 0 0 1px rgba(255, 138, 101, 0.45); }
-.ctx-leaf { position: relative; display: flex; align-items: flex-end; flex: none; width: 42px; height: 50px; padding: 0 0 5px 6px; border-radius: 6px; background: var(--c); color: #12151A; font-size: 11.5px; line-height: 14px; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); transform: rotate(-4deg); transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
+.ctx-leaf { position: relative; display: flex; align-items: flex-end; flex: none; width: 42px; height: 50px; padding: 0 0 5px 6px; border-radius: 6px; background: var(--c); color: var(--ink); font-size: 11.5px; line-height: 14px; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); transform: rotate(-4deg); transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
 .ctx-leaf b { font-weight: 600; }
 .ctx-leaf::after { width: 12px; height: 12px; border-bottom-left-radius: 4px; }
 .ctx-item:nth-child(even) .ctx-leaf { transform: rotate(3deg); }
@@ -829,7 +834,7 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-switch { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--line2); }
 .ctx-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
 .ctx-switch[aria-checked="true"] { background: var(--c); }
-.ctx-switch[aria-checked="true"]::after { left: 17px; background: #12151A; }
+.ctx-switch[aria-checked="true"]::after { left: 17px; background: var(--ink); }
 .ctx-remove { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: var(--mute); }
 .ctx-remove:hover { background: rgba(255, 255, 255, 0.08); color: var(--txt); }
 /* Añadir: con la carpeta en grande si no hay nada; si no, al pie de la lista y siempre a la vista. */
@@ -1015,12 +1020,12 @@ dialog .btn-primary { background: var(--txt); }
 .wf-sw[data-k="bucle"] { border-top-color: var(--warn); }
 .wf-sw[data-k="regla"] { border-top-color: var(--alert); border-top-style: dashed; }
 /* Lo que pide una credencial (sesión, token, clave): turquesa y con llave, no rojo (no es un error). */
-.wf-sw[data-k="credencial"] { border-top-color: #5FC8D6; border-top-style: dashed; }
-.wf-keyi { color: #5FC8D6; }
-.wf-legend .wf-key { width: 13px; height: 13px; margin-right: -2px; color: #5FC8D6; }
+.wf-sw[data-k="credencial"] { border-top-color: var(--wf-key); border-top-style: dashed; }
+.wf-keyi { color: var(--wf-key); }
+.wf-legend .wf-key { width: 13px; height: 13px; margin-right: -2px; color: var(--wf-key); }
 .wf-legend span[hidden] { display: none; }
 .wf-legend .wf-ico { width: 13px; height: 13px; margin-right: -2px; }
-.wf-sw[data-k="fondo"] { border-top-color: #9AA7FF; border-top-style: dotted; border-top-width: 3px; }
+.wf-sw[data-k="fondo"] { border-top-color: var(--wf-back); border-top-style: dotted; border-top-width: 3px; }
 .wf-tools { display: flex; align-items: center; gap: 6px; }
 #dlg-workflow .wf-tools .btn { height: 34px; min-width: 34px; padding: 0 10px; justify-content: center; }
 .wf-tools .icon-btn { width: 36px; height: 36px; }
@@ -1029,7 +1034,7 @@ dialog .btn-primary { background: var(--txt); }
 #dlg-workflow .wf-tools .btn:disabled { opacity: 0.4; cursor: default; }
 .wf-lvl i { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
 .wf-lvl i.on { background: var(--ok); }
-.wf-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: radial-gradient(circle at 1px 1px, #1a1e25 1px, transparent 1.5px) 0 0 / 22px 22px, #0B0D10; }
+.wf-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; background: radial-gradient(circle at 1px 1px, #1a1e25 1px, transparent 1.5px) 0 0 / 22px 22px, var(--wf-canvas); }
 #wf-map { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; }
 #wf-map.drag { cursor: grabbing; }
 #wf-map text { font-family: var(--sans); fill: var(--txt); }
@@ -1053,7 +1058,7 @@ dialog .btn-primary { background: var(--txt); }
 .wf-stack .v { font-family: var(--mono); font-size: 11px; color: var(--ok); white-space: nowrap; }
 .wf-stack .p { color: var(--mute); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-status { bottom: 12px; right: 12px; max-width: calc(100% - 520px); text-align: right; }
-.wf-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: #0B0D10; }
+.wf-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; background: var(--wf-canvas); }
 .wf-empty p { font-size: 17px; font-weight: 600; }
 .wf-empty .wf-empty-text { max-width: 560px; font-size: 13px; font-weight: 400; color: var(--dim); }
 .wf-empty.failed .wf-art { display: none; }
@@ -1083,11 +1088,11 @@ dialog .btn-primary { background: var(--txt); }
 .wf-cs { font-family: var(--mono) !important; font-size: 11.5px; fill: var(--mute) !important; }
 .wf-cd { font-size: 8.2px; fill: var(--dim) !important; }
 .wf-cd.r { fill: var(--alert) !important; }
-.wf-cd.k { fill: #5FC8D6 !important; }
-.wf-cd.s { fill: #D69BF2 !important; }
-.wf-cd.f { fill: #9AA7FF !important; }
-.wf-shieldi, .wf-sensi { color: #D69BF2; }
-.wf-bgi { color: #9AA7FF; }
+.wf-cd.k { fill: var(--wf-key) !important; }
+.wf-cd.s { fill: var(--wf-sens) !important; }
+.wf-cd.f { fill: var(--wf-back) !important; }
+.wf-shieldi, .wf-sensi { color: var(--wf-sens); }
+.wf-bgi { color: var(--wf-back); }
 .wf-starti { color: #7FD4A0; }
 .wf-cd.l { fill: var(--warn) !important; }
 .wf-cf { font-family: var(--mono) !important; font-size: 7px; fill: var(--mute) !important; }
@@ -1096,16 +1101,16 @@ dialog .btn-primary { background: var(--txt); }
 .wf-ar.k-datos .wf-base { stroke: var(--accent); }
 .wf-ar.k-bucle .wf-base { stroke: var(--warn); }
 .wf-ar.k-regla .wf-base { stroke: var(--alert); stroke-dasharray: 6 5; }
-.wf-ar.k-credencial .wf-base { stroke: #5FC8D6; stroke-dasharray: 6 5; }
+.wf-ar.k-credencial .wf-base { stroke: var(--wf-key); stroke-dasharray: 6 5; }
 /* En segundo plano: punteada (se distingue también quieta) y con puntos que avanzan despacio. */
-.wf-ar.k-fondo .wf-base { stroke: #9AA7FF; stroke-width: 2.6; stroke-dasharray: 0.1 7; stroke-linecap: round; }
+.wf-ar.k-fondo .wf-base { stroke: var(--wf-back); stroke-width: 2.6; stroke-dasharray: 0.1 7; stroke-linecap: round; }
 .wf-ar.k-fondo .wf-flow { stroke: #E1E5FF; animation-duration: 3.4s; }
 .wf-ar.wf-in .wf-base { stroke-width: 1.4; opacity: 0.8; }
 .wf-flow { stroke-width: 3.6; stroke-linecap: round; stroke-dasharray: 0.1 18; animation: wf-run 1.4s linear infinite; }
 .wf-ar.k-datos .wf-flow { stroke: #C4DBFF; }
 .wf-ar.k-bucle .wf-flow { stroke: #FFE2B3; animation-duration: 2.8s; }
 @keyframes wf-run { to { stroke-dashoffset: -18.1; } }
-.wf-chip rect { fill: #0B0D10; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.wf-chip rect { fill: var(--wf-canvas); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 .wf-chip text { font-size: 15px; font-weight: 500; text-anchor: middle; dominant-baseline: central; }
 .wf-chip.k-datos rect { stroke: var(--accent); }
 .wf-chip.k-datos text { fill: #CFE2FF !important; }
@@ -1113,9 +1118,9 @@ dialog .btn-primary { background: var(--txt); }
 .wf-chip.k-bucle text { fill: var(--warn) !important; }
 .wf-chip.k-regla rect { stroke: var(--alert); }
 .wf-chip.k-regla text { fill: #FFB4B4 !important; }
-.wf-chip.k-credencial rect { stroke: #5FC8D6; }
+.wf-chip.k-credencial rect { stroke: var(--wf-key); }
 .wf-chip.k-credencial text { fill: #BFEFF5 !important; }
-.wf-chip.k-fondo rect { stroke: #9AA7FF; }
+.wf-chip.k-fondo rect { stroke: var(--wf-back); }
 .wf-chip.k-fondo text { fill: #D5DBFF !important; }
 /* «Empieza aquí» (verde, late) y «datos sensibles» (violeta), dentro del bloque en su fila. */
 .wf-badge rect { stroke-width: 1.4; vector-effect: non-scaling-stroke; }
@@ -1124,7 +1129,7 @@ dialog .btn-primary { background: var(--txt); }
 .wf-start text { fill: #C9F2D8 !important; }
 .wf-start .wf-pulse { fill: none; stroke: #7FD4A0; transform-box: fill-box; transform-origin: center; animation: wf-breathe 2.4s ease-out infinite; }
 @keyframes wf-breathe { 0% { opacity: 0.8; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.12, 1.45); } }
-.wf-sens > rect { fill: rgba(214, 155, 242, 0.12); stroke: #D69BF2; }
+.wf-sens > rect { fill: rgba(214, 155, 242, 0.12); stroke: var(--wf-sens); }
 .wf-sens text { fill: #EBCDF8 !important; }
 @media (prefers-reduced-motion: reduce) { .wf-start .wf-pulse { animation: none; opacity: 0; } }
 .wf-lod1, .wf-lod2, .wf-lod3 { transition: opacity 0.3s; }
