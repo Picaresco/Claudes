@@ -3,11 +3,12 @@
 // Claude tiene presentes en todas sus sesiones. Aquí se editan; el proceso
 // principal (src/main/context.js) se los da a Claude.
 import { SVG, colorHex } from './constants.js';
-import { dropText, hintOf, leafOf, sheetsOf, textOf } from './context-look.js';
-import { api, el } from './dom.js';
+import { buttonOf, dropText, hintOf, leafOf, sheetsOf, textOf } from './context-look.js';
+import { createWatch } from './context-watch.js';
+import { api, $, el } from './dom.js';
 import { imageLabelCounts, learnImageLabels, formatSize } from './preview.js';
 import { renderToolbar } from './render.js';
-import { S, views, save, toast } from './state.js';
+import { S, views, byId, save, toast } from './state.js';
 import { joinPaths } from './terminals.js';
 import { fitView, focusTerminal } from './views.js';
 
@@ -56,10 +57,63 @@ function ensureContext(tab) {
   return tab.context;
 }
 
-// Lo que indica el número del botón «Contexto»: documentos activos y la nota.
-export function contextCount(tab) {
+// Las carpetas son del color de la pestaña (sin color, se quedan del suyo: ámbar).
+function paintColor(node, color) {
+  const hex = colorHex(color);
+  if (hex) node.style.setProperty('--p', hex);
+  else node.style.removeProperty('--p');
+}
+
+// ── El botón de la barra: una carpeta con lo que hay dentro ──
+
+const button = { tab: null, count: 0, sheets: '', timer: null }; // lo que enseña
+
+const watch = createWatch({
+  ask: (items) => api.contextLook(items),
+  changed(tab, moved) {
+    if (button.tab === tab) paintContextButton(tab);
+    // Si el panel está abierto, que diga lo mismo.
+    const view = views.get(tab.id);
+    if (moved && view && tab.contextOpen) renderContextItems(view);
+  },
+});
+
+// Al volver a la ventana: puede que se haya movido o borrado algo.
+export function recheckContext() {
+  const tab = byId(S.activeId);
+  if (tab) watch.look(tab);
+}
+
+// Se pinta con lo que se sabe; lo que falte (y todo lo activo, al cambiar de pestaña) se mira aparte.
+export function paintContextButton(tab) {
   const ctx = tab.context || emptyContext();
-  return ctx.items.filter((i) => i.enabled !== false).length + (ctx.note.trim() ? 1 : 0);
+  const look = buttonOf(ctx, ctx.items.map(watch.info));
+  const same = button.tab === tab;
+  const node = $('#btn-context');
+  node.dataset.state = look.state;
+  node.setAttribute('aria-pressed', String(Boolean(tab.contextOpen)));
+  node.title = look.title;
+  paintColor(node, tab.color);
+  $('#ctx-count').hidden = look.count === 0;
+  $('#ctx-count').textContent = String(look.count);
+  $('#ctx-lost').hidden = look.lost === 0;
+  // La barra se repinta a menudo: las hojas, solo si son otras.
+  const sheets = look.sheets.join();
+  if (sheets !== button.sheets) {
+    $('#ctx-sheets').replaceChildren(...look.sheets.map((type) => {
+      const sheet = el('i');
+      sheet.dataset.type = type;
+      return sheet;
+    }));
+  }
+  // Al añadir o activar algo, las hojas salen de la carpeta.
+  if (same && look.count > button.count) {
+    node.classList.add('bump');
+    clearTimeout(button.timer);
+    button.timer = setTimeout(() => node.classList.remove('bump'), 1200);
+  } else if (!same) node.classList.remove('bump');
+  Object.assign(button, { tab, count: look.count, sheets });
+  if (!same || watch.missing(tab)) watch.look(tab);
 }
 
 export function hasFiles(e) {
@@ -131,12 +185,10 @@ function tinyFolder(types) {
   return tiny;
 }
 
-// El color y el nombre de la pestaña, en sus carpetas (sin color, se quedan del suyo: ámbar).
+// El color y el nombre de la pestaña, en las carpetas de su panel.
 export function paintContextTab(view) {
   if (!view.ctxEl) return;
-  const hex = colorHex(view.tab.color);
-  if (hex) view.ctxEl.style.setProperty('--p', hex);
-  else view.ctxEl.style.removeProperty('--p');
+  paintColor(view.ctxEl, view.tab.color);
   for (const name of view.ctxNames) name.textContent = view.tab.name;
 }
 
@@ -416,8 +468,17 @@ async function renderContextItems(view) {
     return;
   }
   let infos = [];
+  const turn = watch.turn();
   try { infos = await api.contextDescribe(ctx.items); } catch { /* se pinta sin datos */ }
   if (token !== view.ctxToken) return; // ya hay un repintado más nuevo
+  // Si entretanto el botón ha visto otra cosa, esto es antiguo: con el panel abierto, se pregunta
+  // otra vez (si está cerrado, se preguntará al abrirlo).
+  const { old } = watch.learn(ctx.items, infos, turn);
+  if (old) {
+    if (view.tab.contextOpen) renderContextItems(view);
+    return;
+  }
+  if (button.tab === view.tab) paintContextButton(view.tab); // el botón dice lo mismo que el panel
   const fresh = view.ctxFresh || new Set();
   view.ctxFresh = null;
   view.ctxItems.replaceChildren(...ctx.items.map((item, i) => {

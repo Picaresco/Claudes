@@ -104,10 +104,14 @@
       SuperPowers
       <span class="sp-embers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
     </button>
-    <button id="btn-context" class="btn" aria-pressed="false" title="Contexto del proyecto: una nota y los documentos que Claude tiene presentes en esta pestaña">
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M5 1.5h5L13.5 5v9.5H5z"/><path d="M10 1.5V5h3.5"/><path d="M2.5 4v11.5h8"/></svg>
-      Contexto
-      <span id="ctx-count" class="count" hidden></span>
+    <!-- «Contexto» es una carpeta con hojas: lo que enseña lo pone paintContextButton (ui/context.js). -->
+    <button id="btn-context" class="ctx-btn" data-state="empty" aria-pressed="false">
+      <span id="ctx-sheets" class="ctx-btn-sheets" aria-hidden="true"></span>
+      <span class="ctx-btn-front">
+        Contexto
+        <span id="ctx-count" class="count" hidden></span>
+        <span id="ctx-lost" class="count ctx-btn-lost" aria-hidden="true" hidden>!</span>
+      </span>
     </button>
     <button id="btn-workflow" class="btn" title="Workflow: cómo funciona este proyecto, en un mapa con zoom (de los bloques a los módulos). Lo dibuja un modelo aparte, sin tocar tu sesión de Claude">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="5" height="4" rx="1"/><rect x="9.5" y="9.5" width="5" height="4" rx="1"/><path d="M6.5 4.5h2.5a1.5 1.5 0 0 1 1.5 1.5v3.5"/></svg>

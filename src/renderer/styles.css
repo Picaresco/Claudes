@@ -133,22 +133,34 @@ h1, p { margin: 0; }
   position: relative;
   display: flex;
   align-items: stretch;
-  /* Se encogen (el nombre, con «…») para caber en el hueco que dejan el «+», el botón
-     «Actualizar», Codex y la rueda; por debajo del mínimo, la fila se desplaza. */
+  /* Todas igual de anchas. Se encogen a la vez (el nombre, con «…») para caber en el hueco que
+     dejan el «+», el botón «Actualizar», Codex y la rueda; por debajo del mínimo, la fila se desplaza. */
   flex: 0 1 auto;
+  width: 200px;
   min-width: 84px;
-  max-width: 260px;
   height: 44px;
-  border-top: 2px solid color-mix(in srgb, var(--c, #4A515D) 55%, transparent);
-  border-radius: 8px 8px 0 0;
+  /* Lo que baja una pestaña no asoma ni desplaza la fila. Por los lados no se corta: ahí va la
+     marca al arrastrar. */
+  overflow: visible clip;
   color: var(--dim);
   font-size: 13px;
   font-weight: 500;
+  transition: color 0.35s;
   -webkit-app-region: no-drag;
 }
 .tab:hover { color: var(--txt); }
-.tab.shown { background: var(--bg1); color: var(--txt); font-weight: 600; border-top-color: var(--c, #A9AFB9); }
+.tab.shown { color: var(--txt); font-weight: 600; }
 .tab.attn { color: var(--txt); font-weight: 600; }
+/* La elegida está arriba y las demás, un 25 % más abajo. Al elegir otra, una sube y la otra baja a la
+   vez. Su forma baja 11 px; lo de dentro, 5, para quedar centrado en lo que se ve. Solo se mueve con
+   «transform», que no depende de lo ocupada que esté la app (al elegirla puede estar abriendo su
+   sesión); con «will-change», el texto se ve igual quieto y en movimiento. */
+.tab-shape { position: absolute; inset: 0; border-top: 2px solid color-mix(in srgb, var(--c, #4A515D) 55%, transparent); border-radius: 8px 8px 0 0; pointer-events: none; transform: translateY(25%); }
+.tab.shown .tab-shape { background: var(--bg1); border-top-color: var(--c, #A9AFB9); }
+.tab-main, .tab-edit { transform: translateY(5px); }
+.tab.selected :is(.tab-shape, .tab-main, .tab-edit) { transform: none; }
+.tab-shape, .tab-main { will-change: transform; transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.35s, border-color 0.35s; }
+@media (prefers-reduced-motion: reduce) { .tab, .tab-shape, .tab-main { transition: none; } }
 /* Parpadean el punto rojo de una sesión que te necesita y el verde de una que ha terminado sin que la vieras. */
 .dot-attn { animation: dot-attn 1.2s ease-in-out infinite; }
 @keyframes dot-attn { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
@@ -162,10 +174,15 @@ h1, p { margin: 0; }
 /* El gasto semanal de Claude y de Codex, bien visible. */
 .sb-meter { width: 110px; height: 9px; overflow: hidden; border-radius: 5px; background: var(--line2); }
 .sb-usage[data-level="high"] { color: var(--attn); }
-.tab-main { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; padding: 0 12px; }
+.tab-main { position: relative; display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; padding: 2px 12px 0; }
+/* El recuadro del teclado, dentro de lo que se ve aunque la pestaña esté abajo. */
+.tab-main:focus-visible { outline: none; }
+.tab-main:focus-visible::after { content: ''; position: absolute; inset: 8px 4px 7px; border: 2px solid var(--focus); border-radius: 6px; pointer-events: none; }
 .tab-main svg { flex: none; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-edit { width: 150px; height: 26px; padding: 0 6px; background: var(--bg0); border: 1px solid var(--focus); border-radius: 4px; color: var(--txt); font: inherit; }
+/* Al cambiarle el nombre no se encoge: hace falta sitio para escribir. */
+.tab:has(.tab-edit) { flex-shrink: 0; }
+.tab .tab-edit { flex: 1 1 0; align-self: center; min-width: 0; height: 26px; margin: 2px 10px 0; padding: 0 6px; background: var(--bg0); border: 1px solid var(--focus); border-radius: 4px; color: var(--txt); font: inherit; }
 .tab.dragged { opacity: 0.45; }
 .tab.drop-before::before, .tab.drop-after::after { content: ''; position: absolute; top: 6px; bottom: 6px; width: 2px; background: var(--txt); }
 .tab.drop-before::before { left: -3px; }
@@ -276,7 +293,7 @@ h1, p { margin: 0; }
 .codex-status[data-state="ready"][data-limit="reached"] { color: var(--alert); }
 .cx-limit { font-weight: 500; font-variant-numeric: tabular-nums; }
 .cx-work { display: flex; align-items: center; gap: 4px; color: var(--txt); }
-.cx-time { min-width: 2.2em; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--dim); }
+.cx-time { min-width: 32px; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--dim); }
 .cx-code-l { animation: cx-left 1.2s ease-in-out infinite; }
 .cx-code-r { animation: cx-right 1.2s ease-in-out infinite; }
 .cx-code-s, .cx-say { animation: cx-blink 1.2s ease-in-out infinite; }
@@ -316,8 +333,12 @@ h1, p { margin: 0; }
 .brief-switch i { position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--mute); transition: transform 0.15s, background 0.15s; }
 @media (prefers-reduced-motion: reduce) { .brief-switch, .brief-switch i { transition: none; } }
 
-/* Hueco flexible de la barra superior: empuja los botones a la derecha. */
+/* Hueco flexible de la barra superior: empuja los botones a la derecha. Si Codex está listo y no
+   trabaja, guarda el sitio de un icono con su tiempo (60 px; en ventanas estrechas, solo el icono,
+   19): así las pestañas no cambian de ancho cuando empieza. */
 .strip-space { flex: 1 1 0; min-width: 8px; }
+#strip:has(.codex-status[data-state="ready"]:not([hidden], [data-working="true"])) .strip-space { min-width: 68px; }
+@media (max-width: 860px) { #strip:has(.codex-status[data-state="ready"]:not([hidden], [data-working="true"])) .strip-space { min-width: 27px; } }
 .badge { flex: none; padding: 2px 8px; border: 1px solid var(--line2); border-radius: 10px; font-size: 11px; color: var(--dim); white-space: nowrap; }
 
 /* ── Cabecera de la sesión ─────────────────────────────────────── */
@@ -689,7 +710,7 @@ body.dragging #workspace * { pointer-events: none; }
 #btn-optimize[data-recommended="true"] svg { color: var(--ok); }
 .opt-badge { padding: 1px 6px; border-radius: 8px; background: rgba(127, 212, 160, 0.16); color: var(--ok); font-size: 11px; font-weight: 600; }
 .opt-open .opt-go { flex: none; color: var(--mute); }
-.btn .count, .opt-row .count {
+.btn .count, .ctx-btn .count, .opt-row .count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -702,18 +723,44 @@ body.dragging #workspace * { pointer-events: none; }
   font-size: 11px;
   font-weight: 600;
 }
-/* Panel «Contexto»: la carpeta es del color de la pestaña (--p) y cada tipo tiene el suyo (--c). */
-.ctx { --p: #F2B866; container: ctx / size; display: flex; flex-direction: column; flex: none; width: 360px; max-width: 48%; min-height: 0; background: var(--bg0); border-left: 1px solid var(--line2); }
-.ctx [data-type="PDF"] { --c: #F2877C; }
-.ctx [data-type="Word"] { --c: #6AA5F8; }
-.ctx [data-type="Excel"] { --c: #BBD96C; }
-.ctx [data-type="PowerPoint"] { --c: #FF9D73; }
-.ctx [data-type="imagen"] { --c: #B39AF5; }
-.ctx [data-type="texto"] { --c: #7FD4A0; }
-.ctx [data-type="archivo"] { --c: #E88DBA; }
-.ctx [data-type="carpeta"] { --c: #F2B866; }
-.ctx [data-type="web"] { --c: #5FC8CC; }
-.ctx [data-type="perdido"] { --c: var(--attn); }
+/* «Contexto»: las carpetas son del color de la pestaña (--p) y cada tipo tiene el suyo (--c). */
+.ctx, .ctx-btn { --p: #F2B866; }
+:is(.ctx, .ctx-btn) [data-type="PDF"] { --c: #F2877C; }
+:is(.ctx, .ctx-btn) [data-type="Word"] { --c: #6AA5F8; }
+:is(.ctx, .ctx-btn) [data-type="Excel"] { --c: #BBD96C; }
+:is(.ctx, .ctx-btn) [data-type="PowerPoint"] { --c: #FF9D73; }
+:is(.ctx, .ctx-btn) [data-type="imagen"] { --c: #B39AF5; }
+:is(.ctx, .ctx-btn) [data-type="texto"] { --c: #7FD4A0; }
+:is(.ctx, .ctx-btn) [data-type="archivo"] { --c: #E88DBA; }
+:is(.ctx, .ctx-btn) [data-type="carpeta"] { --c: #F2B866; }
+:is(.ctx, .ctx-btn) [data-type="web"] { --c: #5FC8CC; }
+:is(.ctx, .ctx-btn) [data-type="perdido"] { --c: var(--attn); }
+.ctx-btn [data-type="nota"] { --c: #F4F6F8; }
+.ctx-btn [data-type="apagado"] { --c: #5D6674; }
+/* El botón: una carpeta de la que asoman hojas. Solo se mueve al pasar el ratón, al abrir el panel y
+   al añadir algo. Con el panel abierto, la carpeta se abre y se aclara. */
+.ctx-btn { --up: 0px; position: relative; isolation: isolate; display: inline-flex; align-items: flex-end; height: 36px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.ctx-btn::before, .ctx-btn::after { content: ''; position: absolute; z-index: -1; left: 0; background: color-mix(in srgb, var(--p) 52%, #0E1014); }
+.ctx-btn::before { top: 5px; right: 0; bottom: 0; border-radius: 0 6px 8px 8px; }
+.ctx-btn::after { top: 0; width: 47px; height: 12px; border-radius: 7px 0 0 0; clip-path: polygon(0 0, 40px 0, 47px 6px, 47px 100%, 0 100%); }
+.ctx-btn-sheets { position: absolute; top: -5px; right: 8px; left: 50px; display: flex; height: 30px; }
+.ctx-btn-sheets i { position: relative; flex: 0 1 24px; min-width: 0; margin-right: -2px; border-radius: 3px; background: var(--c); clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%); transform: translateY(calc(0px - var(--up))) rotate(-3deg); transform-origin: 50% 100%; transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
+.ctx-btn-sheets i:nth-child(even) { transform: translateY(calc(2px - var(--up))) rotate(3deg); }
+.ctx-btn-sheets i::after { content: ''; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-bottom-left-radius: 2.5px; background: color-mix(in srgb, var(--c) 58%, #000); }
+.ctx-btn-front { position: relative; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 13px; border-radius: 5px 5px 8px 8px; background: var(--p); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--p) 55%, #fff); color: #12151A; transform-origin: 50% 100%; transition: transform 0.25s, background 0.18s; }
+.ctx-btn .count { background: #12151A; color: #fff; }
+.ctx-btn .ctx-btn-lost { min-width: 0; width: 18px; margin-left: -2px; padding: 0; background: var(--attn); box-shadow: 0 0 0 2px #12151A; color: #12151A; font-size: 12px; font-weight: 700; }
+.ctx-btn:is(:hover, [aria-pressed="true"]) { --up: 2px; }
+.ctx-btn:hover .ctx-btn-front { transform: perspective(220px) rotateX(-9deg); }
+.ctx-btn[aria-pressed="true"] .ctx-btn-front { background: color-mix(in srgb, var(--p) 62%, #fff); transform: perspective(220px) rotateX(-16deg); }
+/* Vacío o con todo desactivado: apagada, hasta que se abre el panel. */
+.ctx-btn:not([data-state="on"])[aria-pressed="false"]::before, .ctx-btn:not([data-state="on"])[aria-pressed="false"]::after { background: var(--line2); }
+.ctx-btn:not([data-state="on"])[aria-pressed="false"] .ctx-btn-front { background: #262C36; box-shadow: inset 0 0 0 1px #4A5361; color: var(--txt); }
+.ctx-btn:not([data-state="on"])[aria-pressed="false"]:hover .ctx-btn-front { box-shadow: inset 0 0 0 1px var(--mute); }
+.ctx-btn:focus-visible { border-radius: 8px; outline-offset: 2px; }
+.ctx-btn.bump .ctx-btn-sheets i { animation: ctx-peek 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.4) backwards; }
+/* El panel. */
+.ctx { container: ctx / size; display: flex; flex-direction: column; flex: none; width: 360px; max-width: 48%; min-height: 0; background: var(--bg0); border-left: 1px solid var(--line2); }
 .ctx-head { display: flex; align-items: flex-start; gap: 10px; flex: none; padding: 14px 8px 12px 18px; }
 .ctx-titles { flex: 1 1 0; min-width: 0; }
 .ctx-head h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
@@ -838,7 +885,7 @@ body.dragging #workspace * { pointer-events: none; }
 @keyframes ctx-leaf { from { transform: translateY(-26px) rotate(-30deg) scale(1.25); } }
 @keyframes ctx-open { from { transform: perspective(420px) rotateX(-34deg); } to { transform: perspective(420px) rotateX(-42deg); } }
 @keyframes ctx-drop { 0%, 100% { transform: translateY(-84px) rotate(-5deg); } 55%, 70% { transform: translateY(-34px) rotate(2deg); } }
-@media (prefers-reduced-motion: reduce) { .ctx *, .ctx *::before, .ctx *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .ctx-btn *, .ctx *, .ctx *::before, .ctx *::after { animation: none !important; transition: none !important; } }
 /* En un panel bajo o estrecho, la carpeta se encoge o se quita: los botones van primero. */
 @container ctx (max-width: 345px) { .ctx-ask .ctx-folder, .ctx-dropping .ctx-folder { zoom: 0.8; } }
 @container ctx (max-height: 710px) { .ctx-ask .ctx-folder { zoom: 0.85; } }

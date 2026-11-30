@@ -22,6 +22,7 @@ const { createOrder } = require('./in-order');
 const { kindOf, OFFICE } = require('./context-kinds');
 const { keyOf, clean } = require('./context-cards');
 const { officeText } = require('./office-text');
+const { createProbe } = require('./probe');
 const { within } = require('./within');
 
 const MAX_NOTE = 8000;
@@ -150,9 +151,10 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   const extracted = new Map(); // texto de un documento de Office → de qué versión salió
 
   // Datos de cada elemento para el panel: si existe, qué es, tamaño, archivos…
-  // limit: ms que se espera a cada uno (0: lo que haga falta) · skip(elemento): no se le pregunta.
-  // slow: no ha contestado a tiempo, así que no se sabe si existe.
-  async function describe(items, { limit = 0, skip = () => false } = {}) {
+  // limit: ms que se espera a cada uno (0: lo que haga falta) · skip(elemento): no se le pregunta ·
+  // ask(archivo): cómo se le pregunta · count: cuántos archivos tienen las carpetas. slow: no ha
+  // contestado a tiempo, así que no se sabe si existe.
+  async function describe(items, { limit = 0, skip = () => false, ask = (file) => fs.promises.stat(file), count = true } = {}) {
     const late = (promise) => (limit ? within(promise, limit) : promise);
     const list = Array.isArray(items) ? items.slice(0, MAX_ITEMS) : [];
     return Promise.all(list.map(async (item) => {
@@ -164,17 +166,26 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
       const info = { path: target, name: path.basename(target.replace(/[\\/]+$/, '')) || target, exists: false, isDir: false, kind: 'archivo', size: 0, files: 0 };
       try {
         if (skip(item)) throw Object.assign(new Error('no contesta'), { timeout: true });
-        const st = await late(fs.promises.stat(target));
+        const st = await late(ask(target));
         info.exists = true;
         info.isDir = st.isDirectory();
         info.size = st.size;
         info.kind = kindOf(target, info.isDir);
       } catch (err) { if (err.timeout) info.slow = true; } // o no existe, o no se puede leer
-      if (info.isDir) info.files = await late(countFiles(target)).catch(() => null); // null: tarda demasiado
+      if (info.isDir && count) info.files = await late(countFiles(target)).catch(() => null); // null: tarda demasiado
       info.many = info.isDir && info.files >= MAX_COUNT;
       return info;
     }));
   }
+
+  // Lo justo para el botón «Contexto» (si cada uno está y qué es). Se pide a menudo: ni espera sin fin
+  // a la red ni acapara los hilos de la app (probe.js).
+  const unreachable = (item) => Boolean(cards) && cards.unreachable(item);
+  const probe = createProbe();
+  const look = (items) => {
+    const until = Date.now() + lookTimeout;
+    return describe(items, { skip: unreachable, ask: (file) => probe(file, until), count: false });
+  };
 
   // Texto de un documento de Office, guardado en la carpeta de la pestaña. El nombre lleva una
   // huella de la ruta completa: dos «informe.docx» de carpetas distintas no pueden compartir texto.
@@ -217,7 +228,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   async function build(tabId, tabName, context) {
     const note = String((context && context.note) || '').trim().slice(0, MAX_NOTE);
     const items = activeItems(context);
-    const infos = (await describe(items, { limit: lookTimeout, skip: (item) => Boolean(cards) && cards.unreachable(item) }))
+    const infos = (await describe(items, { limit: lookTimeout, skip: unreachable }))
       .map((info, i) => ({ ...info, key: keyOf(items[i]), title: items[i].title, card: cards ? cards.peek(items[i]) : null }))
       .filter((info) => info.exists || info.slow || (info.card && info.card.card));
     const room = CARD_ROOM.find((max) => infos.reduce((sum, info) => sum + cardLine(info.card, max).length, 0) <= CARDS_ROOM) || CARD_ROOM.at(-1);
@@ -488,7 +499,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   }
 
   return {
-    describe, prepare, update, forget, hurry, refresh, cardChanged, pendingUpdate, noticed, restarted,
+    describe, look, prepare, update, forget, hurry, refresh, cardChanged, pendingUpdate, noticed, restarted,
     build: (tabId, ...args) => inOrder(tabId, () => build(tabId, ...args)),
   };
 }

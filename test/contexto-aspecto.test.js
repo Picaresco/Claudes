@@ -103,6 +103,69 @@ test('la carpeta de la cabecera enseña una hoja por tipo, solo de lo que Claude
   assert.deepEqual(sheetsOf([], []), []);
 });
 
+// El botón «Contexto» de la barra.
+const pdf = file('a.pdf', 'PDF');
+const word = file('b.docx', 'Word');
+const image = file('c.png', 'imagen');
+const context = (items, note = '') => ({ note, items });
+
+test('el botón enseña una hoja por tipo: primero el que más hay y al final la nota', async () => {
+  const { buttonOf } = await load();
+  const look = buttonOf(context([ON, ON, ON, OFF], 'Responde en español.'), [word, pdf, pdf, image]);
+  assert.equal(look.state, 'on');
+  assert.deepEqual(look.sheets, ['PDF', 'Word', 'nota']);
+  assert.equal(look.count, 4); // los tres activos y la nota
+  assert.equal(look.lost, 0);
+  // Con los mismos, en el orden de la lista. Como mucho, cuatro hojas; el número sigue siendo el total.
+  const many = buttonOf(context([ON, ON, ON, ON, ON], 'Nota'), [web, image, word, pdf, folder(8)]);
+  assert.deepEqual(many.sheets, ['web', 'imagen', 'Word', 'PDF']);
+  assert.equal(many.count, 6);
+  assert.deepEqual(buttonOf(context([], 'Solo la nota'), []).sheets, ['nota']);
+});
+
+test('el botón vacío, y con todo desactivado, se apaga', async () => {
+  const { buttonOf } = await load();
+  const empty = buttonOf(context([], '  \n'), []);
+  assert.deepEqual([empty.state, empty.sheets, empty.count, empty.lost], ['empty', [], 0, 0]);
+  const off = buttonOf(context([OFF, OFF, OFF]), [pdf, word, lost]);
+  assert.deepEqual([off.state, off.sheets, off.count, off.lost], ['off', ['apagado', 'apagado'], 0, 0]);
+  assert.deepEqual(buttonOf(context([OFF]), [pdf]).sheets, ['apagado']);
+  assert.match(off.title, /todo desactivado/);
+  assert.equal(buttonOf(context([OFF], 'Nota'), [pdf]).state, 'on'); // la nota sí la recibe
+});
+
+test('el botón avisa de lo activo que Claude quizá no pueda leer', async () => {
+  const { buttonOf } = await load();
+  const look = buttonOf(context([ON, ON, { enabled: true, warning: 'login' }, OFF]), [pdf, lost, web, lost]);
+  assert.equal(look.lost, 2); // lo desactivado no cuenta: Claude no lo recibe
+  assert.deepEqual(look.sheets, ['PDF', 'web']); // lo perdido no tiene hoja
+  assert.equal(look.title, 'Contexto del proyecto: 1 PDF, 1 enlace y 1 más.\nHay 2 que Claude quizá no pueda leer: están señalados en el panel.');
+  assert.match(buttonOf(context([ON]), [lost]).title, /\nHay 1 que Claude quizá no pueda leer: está señalado en el panel\.$/);
+});
+
+test('de lo que aún no se sabe nada, el botón no enseña hoja ni da la alarma', async () => {
+  const { buttonOf } = await load();
+  const slow = { ...lost, slow: true }; // una carpeta de red que no contesta: no se sabe si está
+  for (const infos of [[], [null, null], [slow, undefined]]) {
+    const look = buttonOf(context([ON, ON]), infos);
+    assert.deepEqual([look.state, look.sheets, look.count, look.lost], ['on', [], 2, 0]);
+    assert.equal(look.title, 'Contexto del proyecto: 2 elementos.');
+  }
+  assert.equal(buttonOf(context([ON]), []).title, 'Contexto del proyecto: 1 elemento.');
+});
+
+test('al pasar el ratón por el botón, dice qué hay dentro', async () => {
+  const { buttonOf } = await load();
+  const title = (items, infos, note) => buttonOf(context(items, note), infos).title;
+  assert.equal(title([ON, ON, ON], [pdf, pdf, word], 'Nota'), 'Contexto del proyecto: 2 PDF, 1 Word y una nota.');
+  assert.equal(title([], [], 'Nota'), 'Contexto del proyecto: una nota.');
+  const each = [image, file('a.txt', 'texto'), file('a.dwg', 'archivo'), folder(3), web, file('a.xlsx', 'Excel'), file('a.pptx', 'PowerPoint')];
+  assert.equal(title(each.map(() => ON), each), 'Contexto del proyecto: 1 imagen, 1 texto, 1 archivo, 1 carpeta, 1 enlace, 1 Excel y 1 PowerPoint.');
+  const twice = each.flatMap((info) => [info, info]);
+  assert.equal(title(twice.map(() => ON), twice), 'Contexto del proyecto: 2 imágenes, 2 textos, 2 archivos, 2 carpetas, 2 enlaces, 2 Excel y 2 PowerPoint.');
+  assert.match(title([], []), /^Contexto del proyecto: una nota y los documentos/); // vacío: para qué sirve
+});
+
 test('al pasar el ratón, dice cómo lo usa Claude y cómo abrirlo', async () => {
   const { hintOf } = await load();
   const at = { path: 'C:\\Docs\\Manual.pdf' };

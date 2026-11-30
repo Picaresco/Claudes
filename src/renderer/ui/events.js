@@ -1,7 +1,7 @@
 // ── Eventos ──────────────────────────────────────────────────────
 import { renderCodex, toggleCodex, codexStatusClick } from './codex.js';
 import { COLORS, SIDES } from './constants.js';
-import { toggleContext } from './context.js';
+import { recheckContext, toggleContext } from './context.js';
 import { toggleDebug } from './debug.js';
 import { api, $, el } from './dom.js';
 import {
@@ -191,6 +191,7 @@ export function wireChrome() {
   window.addEventListener('focus', () => {
     setWinFocused(true);
     acknowledge();
+    recheckContext();
     api.codexStatus(false).then(renderCodex).catch(() => { /* se verá en la próxima comprobación */ });
   });
   window.addEventListener('blur', () => { setWinFocused(false); hidePreview(); });

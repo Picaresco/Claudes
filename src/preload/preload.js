@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // Contexto del proyecto de una pestaña (nota y documentos que Claude tiene presentes).
   contextDescribe: (items) => ipcRenderer.invoke('context:describe', items),
+  contextLook: (items) => ipcRenderer.invoke('context:look', items),
   contextUpdate: (tabId, name, context) => ipcRenderer.invoke('context:update', tabId, name, context),
   contextPrompt: (tabId, name, context) => ipcRenderer.invoke('context:prompt', tabId, name, context),
   contextPick: (kind) => ipcRenderer.invoke('context:pick', kind),

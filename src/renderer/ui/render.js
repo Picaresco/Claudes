@@ -1,10 +1,11 @@
 // ── Pintado ──────────────────────────────────────────────────────
 import { renderActivity } from './activity.js';
+import { arrange } from './arrange.js';
 import { enterProject } from './workflow.js';
 import { renderPowerButton, BOLT } from './superpowers.js';
 import { codexInfo } from './codex.js';
 import { AT_WORK, colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
-import { contextCount, paintContextTab } from './context.js';
+import { paintContextButton, paintContextTab } from './context.js';
 import { api, $, el } from './dom.js';
 import { limitsSnap, tokensBreakdown, renderPlanLimits, setPieces } from './limits.js';
 
@@ -20,45 +21,61 @@ import {
 } from './state.js';
 import { showView, focusTerminal } from './views.js';
 
-function tabElement(tab, shown) {
+// Los elementos de cada pestaña se conservan de un pintado a otro: así, aunque algo cambie a mitad, no
+// se corta la animación al elegir otra.
+const tabParts = new Map(); // pestaña → { node, shape (la línea de color y el fondo), main, bar, fill, look }
+
+function partsOf(id) {
+  if (!tabParts.has(id)) {
+    const parts = { node: el('div', 'tab'), shape: el('span', 'tab-shape'), main: el('button', 'tab-main'), bar: el('span', 'tab-usage'), fill: el('i'), look: '' };
+    parts.node.dataset.id = id;
+    parts.shape.setAttribute('aria-hidden', 'true');
+    parts.main.setAttribute('role', 'tab');
+    parts.bar.append(parts.fill);
+    tabParts.set(id, parts);
+  }
+  return tabParts.get(id);
+}
+
+function paintTab(tab, shown) {
   const view = views.get(tab.id);
   const st = STATUS[view ? view.status : 'asleep'];
-  const node = el('div', 'tab');
-  node.dataset.id = tab.id;
+  const parts = partsOf(tab.id);
+  const { node, shape, main, bar, fill } = parts;
+  if (main.parentNode !== node) node.replaceChildren(shape, main, bar); // nueva, o recién renombrada
   const hex = colorHex(tab.color);
   if (hex) node.style.setProperty('--c', hex);
+  else node.style.removeProperty('--c');
   node.classList.toggle('shown', shown);
   node.classList.toggle('attn', Boolean(st.tone));
 
-  const main = el('button', 'tab-main');
-  main.setAttribute('role', 'tab');
   main.setAttribute('aria-selected', String(tab.id === S.activeId));
   const usage = view && view.usage && view.usage.pct !== null ? view.usage : null;
   main.setAttribute('aria-label', `${tab.name}, ${st.label.toLowerCase()}${tab.superpowers ? ', con SuperPowers' : ''}${usage ? `, conversación al ${usage.pct} %` : ''}`);
   const spent = limitsSnap.conversations[tab.id];
   main.title = `${tab.name} · ${st.label}\n${tab.cwd}${usage ? `\n${usageText(usage)}` : ''}${spent ? `\nTokens usados en esta conversación: ${nf.format(spent.total)} (${tokensBreakdown(spent)}).` : ''}\nBotón derecho: sus opciones (cerrar, cambiar nombre, color…)`;
-  main.innerHTML = SVG[st.icon];
-  // Los puntos de «te necesita» y «ha terminado» parpadean. La fase sale del reloj
-  // para que no vuelva a empezar cada vez que se repintan las pestañas.
-  const attnDot = main.querySelector('.dot-attn');
-  if (attnDot) attnDot.style.animationDelay = `-${Date.now() % 1200}ms`;
-  main.append(el('span', 'tab-name', tab.name));
-  if (tab.superpowers) { // SuperPowers: un rayo que brilla
-    const bolt = el('span', 'tab-bolt');
-    bolt.innerHTML = BOLT;
-    main.append(bolt);
+  // Lo de dentro, solo si es otro: así tampoco se cortan el giro ni el parpadeo del icono.
+  const look = JSON.stringify([st.icon, tab.name, Boolean(tab.superpowers)]);
+  if (look !== parts.look) {
+    parts.look = look;
+    main.innerHTML = SVG[st.icon];
+    // Los puntos de «te necesita» y «ha terminado» parpadean a la vez: la fase sale del reloj.
+    const attnDot = main.querySelector('.dot-attn');
+    if (attnDot) attnDot.style.animationDelay = `-${Date.now() % 1200}ms`;
+    main.append(el('span', 'tab-name', tab.name));
+    if (tab.superpowers) { // SuperPowers: un rayo que brilla
+      const bolt = el('span', 'tab-bolt');
+      bolt.innerHTML = BOLT;
+      main.append(bolt);
+    }
   }
   // Sin × en la pestaña: se cierra desde sus opciones (botón derecho, ui/tabcard.js), con
   // Ctrl+Mayús+W o con el botón central del ratón.
-  node.append(main);
   // Barrita de llenado de la conversación, en la parte de abajo de la pestaña.
+  bar.hidden = !usage;
   if (usage) {
-    const bar = el('span', 'tab-usage');
     bar.dataset.level = usageLevel(usage.pct);
-    const fill = el('i');
     fill.style.width = `${clamp(usage.pct, 0, 100)}%`;
-    bar.append(fill);
-    node.append(bar);
   }
   return node;
 }
@@ -76,7 +93,14 @@ export function renderTabs() {
   if (renamingId || draggingId) return; // al terminar de renombrar o arrastrar se repintan
   const shown = new Set(visibleIds());
   const strip = $('#tabs');
-  strip.replaceChildren(...S.tabs.map((tab) => tabElement(tab, shown.has(tab.id))));
+  for (const id of tabParts.keys()) if (!byId(id)) tabParts.delete(id);
+  const nodes = S.tabs.map((tab) => paintTab(tab, shown.has(tab.id)));
+  const opened = strip.children.length > 0 && nodes.some((node) => !node.isConnected);
+  arrange(strip, nodes);
+  // La elegida sube y las demás bajan (styles.css). Una recién abierta se coloca antes abajo, para
+  // que también suba; al arrancar la app, no se mueve ninguna.
+  if (opened) strip.getBoundingClientRect();
+  for (const node of nodes) node.classList.toggle('selected', node.dataset.id === S.activeId);
   fitStrip();
   const active = S.activeId && strip.querySelector(`.tab[data-id="${S.activeId}"]`);
   if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -114,14 +138,11 @@ export function renderToolbar() {
   $('#tb-path').textContent = tab.cwd;
   $('#tb-path').title = tab.cwd;
   $('#btn-terminal').setAttribute('aria-pressed', String(Boolean(tab.extraOpen)));
-  $('#btn-context').setAttribute('aria-pressed', String(Boolean(tab.contextOpen)));
   renderPowerButton();
   const logCount = logEntriesOf(tab).length;
   $('#log-badge').hidden = logCount === 0;
   $('#log-badge').textContent = logCount > 999 ? '999+' : String(logCount);
-  const ctxCount = contextCount(tab);
-  $('#ctx-count').hidden = ctxCount === 0;
-  $('#ctx-count').textContent = String(ctxCount);
+  paintContextButton(tab);
   for (const view of views.values()) paintContextTab(view);
   const activeView = views.get(tab.id);
   $('#tb-codex').hidden = !(activeView && activeView.codex && activeView.started && codexInfo && codexInfo.active);

@@ -206,8 +206,6 @@ export function startRename(id) {
   input.setAttribute('aria-label', 'Nombre de la pestaña');
   setRenamingId(id);
   $('.tab-main', node).replaceWith(input);
-  input.style.margin = '0 0 0 10px';
-  input.style.alignSelf = 'center';
   input.focus();
   input.select();
 

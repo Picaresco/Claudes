@@ -574,6 +574,38 @@ test('una carpeta de red que no contesta no deja la sesión esperando', async (t
   go();
 });
 
+test('el botón solo mira si cada elemento está y qué es: ni cuenta carpetas ni espera a la red', async (t) => {
+  const cards = fakeCards();
+  const { ctx } = makeContext(t, { cards, lookTimeout: 40 });
+  const [a, b, b2, dir, gone] = ['W:\\a.txt', '\\\\nas\\datos\\b.pdf', '\\\\nas\\otra\\c.pdf', 'W:\\carpeta', 'W:\\no-existe.pdf'].map((file) => ({ path: file }));
+  // Sin disco de verdad: las respuestas no dependen de lo rápido que vaya el equipo.
+  let go = () => {};
+  const asked = [];
+  t.mock.method(fs.promises, 'stat', async (file) => {
+    asked.push(file);
+    if (file === b.path) await new Promise((resolve) => { go = resolve; });
+    if (file === gone.path) throw Object.assign(new Error('no existe'), { code: 'ENOENT' });
+    return { size: 1, isDirectory: () => file === dir.path };
+  });
+  const read = t.mock.method(fs.promises, 'readdir', async () => [{ name: 'dentro.txt', isDirectory: () => false }]);
+  const infos = await ctx.look([a, b, b2, dir, gone, { url: 'https://example.com/guia' }]);
+  assert.deepEqual(infos.map((info) => [info.kind, info.exists, Boolean(info.slow)]), [
+    ['texto', true, false], ['archivo', false, true], ['archivo', false, true], ['carpeta', true, false], ['archivo', false, false], ['web', true, false],
+  ]);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal((await ctx.describe([dir]))[0].files, 1); // el panel sí cuenta lo que hay en las carpetas
+  // Mientras el NAS no conteste, solo hay una pregunta suya sin responder (cada una ocupa un hilo).
+  assert.deepEqual((await ctx.look([b, b2, a])).map((info) => Boolean(info.slow)), [true, true, false]);
+  assert.deepEqual(asked.filter((file) => file.startsWith('\\\\nas')), [b.path]);
+  go();
+  // A una unidad que se sabe que no contesta, ni se le pregunta.
+  asked.length = 0;
+  cards.down = 'W:\\';
+  assert.equal((await ctx.look([a]))[0].slow, true);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await ctx.look('otra cosa'), []);
+});
+
 test('los archivos que suelen guardar claves, solo si el usuario lo pide', async (t) => {
   assert.match(RULES, /claves \(\.env, [^)]+\): ábrelos solo si el usuario te lo pide/);
   const cards = fakeCards();

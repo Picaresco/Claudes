@@ -234,9 +234,10 @@ function registerIpc({
   ipcMain.handle('preview:file', (_e, target) => previewer.preview(target));
   ipcMain.handle('preview:existing', (_e, list) => previewer.existing(list));
 
-  // Contexto del proyecto: datos de cada elemento para el panel, cambios, lo que
-  // recibe Claude y los diálogos para añadir archivos o carpetas.
+  // Contexto del proyecto: datos de cada elemento para el panel (y los justos para el botón),
+  // cambios, lo que recibe Claude y los diálogos para añadir archivos o carpetas.
   ipcMain.handle('context:describe', (_e, items) => contexts.describe(items));
+  ipcMain.handle('context:look', (_e, items) => contexts.look(items));
   ipcMain.handle('context:prompt', async (_e, tabId, name, context) => (await contexts.build(String(tabId), name, context)).text);
   ipcMain.handle('context:update', async (_e, tabId, name, context) => {
     if (typeof tabId !== 'string') return false;

@@ -1,5 +1,6 @@
 // Cómo se enseña cada elemento del panel «Contexto»: su hoja, lo que dice debajo de su nombre y las
-// hojas que asoman de la carpeta. Solo decide: lo dibuja context.js (los colores, en styles.css).
+// hojas que asoman de la carpeta; y el botón de la barra. Solo decide: lo dibuja context.js (los
+// colores, en styles.css).
 
 const OFFICE = ['Word', 'Excel', 'PowerPoint'];
 const HOW = {
@@ -56,6 +57,59 @@ export function hintOf(item, info) {
 export function sheetsOf(items, infos) {
   const types = items.map((item, i) => (item.enabled !== false && infos[i] && infos[i].exists ? leafOf(infos[i]).type : ''));
   return [...new Set(types.filter(Boolean))].slice(0, 3);
+}
+
+const MAX_SHEETS = 4;
+const WORDS = {
+  imagen: ['imagen', 'imágenes'], texto: ['texto', 'textos'], archivo: ['archivo', 'archivos'],
+  carpeta: ['carpeta', 'carpetas'], web: ['enlace', 'enlaces'], elemento: ['elemento', 'elementos'],
+};
+function amount(type, count) {
+  const [one, many] = WORDS[type] || [type, type];
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+// El botón «Contexto» de la barra, que es una carpeta. infos: lo que se sabe de cada elemento (nada,
+// si aún no se ha mirado; slow: no contesta).
+// state: 'empty' (vacío), 'off' (todo desactivado) u 'on' · count: lo que recibe Claude, con la nota ·
+// sheets: las hojas que asoman, una por tipo (primero el que más hay) y la nota; cuatro como mucho ·
+// lost: lo activo que Claude quizá no pueda leer · title: lo mismo, en palabras.
+export function buttonOf({ note, items }, infos) {
+  const hasNote = Boolean(note.trim());
+  const types = new Map();
+  let active = 0;
+  let seen = 0;
+  let lost = 0;
+  items.forEach((item, i) => {
+    if (item.enabled === false) return;
+    active += 1;
+    const info = infos[i];
+    if (!info || info.slow) return;
+    if (textOf(item, info).warn) lost += 1;
+    const { type } = leafOf(info);
+    if (type === 'perdido') return;
+    seen += 1;
+    types.set(type, (types.get(type) || 0) + 1);
+  });
+  const count = active + (hasNote ? 1 : 0);
+  if (!count) {
+    return items.length
+      ? { state: 'off', count, lost, sheets: items.slice(0, 2).map(() => 'apagado'), title: 'Contexto del proyecto: está todo desactivado, así que Claude no lo recibe.' }
+      : { state: 'empty', count, lost, sheets: [], title: 'Contexto del proyecto: una nota y los documentos que Claude tiene presentes en esta pestaña' };
+  }
+  const most = [...types].sort((a, b) => b[1] - a[1]);
+  const rest = active - seen; // no está, no contesta o aún no se ha mirado
+  const parts = most.map(([type, n]) => amount(type, n));
+  if (rest && !seen) parts.push(amount('elemento', rest));
+  if (hasNote) parts.push('una nota');
+  if (rest && seen) parts.push(`${rest} más`);
+  const last = parts.pop();
+  const what = parts.length ? `${parts.join(', ')} y ${last}` : last;
+  const warning = !lost ? '' : `\nHay ${lost} que Claude quizá no pueda leer: ${lost === 1 ? 'está señalado' : 'están señalados'} en el panel.`;
+  return {
+    state: 'on', count, lost, sheets: [...most.map(([type]) => type), ...(hasNote ? ['nota'] : [])].slice(0, MAX_SHEETS),
+    title: `Contexto del proyecto: ${what}.${warning}`,
+  };
 }
 
 // Lo que se lee mientras se arrastra algo. El nombre no se sabe hasta soltarlo; cuántos son, sí.
