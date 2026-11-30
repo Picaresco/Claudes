@@ -3,22 +3,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { findProgram } = require('./programs');
 
 const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/i;
 
 let claudePath; // undefined = sin buscar todavía; null = no encontrado
 
 function findClaude() {
-  if (claudePath !== undefined) return claudePath;
-  const candidates = [];
-  try {
-    const out = execFileSync('where.exe', ['claude'], { encoding: 'utf8', windowsHide: true });
-    candidates.push(...out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
-  } catch { /* no está en el PATH */ }
-  candidates.push(path.join(os.homedir(), '.local', 'bin', 'claude.exe'));
-  const existing = candidates.filter((c) => fs.existsSync(c));
-  claudePath = existing.find((c) => /\.exe$/i.test(c)) || existing.find((c) => /\.(cmd|bat)$/i.test(c)) || null;
+  if (claudePath === undefined) claudePath = findProgram('claude', [path.join(os.homedir(), '.local', 'bin', 'claude.exe')]);
   return claudePath;
 }
 

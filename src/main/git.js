@@ -17,20 +17,14 @@
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { onPath } = require('./programs');
 
 const SAFE_CONFIG = ['core.fsmonitor=', 'core.hooksPath=/dev/null', 'safe.bareRepository=explicit'];
 
 // git, buscado solo en las carpetas con ruta completa del PATH: nunca en la del proyecto.
 let gitPath;
 function findGit() {
-  if (gitPath !== undefined) return gitPath;
-  const name = process.platform === 'win32' ? 'git.exe' : 'git';
-  gitPath = null;
-  for (const dir of (process.env.PATH || process.env.Path || '').split(path.delimiter)) {
-    if (!dir || !path.isAbsolute(dir)) continue;
-    const candidate = path.join(dir, name);
-    try { if (fs.statSync(candidate).isFile()) { gitPath = candidate; break; } } catch { /* no está aquí */ }
-  }
+  if (gitPath === undefined) gitPath = onPath(process.platform === 'win32' ? 'git.exe' : 'git');
   return gitPath;
 }
 

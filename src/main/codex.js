@@ -3,7 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { guardedEnv } = require('./git');
-const { execFile, execFileSync, spawn } = require('child_process');
+const { findProgram, onPath } = require('./programs');
+const { execFile, spawn } = require('child_process');
 const { localStamp } = require('./applog');
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
@@ -12,29 +13,13 @@ const GENERATE_TIMEOUT = 5 * 60 * 1000;
 let codexPath; // undefined = sin buscar todavía; null = no encontrado
 
 function findCodex() {
-  if (codexPath !== undefined) return codexPath;
-  let found = [];
-  try {
-    const out = execFileSync('where.exe', ['codex'], { encoding: 'utf8', windowsHide: true });
-    found = out.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && fs.existsSync(s));
-  } catch { /* no está en el PATH */ }
-  codexPath = found.find((c) => /\.exe$/i.test(c)) || found.find((c) => /\.(cmd|bat)$/i.test(c)) || null;
+  if (codexPath === undefined) codexPath = findProgram('codex');
   return codexPath;
 }
 
 // Un .cmd (instalación por npm) solo se puede lanzar a través del intérprete;
 // los argumentos que se le pasan aquí nunca llevan texto del usuario.
 const viaShell = (exe) => /\.(cmd|bat)$/i.test(exe);
-
-// Un programa, buscado solo en las carpetas absolutas del PATH (nunca en la actual).
-function findOnPath(name) {
-  const dirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter((d) => d && path.isAbsolute(d));
-  for (const dir of dirs) {
-    const candidate = path.join(dir, name);
-    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* no está aquí */ }
-  }
-  return null;
-}
 
 // Cómo lanzar Codex. Con la instalación de npm, codex.cmd solo llama a node con su
 // codex.js: se lanza eso directamente, sin cmd.exe. Así las rutas con espacios o de red
@@ -44,7 +29,7 @@ function launcher(exe) {
   if (!viaShell(exe)) return { command: exe, prefix: [], shell: false };
   const script = path.join(path.dirname(exe), 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
   const bundled = path.join(path.dirname(exe), 'node.exe');
-  const node = fs.existsSync(bundled) ? bundled : findOnPath(process.platform === 'win32' ? 'node.exe' : 'node');
+  const node = fs.existsSync(bundled) ? bundled : onPath(process.platform === 'win32' ? 'node.exe' : 'node');
   if (node && fs.existsSync(script)) return { command: node, prefix: [script], shell: false };
   return { command: exe, prefix: [], shell: true };
 }
