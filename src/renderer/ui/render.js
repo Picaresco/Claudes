@@ -4,7 +4,7 @@ import { enterProject } from './workflow.js';
 import { renderPowerButton, BOLT } from './superpowers.js';
 import { codexInfo } from './codex.js';
 import { AT_WORK, colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
-import { contextCount } from './context.js';
+import { contextCount, paintContextTab } from './context.js';
 import { api, $, el } from './dom.js';
 import { limitsSnap, tokensBreakdown, renderPlanLimits, setPieces } from './limits.js';
 
@@ -122,8 +122,7 @@ export function renderToolbar() {
   const ctxCount = contextCount(tab);
   $('#ctx-count').hidden = ctxCount === 0;
   $('#ctx-count').textContent = String(ctxCount);
-  const ctxView = views.get(tab.id);
-  if (ctxView && ctxView.ctxSub) ctxView.ctxSub.textContent = `Claude lo tiene presente en cada sesión de «${tab.name}»`;
+  for (const view of views.values()) paintContextTab(view);
   const activeView = views.get(tab.id);
   $('#tb-codex').hidden = !(activeView && activeView.codex && activeView.started && codexInfo && codexInfo.active);
   // «Optimiza»: solo aparece cuando la app ve que conviene (optimize-hint.js).

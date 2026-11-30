@@ -2,7 +2,8 @@
 // Cada pestaña puede tener una nota y una lista de documentos y carpetas que
 // Claude tiene presentes en todas sus sesiones. Aquí se editan; el proceso
 // principal (src/main/context.js) se los da a Claude.
-import { SVG } from './constants.js';
+import { SVG, colorHex } from './constants.js';
+import { dropText, hintOf, leafOf, sheetsOf, textOf } from './context-look.js';
 import { api, el } from './dom.js';
 import { imageLabelCounts, learnImageLabels, formatSize } from './preview.js';
 import { renderToolbar } from './render.js';
@@ -69,6 +70,11 @@ export function droppedPaths(e) {
   return [...e.dataTransfer.files].map((file) => api.pathForFile(file)).filter(Boolean);
 }
 
+// Cuántas cosas se están arrastrando (un enlace cuenta como una).
+function dragCount(e) {
+  return Math.max(1, [...e.dataTransfer.items].filter((i) => i.kind === 'file').length);
+}
+
 // Un enlace arrastrado desde el navegador.
 function hasLink(e) {
   return Boolean(e.dataTransfer) && [...e.dataTransfer.types].includes('text/uri-list');
@@ -80,21 +86,73 @@ function droppedLinks(e) {
   return (list.length ? list : [plain]).map(webUrl).filter(Boolean);
 }
 
-const CTX_HOW = {
-  carpeta: 'Claude puede leer todo lo que hay dentro',
-  PDF: 'Claude lo lee cuando le hace falta',
-  Word: 'Pasado a texto; Claude lo lee cuando le hace falta',
-  imagen: 'Claude la mira cuando le hace falta',
-  texto: 'Claude lo lee cuando le hace falta',
-  archivo: 'Claude intentará abrirlo con sus herramientas',
-  web: 'Claude la abre cuando le hace falta',
-};
-const CTX_KIND = { PDF: 'PDF', Word: 'Word', imagen: 'Imagen', texto: 'Texto' };
-const FOLDER_ICON = '<svg width="24" height="24" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5h4.2l1.3 1.6h7.5v6.9h-13z"/></svg>';
-const WEB_ICON = '<svg width="24" height="24" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M1.7 8h12.6M8 1.7c1.9 1.8 2.8 3.9 2.8 6.3S9.9 12.5 8 14.3M8 1.7C6.1 3.5 5.2 5.6 5.2 8s.9 4.5 2.8 6.3"/></svg>';
+const icon = (paths) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const FILE_ICON = icon('<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/>');
+const FOLDER_ICON = icon('<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
+const LINK_ICON = icon('<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>');
 const MISSING_ICON = '<svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.8v3.8M8 11.1v.1"/></svg>';
 
+// Las hojas que asoman de la carpeta: tipo (da el color), etiqueta, giro y cuánto suben. Al arrastrar
+// se abren, para dejar sitio a lo nuevo.
+const FAN = [['PDF', 'PDF', -40, -20], ['Word', 'DOC', -20, -28], ['imagen', 'JPG', 0, -32], ['texto', 'TXT', 20, -28], ['web', 'WEB', 40, -20]];
+const FAN_OPEN = [['PDF', 'PDF', -42, -24], ['Word', 'DOC', -26, -34], ['texto', 'TXT', 26, -34], ['web', 'WEB', 42, -24]];
+
+// La carpeta del proyecto: del color de la pestaña y con su nombre (paintContextTab).
+function folderArt(view, fan, newSheet) {
+  const art = el('div', 'ctx-folder');
+  art.setAttribute('aria-hidden', 'true');
+  const sheets = fan.map(([type, label, turn, up], i) => {
+    const sheet = el('i', 'ctx-sheet', label);
+    sheet.dataset.type = type;
+    sheet.style.setProperty('--r', `${turn}deg`);
+    sheet.style.setProperty('--y', `${up}px`);
+    sheet.style.setProperty('--n', String(i));
+    return sheet;
+  });
+  if (newSheet) sheets.push(newSheet);
+  const front = el('div', 'ctx-folder-front');
+  const name = el('span');
+  front.append(name);
+  view.ctxNames.push(name);
+  art.append(el('div', 'ctx-folder-back'), ...sheets, front);
+  return art;
+}
+
+// La misma carpeta, en pequeño, para la cabecera.
+function tinyFolder(types) {
+  const tiny = el('div', 'ctx-tiny');
+  tiny.setAttribute('aria-hidden', 'true');
+  types.forEach((type, i) => {
+    const sheet = el('i');
+    sheet.dataset.type = type;
+    sheet.style.setProperty('--r', `${(i - (types.length - 1) / 2) * 26}deg`);
+    tiny.append(sheet);
+  });
+  return tiny;
+}
+
+// El color y el nombre de la pestaña, en sus carpetas (sin color, se quedan del suyo: ámbar).
+export function paintContextTab(view) {
+  if (!view.ctxEl) return;
+  const hex = colorHex(view.tab.color);
+  if (hex) view.ctxEl.style.setProperty('--p', hex);
+  else view.ctxEl.style.removeProperty('--p');
+  for (const name of view.ctxNames) name.textContent = view.tab.name;
+}
+
+function addButton(type, svg, text, hint) {
+  const button = el('button', 'ctx-add-btn');
+  button.type = 'button';
+  button.dataset.type = type;
+  button.innerHTML = svg;
+  button.append(el('span', '', text));
+  button.title = hint;
+  button.setAttribute('aria-label', hint);
+  return button;
+}
+
 export function buildContextPanel(view) {
+  view.ctxNames = [];
   const panel = el('aside', 'ctx');
   panel.hidden = true;
   panel.setAttribute('aria-label', 'Contexto del proyecto');
@@ -102,16 +160,17 @@ export function buildContextPanel(view) {
   const head = el('div', 'ctx-head');
   const titles = el('div', 'ctx-titles');
   view.ctxTitle = el('h2', '', 'Contexto del proyecto');
-  view.ctxSub = el('p', 'ctx-sub', `Claude lo tiene presente en cada sesión de «${view.tab.name}»`);
-  titles.append(view.ctxTitle, view.ctxSub);
+  titles.append(view.ctxTitle, el('p', 'ctx-sub', 'Claude lo recuerda en cada sesión'));
+  view.ctxTiny = tinyFolder([]);
   const close = el('button', 'icon-btn ctx-close');
   close.innerHTML = SVG.close;
   close.title = 'Cerrar el panel';
   close.setAttribute('aria-label', 'Cerrar el panel de contexto');
   close.addEventListener('click', () => toggleContext(view, false));
-  head.append(titles, close);
+  head.append(view.ctxTiny, titles, close);
 
   const body = el('div', 'ctx-body');
+  view.ctxBody = body;
   const noteLabel = el('label', 'ctx-label', 'Nota para Claude');
   view.ctxNote = el('textarea', 'ctx-note');
   view.ctxNote.id = `ctx-note-${view.tab.id}`;
@@ -124,11 +183,12 @@ export function buildContextPanel(view) {
   });
   view.ctxDocsLabel = el('div', 'ctx-label', 'Documentos y enlaces');
   view.ctxItems = el('div', 'ctx-items');
-  const drop = el('div', 'ctx-drop');
-  const row = el('div', 'ctx-drop-row');
-  const addFiles = el('button', 'btn', 'Añadir archivos…');
-  const addFolder = el('button', 'btn', 'Añadir carpeta…');
-  const addLink = el('button', 'btn', 'Añadir enlace…');
+  // Sin nada todavía, los botones van con la carpeta en grande; después, siempre a la vista, al pie.
+  const add = el('div', 'ctx-add');
+  const row = el('div', 'ctx-adds');
+  const addFiles = addButton('Word', FILE_ICON, 'Archivos', 'Añadir archivos');
+  const addFolder = addButton('carpeta', FOLDER_ICON, 'Carpeta', 'Añadir una carpeta');
+  const addLink = addButton('web', LINK_ICON, 'Enlace', 'Añadir un enlace a una página web');
   addFiles.addEventListener('click', async () => addToContext(view, await api.contextPick('files')));
   addFolder.addEventListener('click', async () => addToContext(view, await api.contextPick('folder')));
   row.append(addFiles, addFolder, addLink);
@@ -160,8 +220,11 @@ export function buildContextPanel(view) {
     if (addLinks(view, linkInput.value.split(/\s+/).filter(Boolean))) closeLinkForm();
     else linkInput.focus();
   });
-  drop.append(el('span', '', 'Arrastra aquí archivos, carpetas o enlaces'), row, linkForm);
-  body.append(noteLabel, view.ctxNote, view.ctxDocsLabel, view.ctxItems, drop);
+  const ask = el('div', 'ctx-ask');
+  ask.append(folderArt(view, FAN), el('h3', '', '¿Qué debe saber Claude?'),
+    el('p', '', 'Arrastra aquí documentos, carpetas o enlaces. También puedes elegirlos:'));
+  add.append(ask, row, linkForm);
+  body.append(noteLabel, view.ctxNote, view.ctxDocsLabel, view.ctxItems, add);
 
   // Vista alternativa: el texto exacto que recibe Claude.
   const sent = el('div', 'ctx-body');
@@ -171,32 +234,59 @@ export function buildContextPanel(view) {
   view.ctxSent = sent;
 
   const foot = el('div', 'ctx-foot');
-  const toggleSent = el('button', 'ctx-link', 'Ver lo que recibe Claude →');
+  const toggleSent = el('button', 'ctx-link', 'Ver lo que recibe Claude');
   toggleSent.addEventListener('click', () => {
     const showSent = sent.hidden;
     sent.hidden = !showSent;
     body.hidden = showSent;
-    toggleSent.textContent = showSent ? '← Volver al contexto' : 'Ver lo que recibe Claude →';
+    toggleSent.textContent = showSent ? 'Volver al contexto' : 'Ver lo que recibe Claude';
     view.ctxTitle.textContent = showSent ? 'Lo que recibe Claude' : 'Contexto del proyecto';
     if (showSent) refreshContextPrompt(view);
   });
-  foot.append(toggleSent, el('span', '', 'Se aplica al empezar la sesión. Si lo cambias con la sesión abierta, Claude se entera con tu siguiente mensaje.'));
+  const when = 'Se aplica al empezar la sesión. Si lo cambias con la sesión abierta, Claude se entera con tu siguiente mensaje.';
+  toggleSent.title = when; // en un panel bajo, el texto de al lado no se ve
+  foot.append(toggleSent, el('span', '', when));
 
-  panel.append(head, body, sent, foot);
+  // Mientras se arrastra algo, la carpeta se abre y tapa lo demás (sin quitarlo: no se pierde por
+  // dónde iba la lista).
+  const dropping = el('div', 'ctx-dropping');
+  const newSheet = el('i', 'ctx-sheet new');
+  const dropTitle = el('strong');
+  const dropHint = el('span');
+  dropping.append(folderArt(view, FAN_OPEN, newSheet), dropTitle, dropHint);
+
+  const main = el('div', 'ctx-main');
+  main.append(body, sent, foot, dropping);
+  panel.append(head, main);
 
   // Soltar archivos, carpetas o enlaces (desde el navegador) sobre el panel los añade.
+  let dragged = 0;
+  let dragTimer = null;
+  const showDrag = (count) => {
+    clearTimeout(dragTimer);
+    // Mientras se arrastra llegan avisos sin parar; si dejan de llegar, el ratón ya no está aquí.
+    if (count) dragTimer = setTimeout(() => showDrag(0), 400);
+    if (count === dragged) return;
+    dragged = count;
+    panel.classList.toggle('drag', count > 0);
+    if (!count) return;
+    const words = dropText(count);
+    newSheet.textContent = words.sheet;
+    dropTitle.textContent = words.title;
+    dropHint.textContent = words.text;
+  };
   panel.addEventListener('dragover', (e) => {
     if (!hasFiles(e) && !hasLink(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-    panel.classList.add('drag');
+    showDrag(dragCount(e));
   });
-  panel.addEventListener('dragleave', (e) => { if (!panel.contains(e.relatedTarget)) panel.classList.remove('drag'); });
+  panel.addEventListener('dragleave', (e) => { if (!panel.contains(e.relatedTarget)) showDrag(0); });
   panel.addEventListener('drop', (e) => {
     if (!hasFiles(e) && !hasLink(e)) return;
     e.preventDefault();
     e.stopPropagation();
-    panel.classList.remove('drag');
+    showDrag(0);
     if (hasFiles(e)) addToContext(view, droppedPaths(e));
     else addLinks(view, droppedLinks(e));
   });
@@ -207,6 +297,7 @@ export function buildContextPanel(view) {
 export function syncContextPanel(view) {
   view.ctxEl.hidden = !view.tab.contextOpen;
   if (!view.tab.contextOpen) return;
+  paintContextTab(view);
   if (document.activeElement !== view.ctxNote) view.ctxNote.value = ensureContext(view.tab).note;
   renderContextItems(view);
   if (!view.ctxSent.hidden) refreshContextPrompt(view);
@@ -214,8 +305,15 @@ export function syncContextPanel(view) {
 
 export function toggleContext(view = views.get(S.activeId), open) {
   if (!view) return;
-  view.tab.contextOpen = open === undefined ? !view.tab.contextOpen : Boolean(open);
+  const wasOpen = Boolean(view.tab.contextOpen);
+  view.tab.contextOpen = open === undefined ? !wasOpen : Boolean(open);
   syncContextPanel(view);
+  if (view.tab.contextOpen && !wasOpen) {
+    // Las hojas salen de la carpeta solo al abrir el panel, no cada vez que se cambia de pestaña.
+    view.ctxEl.classList.add('opening');
+    clearTimeout(view.ctxOpening);
+    view.ctxOpening = setTimeout(() => view.ctxEl.classList.remove('opening'), 1600);
+  }
   renderToolbar();
   save();
   requestAnimationFrame(() => {
@@ -245,22 +343,29 @@ function contextChanged(view, listChanged = true) {
   }, 400));
 }
 
+// Lo recién añadido: la próxima vez que se pinte la lista, entra con su animación.
+function markFresh(view, items) {
+  view.ctxFresh = new Set([...(view.ctxFresh || []), ...items]);
+}
+
 export function addToContext(view, paths) {
   const list = (paths || []).filter((p) => typeof p === 'string' && p);
   if (!list.length) return;
   const ctx = ensureContext(view.tab);
   const have = new Set(ctx.items.filter((i) => i.path).map((i) => i.path.toLowerCase()));
-  let added = 0;
+  const added = [];
   for (const p of list) {
     if (have.has(p.toLowerCase()) || ctx.items.length >= MAX_CONTEXT_ITEMS) continue;
-    ctx.items.push({ path: p, enabled: true });
+    const item = { path: p, enabled: true };
+    ctx.items.push(item);
     have.add(p.toLowerCase());
-    added += 1;
+    added.push(item);
   }
+  markFresh(view, added);
   contextChanged(view);
   if (!view.tab.contextOpen) toggleContext(view, true);
-  toast(added === 0 ? 'Eso ya estaba en el contexto del proyecto.'
-    : added === 1 ? 'Añadido al contexto del proyecto.' : `${added} elementos añadidos al contexto del proyecto.`);
+  toast(added.length === 0 ? 'Eso ya estaba en el contexto del proyecto.'
+    : added.length === 1 ? 'Añadido al contexto del proyecto.' : `${added.length} elementos añadidos al contexto del proyecto.`);
 }
 
 // Añade enlaces web. Devuelve false si alguno no era una dirección válida.
@@ -282,6 +387,7 @@ export function addLinks(view, texts) {
     toast(invalid ? 'Eso no es una dirección web: tiene que empezar por http:// o https://.' : 'Ese enlace ya estaba en el contexto del proyecto.');
     return invalid === 0;
   }
+  markFresh(view, added);
   contextChanged(view);
   if (!view.tab.contextOpen) toggleContext(view, true);
   toast((added.length === 1 ? 'Enlace añadido al contexto del proyecto.' : `${added.length} enlaces añadidos al contexto del proyecto.`)
@@ -302,15 +408,28 @@ async function renderContextItems(view) {
   const ctx = ensureContext(view.tab);
   const token = (view.ctxToken || 0) + 1;
   view.ctxToken = token;
-  view.ctxDocsLabel.textContent = ctx.items.length ? `Documentos y enlaces · ${ctx.items.length}` : 'Documentos y enlaces';
-  if (!ctx.items.length) {
-    view.ctxItems.replaceChildren(el('p', 'ctx-empty', 'Todavía no hay nada. Añade PDF, Word, imágenes, textos, carpetas o enlaces web que ayuden a Claude a entender el proyecto.'));
+  const empty = !ctx.items.length;
+  view.ctxEl.classList.toggle('is-empty', empty);
+  view.ctxDocsLabel.textContent = `Documentos y enlaces (${ctx.items.length})`;
+  if (empty) {
+    view.ctxItems.replaceChildren();
     return;
   }
   let infos = [];
   try { infos = await api.contextDescribe(ctx.items); } catch { /* se pinta sin datos */ }
   if (token !== view.ctxToken) return; // ya hay un repintado más nuevo
-  view.ctxItems.replaceChildren(...ctx.items.map((item, i) => contextCard(view, item, infos[i] || { path: item.path, name: item.path, exists: false })));
+  const fresh = view.ctxFresh || new Set();
+  view.ctxFresh = null;
+  view.ctxItems.replaceChildren(...ctx.items.map((item, i) => {
+    const card = contextCard(view, item, infos[i] || { path: item.path, name: item.path, exists: false });
+    card.classList.toggle('fresh', fresh.has(item));
+    return card;
+  }));
+  const tiny = tinyFolder(sheetsOf(ctx.items, infos));
+  tiny.classList.toggle('bump', fresh.size > 0);
+  view.ctxTiny.replaceWith(tiny);
+  view.ctxTiny = tiny;
+  if (fresh.size) view.ctxBody.scrollTop = view.ctxBody.scrollHeight; // lo nuevo va al final
 }
 
 function contextCard(view, item, info) {
@@ -318,54 +437,42 @@ function contextCard(view, item, info) {
   const target = item.url || item.path; // dirección web o ruta del archivo
   const card = el('div', 'ctx-item');
   card.classList.toggle('off', !on);
-  card.classList.toggle('missing', !info.exists);
-  card.title = info.exists ? `${target}\n${item.url ? 'Doble clic para abrirla en el navegador' : 'Doble clic para abrirlo'}` : target;
-  const thumb = el('div', 'ctx-thumb');
+  card.title = hintOf(item, info);
+  const { type, label } = leafOf(info);
+  card.dataset.type = type;
+  const leaf = el('div', 'ctx-leaf');
+  leaf.setAttribute('aria-hidden', 'true');
+  if (type === 'perdido') leaf.innerHTML = MISSING_ICON;
+  else leaf.append(el('b', '', label));
   const meta = el('span', 'ctx-meta');
-  const how = el('span', 'ctx-how');
+  const note = el('span', 'ctx-how');
   const body = el('div', 'ctx-info');
-  body.append(el('strong', '', info.name || target), meta, how);
+  body.append(el('strong', '', info.name || target), meta, note);
+  const write = (data) => {
+    const text = textOf(item, info, data);
+    meta.textContent = text.meta;
+    note.textContent = text.note;
+    note.hidden = !text.note;
+    card.classList.toggle('missing', text.warn);
+  };
 
-  if (info.isLink) {
-    thumb.innerHTML = WEB_ICON;
-    thumb.dataset.kind = 'web';
-    meta.textContent = `Web · ${info.host}`;
-    const warning = item.warning === 'login' ? 'Parece que pide iniciar sesión: Claude no podrá leerla.'
-      : item.warning === 'error' ? 'No se ha podido abrir desde aquí; puede que Claude tampoco.' : '';
-    card.classList.toggle('missing', Boolean(warning));
-    how.textContent = !on ? 'Desactivado: Claude no la recibe' : warning || CTX_HOW.web;
-  } else if (!info.exists) {
-    thumb.innerHTML = MISSING_ICON;
-    thumb.dataset.kind = 'missing';
-    meta.textContent = 'No encontrado';
-    how.textContent = '¿Se ha movido o borrado? Claude no lo recibe.';
-  } else if (info.isDir) {
-    thumb.innerHTML = FOLDER_ICON;
-    thumb.dataset.kind = 'dir';
-    meta.textContent = `Carpeta · ${info.many ? 'más de 2000 archivos' : `${info.files} archivo${info.files === 1 ? '' : 's'}`}`;
-    how.textContent = on ? CTX_HOW.carpeta : 'Desactivada: Claude no la recibe';
+  if (!info.exists || info.isLink || info.isDir) {
+    write();
   } else {
-    thumb.dataset.kind = 'file';
-    const ext = (info.name.includes('.') ? info.name.split('.').pop() : '').toUpperCase();
-    meta.textContent = `${CTX_KIND[info.kind] || ext || 'Archivo'} · ${formatSize(info.size)}`;
-    how.textContent = on ? (CTX_HOW[info.kind] || CTX_HOW.archivo) : 'Desactivado: Claude no lo recibe';
-    // Miniatura y datos de la vista previa (páginas de un PDF, tamaño de una imagen).
+    const size = formatSize(info.size);
+    write({ size });
+    // Miniatura y datos de la vista previa (páginas de un PDF, tamaño de una imagen). Vale mientras
+    // siga en su lista, aunque la pestaña no se vea: al arrancar se preparan todas a la vez.
     api.preview(item.path).then((data) => {
-      if (!data || !card.isConnected) return;
-      if (data.kind === 'text') {
-        thumb.dataset.kind = 'text';
-        thumb.replaceChildren(...Array.from({ length: 6 }, () => el('i')));
-      } else if (data.image) {
+      if (!data || !view.ctxItems.contains(card)) return;
+      if (data.image) {
         const img = el('img');
         img.alt = '';
         img.src = data.image;
-        thumb.dataset.kind = data.kind;
-        thumb.replaceChildren(img);
+        leaf.dataset.thumb = data.kind;
+        leaf.prepend(img);
       }
-      const extra = [];
-      if (data.pages) extra.push(data.pages === 1 ? '1 página' : `${data.pages} páginas`);
-      if (data.width && data.height) extra.push(`${data.width} × ${data.height}`);
-      if (extra.length) meta.textContent += ` · ${extra.join(' · ')}`;
+      write({ size, pages: data.pages, width: data.width, height: data.height });
     }).catch(() => { /* sin miniatura */ });
   }
 
@@ -386,7 +493,7 @@ function contextCard(view, item, info) {
     contextChanged(view);
   });
   side.append(toggle, remove);
-  card.append(thumb, body, side);
+  card.append(leaf, body, side);
   if (info.exists) card.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) api.openPath(target); });
   return card;
 }
