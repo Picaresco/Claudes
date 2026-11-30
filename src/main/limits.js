@@ -21,6 +21,8 @@ const HOUR = 60 * 60 * 1000;
 const WINDOWS = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR };
 const KEEP = 8 * 24 * HOUR; // respuestas que se guardan una a una (algo más de una semana)
 const CHUNK = 4 * 1024 * 1024;
+const NEWLINE = 0x0a;
+const USAGE = Buffer.from('"usage"');
 const SAME_WINDOW = 10 * 60 * 1000; // dos renovaciones tan cercanas son el mismo periodo
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheRead'];
 
@@ -197,28 +199,42 @@ class Limits {
     for (const [key, answer] of this.answers) if (answer.t < since) this.answers.delete(key);
   }
 
-  // Devuelve hasta dónde se ha leído: el final de la última línea completa.
+  // Devuelve hasta dónde se ha leído: el final de la última línea completa. Al abrir la app
+  // son cientos de megas, así que las líneas se buscan en los bytes y solo se convierten a
+  // texto las que nombran el uso (takeLines).
   async readFrom(file, start, end) {
     let handle;
     try { handle = await fs.promises.open(file, 'r'); } catch { return start; }
+    const session = sessionOfFile(file);
     let pos = start;
-    let carry = Buffer.alloc(0);
+    let carry = Buffer.alloc(0); // el principio de una línea que aún no ha acabado
     try {
       while (pos < end) {
-        const buffer = Buffer.alloc(Math.min(CHUNK, end - pos));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, pos);
+        const size = Math.min(CHUNK, end - pos);
+        const buffer = Buffer.allocUnsafe(carry.length + size);
+        carry.copy(buffer);
+        const { bytesRead } = await handle.read(buffer, carry.length, size, pos);
         if (!bytesRead) break;
         pos += bytesRead;
-        const data = carry.length ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
-        const cut = data.lastIndexOf(0x0a);
-        if (cut < 0) { carry = data; continue; }
-        for (const line of data.subarray(0, cut).toString('utf8').split('\n')) this.take(line, sessionOfFile(file));
+        const data = buffer.subarray(0, carry.length + bytesRead); // lo demás del búfer está sin escribir
+        const cut = data.lastIndexOf(NEWLINE);
+        if (cut >= 0) this.takeLines(data.subarray(0, cut + 1), session);
         carry = data.subarray(cut + 1);
       }
     } finally {
       await handle.close();
     }
     return pos - carry.length; // una línea a medio escribir se leerá la próxima vez
+  }
+
+  // `data`: líneas completas, cada una con su salto.
+  takeLines(data, fileSession) {
+    let hit = data.indexOf(USAGE);
+    while (hit >= 0) {
+      const end = data.indexOf(NEWLINE, hit);
+      this.take(data.toString('utf8', data.lastIndexOf(NEWLINE, hit) + 1, end), fileSession);
+      hit = data.indexOf(USAGE, end);
+    }
   }
 
   take(line, fileSession) {
