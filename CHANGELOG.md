@@ -4,6 +4,20 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.34.0 — 2026-11-30
+- **Antes de actualizar:** desde esta versión, ClaudHome envía a Anthropic (Haiku) el contenido de lo que tengas activado en «Contexto», aunque Claude no llegue a usarlo: al añadirlo, cuando ve que ha cambiado y, lo que ya tenías, al abrir su pestaña. Si hay algo que no deba enviarse (por ejemplo, datos personales o confidenciales), desactívalo o quítalo antes, también si está dentro de una carpeta. Los PDF de hasta 100 páginas y las imágenes que añades se envían sin tapar nada; en los textos se tapa lo que parece una clave. Cada envío queda en el «Log», y el README lo explica con detalle.
+- Claude sabe desde el principio qué contiene cada documento, carpeta o enlace de «Contexto», gracias a una ficha que prepara Haiku. Cuando necesita un dato, y siempre antes de buscar fuera, se le pide que abra el original. La primera vez, la sesión puede esperar hasta 45 segundos a que estén las fichas; si un documento muy largo tarda más, Claude la recibe con un mensaje posterior.
+- «Contexto» también entiende los Excel, los PowerPoint y los PDF escaneados o muy largos. De los documentos muy largos y las carpetas grandes, la ficha puede no recogerlo todo, y Claude lo sabe.
+- Si añades o quitas algo con la sesión abierta, Claude se entera con el siguiente mensaje. Si cambia lo que dice un documento, puede tardar un par de mensajes; si cambia lo que hay en una carpeta, se entera al reiniciar la sesión o al cambiar el contexto; las páginas web se revisan una vez al día. Lo sigue sabiendo si lo paras con «Esc», al resumirse la conversación, con «/clear» y al volver a abrirla.
+- Una carpeta de red que no responde ya no debería dejar la sesión esperando sin fin por el contexto.
+- Privacidad: las claves privadas que ClaudHome encuentra en los textos que prepara se tapan enteras (antes, solo el principio). No envía a Haiku los archivos que suelen guardar claves (.env, .pem…), y a Claude se le pide que los abra solo si se lo dices. Al leer un enlace de internet, bloquea las redirecciones que llevan a tu equipo o a tu red.
+- El panel «Contexto» estrena diseño: una carpeta del color de la pestaña, con su nombre, de la que salen hojas de colores. Cada documento, carpeta o enlace lleva una hoja del color de su tipo (PDF, Word, Excel, PowerPoint, imagen, texto, web…), con su miniatura si la tiene.
+- Al arrastrar archivos, carpetas o enlaces sobre el panel, la carpeta se abre y te dice cuántos vas a añadir. Lo nuevo entra en la lista con una animación y queda a la vista. El resto del tiempo no se mueve nada, y si en Windows tienes desactivados los efectos de animación, tampoco ahí.
+- Los botones «Archivos», «Carpeta» y «Enlace» están siempre a la vista, aunque la lista sea larga o la ventana, pequeña.
+- Cada elemento enseña solo lo importante: sus datos, si está desactivado o si Claude no podrá leerlo. Cómo lo usa Claude se ve al pasar el ratón.
+- Las actualizaciones ya no fallan con «EBUSY: resource busy or locked» si otra se quedó a medias, y puedes reintentarlas sin cerrar ClaudHome. Si ya te sale, esta versión no puede instalarse sola: cierra ClaudHome del todo, borra solo la carpeta %LOCALAPPDATA%\Claudes-update, ábrelo y actualiza.
+- Arreglado: si al abrir ClaudHome una pestaña que no estaba a la vista tenía abierto el panel «Contexto», sus documentos se quedaban sin miniatura, sin número de páginas o sin el tamaño de la imagen.
+
 ## 0.33.4 — 2026-11-29
 - Las segundas opiniones largas ya no se cortan a los 5 minutos. Codex tiene hasta 20 y, si no acaba, Claude te dice por qué. `Esc` la sigue cancelando durante los 2 primeros minutos; después, dile a Claude que la pare.
 - Si una segunda opinión o una imagen pasa de 2 minutos, puedes seguir escribiendo a Claude. La pestaña dice «Esperando a Codex» en vez de «Ha terminado» y, en cuanto llega, Claude continúa solo.
