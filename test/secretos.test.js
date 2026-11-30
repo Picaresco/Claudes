@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { Secrets, scanText, isEnvFile, splitDiff, reviewInput, decodeText } = require('../src/main/secrets');
+const { Secrets, scanText, maskSecrets, isEnvFile, splitDiff, reviewInput, decodeText } = require('../src/main/secrets');
 const { findGit } = require('../src/main/git');
 const { tempDir } = require('./helpers');
 
@@ -45,6 +45,64 @@ test('reconoce los formatos habituales de claves y contraseñas', () => {
   const pem = (body) => `${'-----BEGIN '}PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----`;
   assert.notEqual(scanText(pem(rnd(64)), 'k')[0].fp, scanText(pem(rnd(64, 'QwErTy12345')), 'k')[0].fp);
   assert.deepEqual(scanText(`${'-----BEGIN '}RSA PRIVATE KEY-----\nMIIE...`, 'k'), []); // un ejemplo sin clave
+});
+
+test('una clave privada se tapa entera, hasta su final', () => {
+  const begin = (type = '') => `${'-----BEGIN '}${type}PRIVATE KEY${type.startsWith('PGP') ? ' BLOCK' : ''}-----`;
+  const end = (type = '') => begin(type).replace('BEGIN', 'END');
+  const line = rnd(64);
+  const body = Array(60).fill(line);
+  const cases = {
+    'de 60 líneas': `${begin('RSA ')}\n${body.join('\n')}\n${end('RSA ')}`,
+    'con saltos de Windows': `${begin()}\r\n${body.join('\r\n')}\r\n${end()}`,
+    'cifrada, con cabeceras': `${begin('RSA ')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0A1B2C\n\n${body.join('\n')}\n${end('RSA ')}`,
+    'dentro de un JSON': `{"private_key": "${begin()}\\n${body.join('\\n')}\\n${end()}\\n"}`,
+    'de PGP': `${begin('PGP ')}\nVersion: GnuPG v2\n\n${body.join('\n')}\n=aB3d\n${end('PGP ')}`,
+    'en los cambios de un archivo': `+${begin()}\n${body.map((l) => `+${l}`).join('\n')}\n+${end()}`,
+    'quitada de un archivo': `-${begin()}\n${body.map((l) => `-${l}`).join('\n')}\n-${end()}`,
+    'repartida en textos del código': `'${begin()}\\n' +\n${body.map((l) => `  '${l}\\n' +`).join('\n')}\n  '${end()}'`,
+  };
+  for (const [name, key] of Object.entries(cases)) {
+    const out = maskSecrets(`Antes: normas.\n${key}\nDespués: más normas.\n${key}\nFin.`);
+    assert.ok(!out.includes(line.slice(0, 20)), name);
+    assert.match(out, /^Antes: normas\.[\s\S]*\nDespués: más normas\.[\s\S]*\nFin\.$/, name);
+    assert.ok(out.includes('****'), name);
+  }
+  // Cortada (sin final): mientras parezca una clave.
+  const cut = maskSecrets(`${begin()}\n${body.join('\n')}\n\n## Otra cosa, que sigue.`);
+  assert.ok(!cut.includes(line.slice(0, 20)));
+  assert.match(cut, /## Otra cosa, que sigue\.$/);
+  const parts = {
+    'cifrada': `${begin('RSA ')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0A1B2C\n\n${body.join('\n')}`,
+    'de PGP': `${begin('PGP ')}\nVersion: GnuPG v2\nComment: una prueba\n\n${body.join('\n')}`,
+    'con saltos de Windows': `${begin()}\r\n${body.join('\r\n')}`,
+    'dentro de un JSON': `${begin()}\\n${body.join('\\n')}`,
+    'añadida en los cambios': `+${begin('RSA ')}\n+Proc-Type: 4,ENCRYPTED\n+\n${body.map((l) => `+${l}`).join('\n')}`,
+    'quitada en los cambios': `-${begin('RSA ')}\n-Proc-Type: 4,ENCRYPTED\n-\n${body.map((l) => `-${l}`).join('\n')}`,
+    'en una sola línea': `${begin()} ${body.join(' ')} aB3d==`,
+  };
+  for (const [name, key] of Object.entries(parts)) {
+    const out = maskSecrets(`Antes.\n${key}\n\n«Después», lo de siempre.`);
+    assert.ok(!out.includes(line.slice(0, 20)), `cortada, ${name}`);
+    assert.match(out, /^Antes\.[\s\S]*«Después», lo de siempre\.$/, `cortada, ${name}`);
+  }
+  assert.match(maskSecrets(`${begin()}\n${body.join('\n')}\nPor eso conviene cambiarla.`), /conviene cambiarla\.$/);
+  // Si la primera está cortada y la segunda no, lo que hay entre las dos se queda.
+  const two = maskSecrets(`${begin()}\n${body.join('\n')}\n\n«Entre medias».\n${begin()}\n${body.join('\n')}\n${end()}\nFin.`);
+  assert.ok(!two.includes(line.slice(0, 20)));
+  assert.match(two, /«Entre medias»\.[\s\S]*\nFin\.$/);
+  // Hablar de ellas no es tenerlas.
+  for (const text of [`Va entre «${begin()}» y «${end()}».`, `const start = '${begin()}';\nconst other = 2;`]) assert.equal(maskSecrets(text), text);
+});
+
+test('tapar claves privadas no deja la app colgada', () => {
+  const begin = `${'-----BEGIN '}PRIVATE KEY-----`;
+  const end = begin.replace('BEGIN', 'END');
+  for (const text of [begin.repeat(60000), end.repeat(60000), `${begin}\n`.repeat(60000), `${begin}${'A'.repeat(50)}`.repeat(30000), `${begin}${end}`.repeat(30000), begin + 'A'.repeat(2e6), `${begin}${' a.'.repeat(5000)}`.repeat(100)]) {
+    const start = Date.now();
+    maskSecrets(text);
+    assert.ok(Date.now() - start < 1500, `${Date.now() - start} ms`);
+  }
 });
 
 test('una línea enorme no deja la app colgada', () => {

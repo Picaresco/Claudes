@@ -13,7 +13,7 @@ const { trackTitle } = require('./interrupted');
 function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-  sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits,
+  sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, web,
   previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
@@ -56,14 +56,17 @@ function registerIpc({
   });
   ipcMain.on('pty:write', (_e, id, data) => ptys.write(id, data));
   ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.resize(id, cols, rows));
-  ipcMain.handle('pty:kill', (_e, id) => ptys.inOrder(id, async () => {
-    await ptys.kill(id);
-    if (typeof id === 'string' && !id.includes(':')) {
+  ipcMain.handle('pty:kill', (_e, id) => {
+    const isSession = typeof id === 'string' && !id.includes(':'); // y no una terminal extra
+    if (isSession) contexts.hurry(id); // si está arrancando, que no espere a las fichas de su contexto
+    return ptys.inOrder(id, async () => {
+      await ptys.kill(id);
+      if (!isSession) return;
       hookServer.forget(id);
       await contexts.forget(id);
       tabs.forget(id);
-    }
-  }));
+    });
+  });
 
   // Registro de depuración: estado, interruptor y acceso a los archivos.
   const debugInfo = () => ({ enabled: logger.enabled, dir: logsDir() });
@@ -243,7 +246,7 @@ function registerIpc({
     if (ptys.has(tabId)) hookServer.settingsFile(tabId, sessionSettings(tabId, result.allow));
     return true;
   });
-  ipcMain.handle('context:link', (_e, url) => contexts.linkInfo(url));
+  ipcMain.handle('context:link', (_e, url) => web.linkInfo(url));
 
   // «Log»: lo que ha visto Claude y lo que sale hacia internet.
   ipcMain.handle('netlog:get', () => (netlog ? netlog.entries() : []));

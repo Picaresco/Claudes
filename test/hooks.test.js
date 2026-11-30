@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { exec } = require('child_process');
 const { HookServer, jsonField, toolInputSummary } = require('../src/main/hooks');
 const { OPINION_TIMEOUT } = require('../src/main/review');
 const { ANSWER_TIMEOUT, GENERATE_TIMEOUT } = require('../src/main/codex');
@@ -65,7 +66,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   await waitFor(() => events.length === 1);
   assert.deepEqual({ ...events[0], size: null }, {
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
-    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false,
+    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, readCut: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
     toolUseId: 'tu1', shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».
@@ -296,6 +297,64 @@ test('el plan que presenta Claude llega aparte, con espera larga y sin repetir e
   assert.equal((await res.json()).hookSpecificOutput.permissionDecision, 'deny');
   assert.deepEqual(seen, { eventName: 'PlanReview', plan: '1. Hacer A\n2. Hacer B' });
   assert.equal(events.length, 0); // a la interfaz ya le llega el PreToolUse normal
+});
+
+test('se sabe si Read ha devuelto solo una parte del archivo', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  const file = (data) => ({ tool_name: 'Read', tool_input: { file_path: 'a.md' }, tool_response: { type: 'text', file: { filePath: 'a.md', content: 'x', startLine: 1, ...data } } });
+  for (const payload of [
+    file({ numLines: 25, totalLines: 25 }), file({ numLines: 122, totalLines: 167, truncatedByTokenCap: true }), file({ numLines: 20, totalLines: 25 }),
+    file({ numLines: 25, totalLines: 25, truncatedByTokenCap: true }), file({}), { tool_name: 'Read', tool_response: 'otra forma' }, { tool_name: 'Read' },
+    { ...file({ numLines: 1, totalLines: 9 }), tool_name: 'Otra' },
+  ]) await post(urlOf('PostToolUse'), payload);
+  await waitFor(() => events.length === 8);
+  assert.deepEqual(events.map((e) => e.readCut), [false, true, true, true, false, false, false, false]);
+});
+
+test('los cambios del contexto se preguntan aparte con cada mensaje, sin repetir el aviso', async (t) => {
+  const { server, events, settings, post } = await startServer(t);
+  assert.equal(settings.hooks.UserPromptSubmit.length, 1);
+  const [normal, context] = settings.hooks.UserPromptSubmit[0].hooks;
+  assert.match(normal.url, /\/t1\/UserPromptSubmit$/);
+  assert.match(context.url, /\/t1\/ContextUpdate$/);
+  assert.equal(context.timeout, 5);
+  const asked = [];
+  server.respond = (tabId, eventName, event, signal) => {
+    asked.push({ tabId, eventName, sessionId: event.sessionId, aborted: signal.aborted });
+    return eventName === 'ContextUpdate' ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'cambios' } } : null;
+  };
+  const answer = await post(context.url, { session_id: 's1', prompt: 'hola' });
+  assert.equal((await answer.json()).hookSpecificOutput.additionalContext, 'cambios');
+  assert.equal(events.length, 0);
+  assert.equal(await (await post(normal.url, { session_id: 's1', prompt: 'hola' })).text(), '');
+  assert.equal(events.length, 1);
+  assert.deepEqual(asked, ['ContextUpdate', 'UserPromptSubmit'].map((eventName) => ({ tabId: 't1', eventName, sessionId: 's1', aborted: false })));
+});
+
+// Ejecuta el comando de un hook como Claude Code: con sus datos por la entrada estándar.
+const runHook = (command, input, env = {}) => new Promise((resolve) => {
+  const child = exec(command, { windowsHide: true, env: { ...process.env, ...env } }, (error, stdout) => resolve({ code: error ? error.code : 0, stdout }));
+  child.stdin.end(JSON.stringify(input));
+});
+
+test('al vaciarse o resumirse la conversación, un comando pregunta qué ha cambiado y contesta a Claude Code', async (t) => {
+  const { server, events, settings } = await startServer(t);
+  assert.equal(settings.hooks.SessionStart.length, 1);
+  const { matcher, hooks: [hook] } = settings.hooks.SessionStart[0];
+  assert.equal(matcher, 'clear|compact'); // al abrirse no: ya lo sabe por sus instrucciones
+  assert.deepEqual([hook.type, hook.timeout], ['command', 5]);
+  let seen = null;
+  const answer = { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'Añadido: «guía».' } };
+  server.respond = (tabId, eventName, event) => { seen = { tabId, eventName, sessionId: event.sessionId, source: event.source }; return answer; };
+  const out = await runHook(hook.command, { session_id: 's2', source: 'compact', hook_event_name: 'SessionStart' });
+  assert.deepEqual(JSON.parse(out.stdout), answer);
+  assert.deepEqual(seen, { tabId: 't1', eventName: 'ContextStart', sessionId: 's2', source: 'compact' });
+  // Con un proxy configurado, no se le envía: es para este equipo.
+  const proxied = await runHook(hook.command, { session_id: 's2', source: 'compact' }, { http_proxy: 'http://127.0.0.1:9', NO_PROXY: '', no_proxy: '' });
+  assert.deepEqual(JSON.parse(proxied.stdout), answer);
+  assert.equal(events.length, 0);
+  server.respond = () => null;
+  assert.deepEqual(await runHook(hook.command, { session_id: 's2', source: 'clear' }), { code: 0, stdout: '' }); // nada que decir
 });
 
 test('el mensaje del usuario llega entero para criticar un plan', async (t) => {

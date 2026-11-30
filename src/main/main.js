@@ -15,8 +15,11 @@ const sessions = require('./sessions');
 const codex = require('./codex');
 const { Updater } = require('./updater');
 const { createPreview } = require('./preview');
-const { createContext } = require('./context');
-const { NetLog, OWN_MCP } = require('./netlog');
+const { createContext, readRule } = require('./context');
+const { createCards, savedItems } = require('./context-cards');
+const { createReader, shrinkWith, windowsPdf } = require('./context-read');
+const { createWeb } = require('./web-page');
+const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
 const { Growth, EDIT_TOOLS } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
@@ -42,8 +45,7 @@ const { createPowerStats } = require('./power-stats');
 const digest = require('./workflow-digest');
 const { maskSecrets } = require('./secrets');
 const { worktreeRoots } = require('./worktrees');
-const { jsonIn } = require('./haiku');
-const { readRule } = require('./context');
+const { jsonIn, command, blockArgs, blockInput, streamText, createRunner } = require('./haiku');
 const { compactTarget, compactEnv } = require('./project-card');
 const { Tabs } = require('./tabs');
 const { createAppLog, localStamp, safeFileName } = require('./applog');
@@ -66,6 +68,7 @@ let hookServer = null;
 let updater = null;
 let previewer = null;
 let contexts = null; // contexto del proyecto de cada pestaña (context.js)
+let stopCards = () => {}; // corta lo que esté preparando las fichas del contexto
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
@@ -231,7 +234,7 @@ async function createPty(o) {
   // (delante, cómo llevar el plan).
   let ctx = { promptFile: null, allow: [] };
   try {
-    ctx = await contexts.prepare(o.id, o.name, o.context, planOn ? PLAN_NOTE : '');
+    ctx = await contexts.prepare(o.id, o.name, o.context, planOn ? PLAN_NOTE : '', { session: chosen.sessionId, resumed: chosen.resumed });
   } catch (err) {
     appLog(`contexto de ${tabLabel(o.id)}: no se pudo preparar (${err.message})`);
   }
@@ -471,6 +474,7 @@ if (!app.requestSingleInstanceLock()) {
       if (event.event === 'UserPromptSubmit' && isAgentReport(event)) event.agentReport = true;
       const known = tabs.get(tabId);
       if (known) trackSession(known, event);
+      contexts.noticed(tabId, event); // si Claude sigue trabajando, ya sabe lo que se le contó del contexto
       const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
       if (newTurn) {
         review.turnStarted(tabId, event.prompt, event.request);
@@ -552,8 +556,45 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Solo para pruebas: los mensajes se bloquean antes de llegar al modelo (no gastan tokens).
     hookServer.blockPrompts = DEV && Boolean(process.env.CLAUDES_BLOCK_PROMPTS);
-    // Si el contexto del proyecto cambió con la sesión abierta, se le da a Claude con el siguiente mensaje.
-    contexts = createContext({ app, net, log: appLog });
+    // Contexto del proyecto (context.js). Cada documento, carpeta o enlace lleva una ficha con lo que
+    // contiene (context-cards.js): la prepara Haiku aparte, con la cuenta del usuario, y lo que se le
+    // envía queda en el «Log».
+    const web = createWeb({ net });
+    const pdf = windowsPdf();
+    const cardRunner = createRunner({ env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), timeout: 3 * 60 * 1000 });
+    const cards = createCards({
+      dir: () => path.join(app.getPath('userData'), 'fichas'),
+      reader: createReader({ pdf, web, shrink: shrinkWith(nativeImage) }),
+      ask: async (system, blocks) => {
+        const exe = sessions.findClaude();
+        return exe ? streamText((await cardRunner.run(command(exe, blockArgs(system)), blockInput(blocks))).stdout) : null;
+      },
+      record: (item, names, tabId) => {
+        if (!netlog) return;
+        const host = item.url ? new URL(item.url).hostname : '';
+        const outside = isPublicHost(host);
+        netlog.record({
+          tabId, kind: 'ficha', target: item.url || item.path, dest: outside ? `${host} y Anthropic` : 'Anthropic', external: outside,
+          detail: `Para que Claude sepa qué contiene (Haiku)${names.length ? `. Archivos: ${names.join(', ')}` : ''}`,
+        });
+      },
+      log: appLog,
+      onReady: (key) => contexts.cardChanged(key),
+    });
+    stopCards = () => { cards.stop(); cardRunner.stop(); pdf.stop(); };
+    // Las de lo que ya no está en ninguna pestaña, ni abierta ni en «Recientes», se borran: al abrir
+    // y cada 6 horas.
+    const pruneCards = () => {
+      const items = savedItems(store.get('ui', null));
+      if (items) cards.prune(items).catch((err) => appLog(`fichas: no se han podido limpiar (${err.message})`));
+    };
+    setTimeout(pruneCards, 60 * 1000).unref();
+    setInterval(pruneCards, 6 * 3600 * 1000).unref();
+    contexts = createContext({
+      app, log: appLog, cards, store,
+      // Mientras la sesión espera a sus fichas, se dice en su terminal; se borra antes de que arranque Claude.
+      onWait: (tabId, waiting) => send('pty:data', tabId, waiting ? '\x1b[2m  Preparando el contexto del proyecto…\x1b[0m' : '\r\x1b[2K'),
+    });
     // Uso del contexto de cada sesión: se avisa a la interfaz cuando cambia el porcentaje.
     // Límites de uso del plan: llegan con los mismos datos, en cualquier pestaña. También
     // se cuentan los tokens de la conversación de cada pestaña.
@@ -576,8 +617,9 @@ if (!app.requestSingleInstanceLock()) {
       if (tab) tab.usage = usage;
       send('session:usage', tabId, usage);
     };
-    // Con cada mensaje, lo que la sesión tenga que saber: el estilo del botón «Resumido»
-    // si ha cambiado y el contexto del proyecto si se cambió con la sesión abierta.
+    // Con cada mensaje, lo que la sesión tenga que saber: el estilo del botón «Resumido» si ha
+    // cambiado, cuándo pedir ayuda a Codex… y, en una respuesta aparte, lo que ha cambiado del
+    // contexto del proyecto (también al vaciarse o resumirse la conversación).
     // Y tras cada edición de Claude, los avisos de buenas prácticas: si el archivo ha
     // crecido hasta un escalón (growth.js) o si lleva una clave escrita (secrets.js).
     growth = new Growth({ store, log: appLog });
@@ -591,6 +633,14 @@ if (!app.requestSingleInstanceLock()) {
       }
       // Al presentar un plan: la crítica de Codex, si toca.
       if (eventName === 'PlanReview') return review.onPlan(tabId, event, signal);
+      if (eventName === 'ContextUpdate') {
+        contexts.refresh(tabId); // por si ha cambiado algún documento (se sabrá con el siguiente mensaje)
+        return contexts.pendingUpdate(tabId, { session: event.sessionId, signal });
+      }
+      if (eventName === 'ContextStart') {
+        contexts.restarted(tabId, { source: event.source, session: event.sessionId });
+        return contexts.pendingUpdate(tabId, { event: 'SessionStart', session: event.sessionId, signal });
+      }
       if (eventName === 'PostToolUse') {
         const tab = tabs.get(tabId);
         const file = event && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file;
@@ -614,8 +664,6 @@ if (!app.requestSingleInstanceLock()) {
       const parts = [];
       const styleText = style.update(tabId);
       if (styleText) parts.push(styleText);
-      const ctx = contexts.pendingUpdate(tabId);
-      if (ctx) parts.push(ctx.hookSpecificOutput.additionalContext);
       // Botón «Optimiza»: las instrucciones completas, si se acaba de confirmar.
       // «Codex asesora»: cuándo pedir la segunda opinión (o que se ha apagado), si la sesión no lo sabe.
       const advisor = event && event.agentReport ? null : review.advisorNote(tabId, event && event.prompt, event && event.sessionId);
@@ -706,7 +754,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-      sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits,
+      sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, web,
       previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
     });
     limits.start();
@@ -720,6 +768,7 @@ if (!app.requestSingleInstanceLock()) {
     codexState.stop();
     if (optimizeChecker) optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar
     if (ideas) ideas.stop(); // ni la de las ideas
+    stopCards(); // ni las de las fichas del contexto
     if (narrator) narrator.stop();
     if (workflow) workflow.stop(); // un mapa a medias no sigue tras cerrar
     if (hookServer) hookServer.stop();

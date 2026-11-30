@@ -10,6 +10,20 @@ const { spawn } = require('child_process');
 const haikuArgs = (system) => ['-p', '--model', 'haiku', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
   '--disable-slash-commands', '--setting-sources', '', '--system-prompt', system, '--output-format', 'json'];
 
+// Lo mismo, para un mensaje hecho de bloques (texto, PDF, imágenes): se le da en una línea de JSON
+// (blockInput) y contesta con otra por cada cosa que pasa (streamText saca el resultado).
+const blockArgs = (system) => [...haikuArgs(system).slice(0, -1), 'stream-json', '--input-format', 'stream-json', '--verbose'];
+const blockInput = (content) => `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+
+function streamText(stdout) {
+  for (const line of String(stdout || '').split('\n').reverse()) {
+    let event = null;
+    try { event = JSON.parse(line); } catch { /* vacía o un aviso suelto */ }
+    if (event && event.type === 'result') return resultText(line);
+  }
+  return null;
+}
+
 // Cómo lanzar Claude Code: un .cmd (instalación con npm) va a través de cmd.exe.
 function command(exe, args) {
   if (!/\.(cmd|bat)$/i.test(exe)) return { file: exe, args, verbatim: false };
@@ -90,4 +104,4 @@ function createRunner({ env = () => process.env, workDir, timeout }) {
   return { run, stop, busy: () => running.size };
 }
 
-module.exports = { haikuArgs, command, resultText, jsonIn, createRunner };
+module.exports = { haikuArgs, blockArgs, blockInput, streamText, command, resultText, jsonIn, createRunner };

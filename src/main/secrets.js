@@ -103,11 +103,53 @@ function scanText(input, file = '', { allPatterns = false } = {}) {
   return out.sort((a, b) => a.line - b.line);
 }
 
+// Una clave privada se tapa entera: hasta su final, esté como esté (con cabeceras, en una línea de
+// un JSON, en los cambios de un archivo…). Si está cortada o su final queda muy lejos, mientras
+// parezca una clave. El texto se recorre una sola vez, por grande que sea.
+const KEY_START = /-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----/g;
+const KEY_END = /-----END [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----/g;
+const KEY_MAX = 40000;
+// Lo que hay entre sus trozos: espacios y saltos (también escritos: «\n») y el «+» o «-» de una línea
+// en los cambios de un archivo. Solo el último trozo puede ser corto.
+const KEY_HEADER = /(?:\s|\\[nrt]|(?<=\n)[-+])*(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [^\r\n\\]{0,200}/y;
+const KEY_PART = /(?:\s|\\[nrt]|(?<=\n)[-+])*([A-Za-z0-9+/=]+)/y;
+const KEY_PART_MIN = 16;
+
+// Hasta dónde llega lo que parece una clave sin final que empieza en `from`.
+function looksLikeKey(text, from) {
+  let to = from;
+  KEY_HEADER.lastIndex = from;
+  while (KEY_HEADER.test(text)) to = KEY_HEADER.lastIndex;
+  KEY_PART.lastIndex = to;
+  for (let m = KEY_PART.exec(text); m; m = KEY_PART.exec(text)) {
+    to = KEY_PART.lastIndex;
+    if (m[1].length < KEY_PART_MIN) break;
+  }
+  return to;
+}
+
+function maskPrivateKeys(text) {
+  const starts = [...text.matchAll(KEY_START)].map((m) => [m.index, m.index + m[0].length]);
+  const ends = starts.length ? [...text.matchAll(KEY_END)].map((m) => m.index) : [];
+  let out = '';
+  let done = 0; // hasta dónde está ya en `out`
+  let next = 0; // el siguiente final
+  starts.forEach(([, from], i) => {
+    while (next < ends.length && ends[next] < from) next += 1;
+    const limit = Math.min(from + KEY_MAX, i + 1 < starts.length ? starts[i + 1][0] : text.length);
+    const to = next < ends.length && ends[next] <= limit ? ends[next] : looksLikeKey(text, from);
+    if (to - from < 40) return; // solo se habla de ella
+    out += `${text.slice(done, from)}****`;
+    done = to;
+  });
+  return out + text.slice(done);
+}
+
 // El texto con lo que parece una clave tapado («****»), con los mismos patrones que scanText.
-// Para lo que se le pasa a otro modelo (el panel «Actividad», narrator.js).
+// Para lo que se le pasa a otro modelo (el panel «Actividad», narrator.js; las fichas del contexto…).
 function maskSecrets(input) {
   if (typeof input !== 'string' || !input) return '';
-  let text = input;
+  let text = maskPrivateKeys(input);
   for (const { re, group, generic, check, raw } of PATTERNS) {
     text = text.replace(re, (...m) => {
       const value = group ? m[group] : m[0];

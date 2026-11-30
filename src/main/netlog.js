@@ -36,6 +36,7 @@ const KIND_LABEL = {
   workflow: 'Mapa del proyecto (Workflow)',
   idea: 'Ideas para el proyecto (SuperPowers)',
   captura: 'Capturas de pantalla (SuperPowers)',
+  ficha: 'Contexto del proyecto',
 };
 
 // ── Direcciones locales o de internet ────────────────────────────────

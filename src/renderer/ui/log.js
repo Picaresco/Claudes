@@ -38,11 +38,12 @@ export const logEntriesOf = (tab) => netlog.filter((e) => ofProject(e, tab));
 const clock = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 // ¿Pasa el filtro de tipo? «Hacia internet» = sale directamente a internet;
-// «Archivos» incluye las búsquedas en archivos; «Webs y búsquedas», las de internet.
+// «Archivos» incluye las búsquedas en archivos y lo que se envía del contexto del proyecto
+// para preparar sus fichas (también de sus enlaces); «Webs y búsquedas», las de internet.
 function logKindMatches(entry, kind) {
   if (!kind) return true;
   if (kind === 'external') return entry.external;
-  if (kind === 'archivo') return entry.kind === 'archivo' || entry.kind === 'grep';
+  if (kind === 'archivo') return ['archivo', 'grep', 'ficha'].includes(entry.kind);
   if (kind === 'web') return entry.kind === 'web' || entry.kind === 'busqueda';
   return entry.kind === kind;
 }
@@ -72,6 +73,7 @@ function renderLog() {
     const dest = el('td', 'c-dest', e.dest);
     dest.title = e.kind === 'workflow' || e.kind === 'idea'
       ? 'Lo envía ClaudHome directamente, sin pasar por la sesión de Claude: un extracto del proyecto, con lo que parece una clave tapado'
+      : e.kind === 'ficha' ? 'Lo envía ClaudHome directamente, sin pasar por la sesión de Claude, para que Claude sepa qué contiene'
       : e.external ? 'Sale directamente a internet y, además, Claude recibe el resultado' : 'Claude recibe el resultado y lo envía a Anthropic con la conversación';
     tr.append(time, el('td', 'c-tab', e.tabName), kind, target, dest, el('td', 'c-size', logSize(e.size)));
     return tr;

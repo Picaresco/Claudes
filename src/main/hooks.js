@@ -8,8 +8,8 @@ const crypto = require('crypto');
 const { WRAPUP_START, OPINION_TIMEOUT } = require('./review');
 const { finishedTasks } = require('./turns');
 
-// SessionStart no admite hooks HTTP, así que el identificador de la
-// conversación se toma de los demás eventos, que también lo llevan.
+// SessionStart no admite hooks HTTP, así que el identificador de la conversación se toma de los
+// demás eventos, que también lo llevan (para el contexto del proyecto, ver settingsFile).
 const EVENTS = [
   'UserPromptSubmit',
   'PreToolUse',
@@ -38,6 +38,11 @@ const RESPOND_LIMIT = 2000; // ms que se espera como mucho a quien decide la res
 const STOP_TIMEOUT = 900; // s
 const STOP_RESPOND_LIMIT = (STOP_TIMEOUT - 30) * 1000;
 const LONG_EVENTS = new Set(['Stop', 'PlanReview']);
+// Avisos que llegan además del suyo de siempre, o solo para contestarlos: no se pasan a la app
+// (onEvent). Los cambios del contexto del proyecto van aparte de lo demás que se le dice a Claude
+// con un mensaje (ContextUpdate) porque Claude Code corta cada respuesta a partir de 10 000
+// caracteres; ContextStart es SessionStart.
+const ONLY_ANSWER = new Set(['PlanReview', 'ContextUpdate', 'ContextStart']);
 const EDIT_TOOL_NAMES = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 // Solape entre trozos al buscar la ruta del archivo editado: rutas de hasta 32 767
 // caracteres, aunque cada uno llegue escrito como \uXXXX (6 bytes).
@@ -159,6 +164,12 @@ function shellResult(eventName, payload, partial = false) {
     interrupted: payload.is_interrupt === true || response.interrupted === true,
     partial,
   };
+}
+
+// ¿Ha devuelto Read solo una parte del archivo? Uno muy grande lo recorta sin dar error (context.js).
+function readCut(eventName, payload) {
+  const file = eventName === 'PostToolUse' && payload.tool_name === 'Read' && payload.tool_response && payload.tool_response.file;
+  return Boolean(file) && (file.truncatedByTokenCap === true || file.numLines < file.totalLines);
 }
 
 // ¿La herramienta deja algo en marcha más allá de la respuesta (una tarea en segundo
@@ -421,12 +432,15 @@ class HookServer {
         cwd: typeof payload.cwd === 'string' ? payload.cwd : null,
         // En Stop: Claude ya sigue por una respuesta anterior a este mismo hook.
         stopHookActive: payload.stop_hook_active === true,
+        // En ContextStart: por qué empieza (o sigue) la conversación.
+        source: typeof payload.source === 'string' ? payload.source.slice(0, 20) : null,
+        readCut: readCut(eventName, payload),
       };
       // Primero se avisa a la app, en el orden en que llegan los avisos: si se esperara a
       // la respuesta, uno lento (p. ej. tras una edición) podría pisar a otro posterior,
       // como el de «te necesita».
       try {
-        if (eventName !== 'PlanReview') this.onEvent(tabId, event); // ese ya llega como PreToolUse
+        if (!ONLY_ANSWER.has(eventName)) this.onEvent(tabId, event);
       } catch (err) {
         console.error('Aviso de hook no procesado:', err.message);
       }
@@ -476,14 +490,20 @@ class HookServer {
   // añade otros ajustes de Claude Code para esa sesión (por ejemplo, el dictado).
   settingsFile(tabId, extra = {}) {
     const hooks = {};
-    for (const event of EVENTS) {
-      const url = `http://127.0.0.1:${this.port}/hook/${this.token}/${tabId}/${event}`;
-      hooks[event] = [{ hooks: [{ type: 'http', url, timeout: event === 'Stop' ? STOP_TIMEOUT : 5 }] }];
-    }
+    const urlOf = (event) => `http://127.0.0.1:${this.port}/hook/${this.token}/${tabId}/${event}`;
+    const call = (event, timeout = 5) => ({ type: 'http', url: urlOf(event), timeout });
+    for (const event of EVENTS) hooks[event] = [{ hooks: [call(event, event === 'Stop' ? STOP_TIMEOUT : undefined)] }];
     // Al presentar un plan, Codex lo critica antes (review.js): este aviso va aparte, con
-    // su propia espera larga, y no se le pasa a la interfaz (ya llega el PreToolUse normal).
-    const planUrl = `http://127.0.0.1:${this.port}/hook/${this.token}/${tabId}/PlanReview`;
-    hooks.PreToolUse.push({ matcher: 'ExitPlanMode', hooks: [{ type: 'http', url: planUrl, timeout: STOP_TIMEOUT }] });
+    // su propia espera larga (a la app ya le llega el PreToolUse normal).
+    hooks.PreToolUse.push({ matcher: 'ExitPlanMode', hooks: [call('PlanReview', STOP_TIMEOUT)] });
+    // Lo que ha cambiado del contexto del proyecto (context.js): con cada mensaje y, cuando la
+    // conversación se vacía o se resume (también a mitad de un trabajo, sin ningún mensaje), al
+    // empezar de nuevo. SessionStart no admite hooks HTTP: curl hace de puente (sin la configuración
+    // del usuario ni su proxy: es para este equipo).
+    hooks.UserPromptSubmit[0].hooks.push(call('ContextUpdate'));
+    const curl = process.platform === 'win32' ? 'curl.exe' : 'curl';
+    const command = `${curl} -q -s -m 4 --noproxy 127.0.0.1 -X POST -H "Content-Type: application/json" --data-binary @- ${urlOf('ContextStart')}`;
+    hooks.SessionStart = [{ matcher: 'clear|compact', hooks: [{ type: 'command', command, timeout: 5 }] }];
     fs.mkdirSync(this.dir, { recursive: true });
     const file = path.join(this.dir, `${tabId}.json`);
     fs.writeFileSync(file, JSON.stringify({ ...extra, hooks }, null, 2));

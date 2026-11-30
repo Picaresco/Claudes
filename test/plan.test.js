@@ -79,16 +79,20 @@ test('con TodoWrite (modelos anteriores) llega la lista entera', () => {
 
 test('la instrucción del plan va delante del contexto y no se pierde al cambiarlo', async (t) => {
   const userData = tempDir(t);
-  const ctx = createContext({ app: { getPath: () => userData }, net: null, log: () => {} });
+  const ctx = createContext({ app: { getPath: () => userData }, log: () => {} });
+  const withNote = await ctx.prepare('t1', 'Proyecto', { note: 'Usa dólares.', items: [] }, PLAN_NOTE);
+  const both = fs.readFileSync(withNote.promptFile, 'utf8');
+  assert.ok(both.startsWith(PLAN_NOTE) && both.indexOf('Usa dólares.') > PLAN_NOTE.length);
   const out = await ctx.prepare('t1', 'Proyecto', { note: '', items: [] }, PLAN_NOTE);
   assert.ok(out.promptFile, 'sin contexto del usuario también hay archivo');
   assert.match(fs.readFileSync(out.promptFile, 'utf8'), /TaskCreate/);
   assert.equal(out.text, ''); // el contexto del usuario sigue vacío
   assert.equal(ctx.pendingUpdate('t1'), null); // la instrucción no cuenta como cambio
   await ctx.update('t1', 'Proyecto', { note: 'Usa euros.', items: [] });
-  const text = fs.readFileSync(out.promptFile, 'utf8');
-  assert.ok(text.indexOf('TaskCreate') < text.indexOf('Usa euros.'));
-  assert.doesNotMatch(ctx.pendingUpdate('t1').hookSpecificOutput.additionalContext, /TaskCreate/);
+  assert.match(fs.readFileSync(out.promptFile, 'utf8'), /TaskCreate/); // sigue ahí: el cambio va aparte
+  const told = ctx.pendingUpdate('t1').hookSpecificOutput.additionalContext;
+  assert.match(told, /Usa euros\./);
+  assert.doesNotMatch(told, /TaskCreate/);
 });
 
 test('autocompactar: el porcentaje de la pestaña, corregido por lo que reserva Claude Code', () => {
