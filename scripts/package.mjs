@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as packagerModule from '@electron/packager';
+import { ignoredFiles } from './package-files.mjs';
 
 const packager = packagerModule.packager ?? packagerModule.default;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,23 +22,7 @@ const paths = await packager({
   icon: fs.existsSync(icon) ? icon : undefined,
   // node-pty trae binarios y ejecutables auxiliares: tienen que quedar como archivos sueltos.
   asar: { unpackDir: 'node_modules/node-pty' },
-  ignore: [
-    /^\/dist($|\/)/,
-    /^\/\.claude($|\/)/,
-    /^\/scripts($|\/)/,
-    /^\/test($|\/)/,
-    /^\/\.github($|\/)/,
-    /^\/publicar($|\/)/,
-    /^\/README\.md$/,
-    /^\/docs($|\/)/,
-    /^\/ejemplos-imagenes($|\/)/,
-    /^\/build\/icon-fuente\.png$/,
-    /^\/\.gitignore$/,
-    /^\/node_modules\/node-pty\/(deps|src|third_party|scripts|typings|binding\.gyp)/,
-    /^\/node_modules\/node-pty\/prebuilds\/(darwin|linux|win32-arm64)/,
-    /\.pdb$/,
-    /\.map$/,
-  ],
+  ignore: ignoredFiles(),
   win32metadata: { FileDescription: 'ClaudHome', ProductName: 'ClaudHome' },
 });
 
