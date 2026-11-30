@@ -18,6 +18,12 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { localStamp, clock } = require('./applog');
 
+// El `fs` de Electron abre los .asar como si fueran carpetas y no los suelta hasta cerrar la app:
+// con solo preguntar si existen, Windows ya no deja borrarlos (EBUSY). Por eso, lo que se descarga
+// se toca siempre con `disk`, que no los abre (fuera de Electron, en las pruebas, es el `fs` normal).
+// Con `fs` se lee lo que va dentro de la propia app.
+const disk = (() => { try { return require('original-fs'); } catch { return fs; } })();
+
 const REPO = 'Picaresco/Claudes';
 const BRANCH = 'main';
 const EXE = 'Claudes.exe'; // nombre que le da scripts/package.mjs
@@ -110,6 +116,30 @@ function run(label, file, args, { cwd, env, out }) {
   });
 }
 
+// La versión que hay dentro de un app.asar (null si no se puede saber), leída a mano para no
+// dejarlo abierto. Empieza por cuatro números de 4 bytes (el 2.º, lo que ocupa la cabecera a partir
+// del byte 8; el 4.º, lo que ocupa el índice, en JSON) y, tras la cabecera, van los archivos.
+function packedVersion(asar) {
+  let fd = null;
+  try {
+    fd = disk.openSync(asar, 'r');
+    const total = disk.fstatSync(fd).size;
+    const read = (length, position) => {
+      if (position + length > total) throw new Error('no es un app.asar');
+      const data = Buffer.alloc(length);
+      disk.readSync(fd, data, 0, length, position);
+      return data;
+    };
+    const head = read(16, 0);
+    const { size, offset } = JSON.parse(read(head.readUInt32LE(12), 16)).files['package.json'];
+    return JSON.parse(read(size, 8 + head.readUInt32LE(4) + Number(offset))).version || null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) disk.closeSync(fd);
+  }
+}
+
 class Updater {
   // onChange(info) se llama con cada cambio de estado; onReady(info) cuando la
   // versión nueva ya está descargada y solo falta cerrar Claudes para instalarla.
@@ -133,7 +163,8 @@ class Updater {
       : path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'Claudes-update'));
     this.manifest = null; // latest.json del último release
     this.state = { status: 'idle', current: this.current, latest: null, step: '', error: '', result: null };
-    this.ready = null; // { dir, version, logFile } con la versión nueva ya descomprimida
+    this.ready = null; // { dir, work, version, logFile } con la versión nueva ya descomprimida
+    this.cleaning = Promise.resolve(); // la última limpieza (clean)
     this.relaunch = false; // al instalar, volver a abrir Claudes
   }
 
@@ -161,10 +192,23 @@ class Updater {
     setInterval(() => this.check(), CHECK_EVERY).unref();
     // Lo que quedara de una actualización anterior ya no sirve.
     setTimeout(() => {
-      if (!['working', 'ready'].includes(this.state.status)) {
-        fs.promises.rm(this.workDir, { recursive: true, force: true }).catch(() => { /* en uso */ });
-      }
+      if (!['working', 'ready'].includes(this.state.status)) this.clean();
     }, 30000);
+  }
+
+  // Borra lo que quedara de una actualización anterior y dice si ha podido con todo. Las limpiezas
+  // van de una en una: si no, la del arranque podría llevarse la descarga que acaba de empezar.
+  clean() {
+    this.cleaning = this.cleaning.then(async () => {
+      try {
+        await disk.promises.rm(this.workDir, { recursive: true, force: true }); // sin maxRetries: se multiplica en cada nivel
+        return true;
+      } catch (err) {
+        this.log(`actualización: no se ha podido borrar todo lo de la anterior (${err.code || err.message})`);
+        return false;
+      }
+    });
+    return this.cleaning;
   }
 
   async check() {
@@ -300,9 +344,10 @@ class Updater {
       note(`Claudes ${this.current} → ${version} · programa en ${this.installDir}`);
 
       step('Descargando');
-      await fs.promises.rm(this.workDir, { recursive: true, force: true });
-      await fs.promises.mkdir(this.workDir, { recursive: true });
-      const zip = path.join(this.workDir, manifest.file);
+      // Si otro programa (un antivirus, por ejemplo) tiene ocupado algo de la anterior, se usa otra carpeta.
+      const work = await this.clean() ? this.workDir : path.join(this.workDir, Date.now().toString(36));
+      await disk.promises.mkdir(work, { recursive: true });
+      const zip = path.join(work, manifest.file);
       const url = `${releasesUrl()}/download/v${version}/${manifest.file}`;
       note(`${url} (${Math.round(manifest.size / 1024 / 1024)} MB)`);
       let shown = -1;
@@ -319,17 +364,15 @@ class Updater {
       note('descarga comprobada (tamaño y SHA-256)');
 
       step('Descomprimiendo');
-      const outDir = path.join(this.workDir, 'build');
-      await fs.promises.mkdir(outDir, { recursive: true });
-      await run('La descompresión', tarExe(), ['-xf', zip, '-C', outDir], { cwd: this.workDir, env: process.env, out });
+      const outDir = path.join(work, 'build');
+      await disk.promises.mkdir(outDir, { recursive: true });
+      await run('La descompresión', tarExe(), ['-xf', zip, '-C', outDir], { cwd: work, env: process.env, out });
       const built = path.join(outDir, PACKAGE_DIR);
       const asar = path.join(built, 'resources', 'app.asar');
-      if (!fs.existsSync(path.join(built, EXE)) || !fs.existsSync(asar)) throw new Error('La descarga no contiene el programa.');
-      // Dentro de Electron se puede leer el package.json del app.asar descargado.
-      let packed = null;
-      try { packed = JSON.parse(fs.readFileSync(path.join(asar, 'package.json'), 'utf8')).version; } catch { /* fuera de Electron no se puede leer */ }
+      if (!disk.existsSync(path.join(built, EXE)) || !disk.existsSync(asar)) throw new Error('La descarga no contiene el programa.');
+      const packed = packedVersion(asar);
       if (packed && packed !== version) throw new Error(`La descarga trae la versión ${packed} y se esperaba la ${version}.`);
-      await fs.promises.rm(zip, { force: true });
+      await disk.promises.rm(zip, { force: true });
 
       step('Comprobando el acceso directo del escritorio');
       try {
@@ -339,7 +382,7 @@ class Updater {
         note(`AVISO: no se pudo comprobar el acceso directo (${err.message})`);
       }
 
-      this.ready = { dir: built, version, logFile };
+      this.ready = { dir: built, work, version, logFile };
       note('versión nueva lista: se instalará al cerrar Claudes');
       this.log(`actualización: versión ${version} lista para instalar`);
       this.set({ status: 'ready', latest: version, step: '' });
@@ -389,16 +432,16 @@ class Updater {
   // que sobreviven a quien los abre, no llega a ejecutarse.
   installOnQuit() {
     if (!this.ready) return null;
-    const { dir, version, logFile } = this.ready;
+    const { dir, work, version, logFile } = this.ready;
     this.ready = null;
     try {
       // Fuera de app.asar, en un archivo suelto que el instalador pueda leer siempre.
-      const script = path.join(this.workDir, 'instalar.js');
+      const script = path.join(work, 'instalar.js');
       fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, 'install-update.js')));
-      const log = logFile || path.join(this.workDir, 'instalar.log');
+      const log = logFile || path.join(work, 'instalar.log');
       const child = spawn(path.join(dir, EXE), [
         script, String(process.pid), dir, this.installDir, EXE, log, this.relaunch ? '1' : '0',
-      ], { cwd: this.workDir, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, detached: true, stdio: 'ignore', windowsHide: true });
+      ], { cwd: work, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, detached: true, stdio: 'ignore', windowsHide: true });
       child.unref();
       this.log(`actualización: instalando ${version} al cerrar${this.relaunch ? ' y volviendo a abrir' : ''}`);
       return { version, from: this.current, log };
@@ -409,4 +452,4 @@ class Updater {
   }
 }
 
-module.exports = { Updater, compareVersions, parseChangelog, parseManifest, PACKAGE_DIR, EXE, MANIFEST };
+module.exports = { Updater, compareVersions, parseChangelog, parseManifest, packedVersion, PACKAGE_DIR, EXE, MANIFEST };

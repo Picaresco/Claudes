@@ -5,8 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const Module = require('module');
 const { spawn, spawnSync } = require('child_process');
-const { Updater, parseManifest, PACKAGE_DIR, EXE } = require('../src/main/updater');
+const { Updater, parseManifest, packedVersion, PACKAGE_DIR, EXE } = require('../src/main/updater');
 const { tempDir, makeZip } = require('./helpers');
 
 const windows = process.platform === 'win32'; // se descomprime con el tar.exe de Windows
@@ -20,10 +21,10 @@ test('parseManifest solo acepta un latest.json completo', () => {
 });
 
 // Publica una versión falsa: latest.json y su zip. `tweak` permite estropearla.
-async function publish(t, version, tweak = (m) => m) {
+async function publish(t, version, tweak = (m) => m, asar = 'código nuevo') {
   const zip = makeZip({
     [`${PACKAGE_DIR}/${EXE}`]: 'programa nuevo',
-    [`${PACKAGE_DIR}/resources/app.asar`]: 'código nuevo',
+    [`${PACKAGE_DIR}/resources/app.asar`]: asar,
     [`${PACKAGE_DIR}/locales/es.pak`]: 'x'.repeat(5000),
   });
   const manifest = tweak({ version, file: 'ClaudHome-win32-x64.zip', size: zip.length, sha256: crypto.createHash('sha256').update(zip).digest('hex') });
@@ -50,7 +51,7 @@ async function publish(t, version, tweak = (m) => m) {
   return { manifest, hits };
 }
 
-function makeUpdater(t, current = '1.0.0') {
+function makeUpdater(t, current = '1.0.0', Class = Updater) {
   const base = tempDir(t);
   const installDir = path.join(base, 'programa');
   fs.mkdirSync(path.join(installDir, 'resources'), { recursive: true });
@@ -58,7 +59,7 @@ function makeUpdater(t, current = '1.0.0') {
   fs.writeFileSync(path.join(installDir, EXE), 'programa viejo');
   const states = [];
   const logs = [];
-  const updater = new Updater({
+  const updater = new Class({
     app: { getVersion: () => current, isPackaged: true, getPath: () => path.join(base, 'escritorio'), getAppPath: () => base },
     net: { fetch },
     shell: { readShortcutLink: () => { throw new Error('ilegible'); }, writeShortcutLink: (file) => { fs.writeFileSync(file, 'lnk'); return true; } },
@@ -124,6 +125,171 @@ test('una descarga que no coincide con lo publicado no se instala', async (t) =>
   assert.equal(updater.ready, null);
   assert.equal(updater.installOnQuit(), null);
   assert.ok(!fs.existsSync(path.join(base, 'trabajo', 'build')));
+});
+
+// ── El app.asar de lo descargado ──
+
+// Un app.asar como los de Electron: su índice en JSON y, detrás, los archivos.
+function makeAsar(files) {
+  const index = { files: {} };
+  const bodies = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content);
+    index.files[name] = { size: data.length, offset: String(offset) };
+    bodies.push(data);
+    offset += data.length;
+  }
+  const json = Buffer.from(JSON.stringify(index));
+  const padded = Math.ceil(json.length / 4) * 4;
+  const head = Buffer.alloc(16 + padded);
+  [4, 8 + padded, 4 + padded, json.length].forEach((n, i) => head.writeUInt32LE(n, i * 4));
+  json.copy(head, 16);
+  return Buffer.concat([head, ...bodies]);
+}
+
+// Carga el actualizador como dentro de Electron (comprobado en la 45): su `fs` abre cualquier .asar
+// que se le nombre, o que encuentre al borrar, y lo deja ocupado hasta cerrar la app. `original-fs`
+// no ocupa nada, pero lo que ya esté ocupado tampoco lo puede borrar. `wait` retrasa un borrado.
+function asElectron() {
+  const file = require.resolve('../src/main/updater');
+  const s = { busy: new Set(), wait: null, retries: 0 };
+  const name = (target) => { const m = /^.*?\.asar(?=[\\/]|$)/i.exec(String(target)); if (m) s.busy.add(path.resolve(m[0])); };
+  const asars = (dir) => (fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+    ? fs.readdirSync(dir, { recursive: true }).filter((n) => /\.asar$/i.test(n)).map((n) => path.resolve(dir, n)) : []);
+  const rm = (opens) => async (target, options) => {
+    const { wait } = s;
+    s.wait = null;
+    s.retries += (options && options.maxRetries) || 0;
+    if (wait) await wait;
+    if (opens) asars(target).forEach(name);
+    if (asars(target).some((asar) => s.busy.has(asar))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return fs.promises.rm(target, options);
+  };
+  const electronFs = new Proxy(fs, {
+    get: (real, key) => {
+      if (key === 'promises') return { ...real.promises, rm: rm(true) };
+      return typeof real[key] === 'function' && /^[a-z]/.test(key) ? (...args) => { name(args[0]); return real[key](...args); } : real[key];
+    },
+  });
+  const originalFs = { ...fs, promises: { ...fs.promises, rm: rm(false) } };
+  const load = Module._load;
+  Module._load = function fake(request, parent, ...rest) {
+    if (request === 'original-fs') return originalFs;
+    if (request === 'fs' && parent && parent.filename === file) return electronFs;
+    return load.call(this, request, parent, ...rest);
+  };
+  delete require.cache[file];
+  try {
+    return Object.assign(s, { Updater: require(file).Updater });
+  } finally {
+    Module._load = load;
+    delete require.cache[file];
+  }
+}
+
+const leftover = (base) => {
+  const asar = path.join(base, 'trabajo', 'build', PACKAGE_DIR, 'resources', 'app.asar');
+  fs.mkdirSync(path.dirname(asar), { recursive: true });
+  fs.writeFileSync(asar, 'código a medias');
+  return asar;
+};
+const busyIn = (s, dir) => [...s.busy].filter((file) => file.startsWith(path.join(dir, 'trabajo') + path.sep));
+
+test('lo que quedó de otra actualización no impide actualizar, aunque tenga un app.asar', { skip: !windows }, async (t) => {
+  await publish(t, '2.0.0');
+  const s = asElectron();
+  const { updater, base } = makeUpdater(t, '1.0.0', s.Updater);
+  leftover(base);
+  fs.writeFileSync(path.join(base, 'trabajo', 'viejo.txt'), 'x');
+  await updater.check();
+  await updater.start();
+  assert.equal(updater.info().status, 'ready', updater.info().error);
+  assert.ok(!fs.existsSync(path.join(base, 'trabajo', 'viejo.txt')), 'lo anterior se borra');
+  assert.equal(updater.ready.dir, path.join(base, 'trabajo', 'build', PACKAGE_DIR));
+  assert.deepEqual(busyIn(s, base), [], 'lo nuevo no se queda ocupado');
+});
+
+test('la limpieza de después de arrancar borra los restos sin dejarlos ocupados', async (t) => {
+  const s = asElectron();
+  const { updater, base } = makeUpdater(t, '1.0.0', s.Updater);
+  leftover(base);
+  updater.check = async () => updater.info();
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  updater.schedule();
+  t.mock.timers.tick(30000);
+  t.mock.timers.reset();
+  await updater.cleaning;
+  assert.deepEqual(busyIn(s, base), []);
+  assert.ok(!fs.existsSync(path.join(base, 'trabajo')));
+});
+
+test('si falla después de descomprimir, se puede volver a intentar sin cerrar ClaudHome', { skip: !windows }, async (t) => {
+  const s = asElectron();
+  const { updater, base } = makeUpdater(t, '1.0.0', s.Updater);
+  await publish(t, '2.0.0', undefined, makeAsar({ 'otro.txt': 'ñ', 'package.json': '{"version":"1.5.0"}' }));
+  await updater.check();
+  await updater.start();
+  assert.equal(updater.info().status, 'error');
+  assert.match(updater.info().error, /trae la versión 1\.5\.0 y se esperaba la 2\.0\.0/);
+  await publish(t, '2.0.0', undefined, makeAsar({ 'package.json': '{"version":"2.0.0"}' }));
+  await updater.check();
+  await updater.start();
+  assert.equal(updater.info().status, 'ready', updater.info().error);
+  assert.deepEqual(busyIn(s, base), []);
+});
+
+test('si otro programa tiene ocupado algo de la anterior, se actualiza en otra carpeta', { skip: !windows }, async (t) => {
+  await publish(t, '2.0.0');
+  const s = asElectron();
+  const { updater, base, logs } = makeUpdater(t, '1.0.0', s.Updater);
+  const old = leftover(base);
+  s.busy.add(old);
+  await updater.check();
+  await updater.start();
+  assert.equal(updater.info().status, 'ready', updater.info().error);
+  // Con algo ocupado, los reintentos de Node se multiplican en cada nivel de carpeta: con 3, unos 13 minutos.
+  assert.equal(s.retries, 0);
+  const { dir, work } = updater.ready;
+  assert.equal(path.dirname(work), path.join(base, 'trabajo'));
+  assert.equal(dir, path.join(work, 'build', PACKAGE_DIR));
+  assert.equal(fs.readFileSync(path.join(dir, EXE), 'utf8'), 'programa nuevo');
+  assert.equal(fs.readFileSync(old, 'utf8'), 'código a medias');
+  assert.match(logs.join('\n'), /no se ha podido borrar todo lo de la anterior \(EBUSY\)/);
+});
+
+test('una limpieza que tarda no se lleva la descarga que acaba de empezar', { skip: !windows }, async (t) => {
+  await publish(t, '2.0.0');
+  const s = asElectron();
+  const { updater } = makeUpdater(t, '1.0.0', s.Updater);
+  await updater.check();
+  let go;
+  s.wait = new Promise((resolve) => { go = resolve; });
+  const cleaned = updater.clean();
+  const started = updater.start();
+  // Si la actualización no espera a la limpieza, aquí ya habría acabado.
+  await Promise.race([started, new Promise((resolve) => { setTimeout(resolve, 1500); })]);
+  go();
+  await Promise.all([cleaned, started]);
+  assert.equal(updater.info().status, 'ready', updater.info().error);
+  assert.ok(fs.existsSync(path.join(updater.ready.dir, EXE)), 'la versión nueva sigue ahí');
+});
+
+test('packedVersion lee la versión de dentro de un app.asar, y solo si lo es', (t) => {
+  const file = path.join(tempDir(t), 'app.asar');
+  const read = (content) => { fs.writeFileSync(file, content); return packedVersion(file); };
+  const good = makeAsar({ 'primero.txt': 'áé'.repeat(9), 'package.json': '{"name":"x","version":"3.2.1"}', 'otro.txt': 'fin' });
+  assert.equal(read(good), '3.2.1');
+  assert.equal(read('esto no es un app.asar, aunque ocupe más de dieciséis bytes'), null);
+  assert.equal(read(''), null);
+  assert.equal(read(good.subarray(0, 60)), null, 'cortado');
+  assert.equal(read(makeAsar({ 'otro.txt': 'x' })), null, 'sin package.json');
+  const huge = Buffer.from(good);
+  huge.writeUInt32LE(0xfffffff0, 12); // dice que su índice ocupa 4 GB: no se reserva esa memoria
+  const before = process.memoryUsage().arrayBuffers;
+  assert.equal(read(huge), null);
+  assert.ok(process.memoryUsage().arrayBuffers - before < 1e8);
+  assert.equal(packedVersion(path.join(path.dirname(file), 'no-existe.asar')), null);
 });
 
 // ── El instalador (install-update.js), con el Node de las pruebas ──
