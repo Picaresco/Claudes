@@ -16,13 +16,17 @@ function onPath(name) {
   return pathDirs().filter((dir) => path.isAbsolute(dir)).map((dir) => path.join(dir, name)).find(isFile) || null;
 }
 
+// Windows no cuenta los espacios ni los puntos del final de una carpeta; Node, sí. Un PATH escrito
+// a mano puede llevarlos. Las carpetas «.» y «..» se quedan como están.
+const tidy = (dir) => dir.replace(/ +$/, '').replace(/([^\\/ .])[ .]+$/, '$1');
+
 // Las rutas de un programa sin su extensión, como las da where.exe: en la carpeta de trabajo de
 // la app y en las del PATH, con las extensiones de PATHEXT y, en cada carpeta, por orden
 // alfabético. Solo las que la app sabe lanzar.
 function where(name) {
   const known = (process.env.PATHEXT || '').toLowerCase().split(';');
   const names = ['.bat', '.cmd', '.exe'].filter((ext) => known.includes(ext)).map((ext) => name + ext);
-  return ['.', ...pathDirs()].flatMap((dir) => names.map((file) => path.resolve(dir, file))).filter(isFile);
+  return ['.', ...pathDirs()].flatMap((dir) => names.map((file) => path.resolve(tidy(dir), file))).filter(isFile);
 }
 
 // El programa que se lanza: el primer .exe o, si no hay, el primer .cmd o .bat (se lanzan a través

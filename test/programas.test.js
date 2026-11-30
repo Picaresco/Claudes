@@ -90,6 +90,10 @@ test('se mira como where.exe: carpeta de trabajo, rutas relativas, PATHEXT y ent
     [{ dirs: ['..\\nativo'] }, path.join(native, 'claude.exe')],
     [{ dirs: [`${native}\\`] }, path.join(native, 'claude.exe')],
     [{ dirs: ['', '', native, ''] }, path.join(native, 'claude.exe')],
+    // Con espacios o puntos al final (un PATH escrito a mano): Windows no los cuenta.
+    ...[`${native} `, `${native}\\  `, `${native}.`, `${native}. .`, '..\\nativo ', `${npm}\\..\\nativo`, `${native}\\.`]
+      .map((entry) => [{ dirs: [entry] }, path.join(native, 'claude.exe')]),
+    [{ cwd: native, dirs: ['..'] }, path.join(native, 'claude.exe')],
     [{ dirs: [`"${native}"`] }, null], // where.exe no entiende las comillas
     [{ dirs: [` ${native}`] }, null],
     [{ dirs: ['%RAIZ_DE_PRUEBA%\\nativo'] }, null],
@@ -104,7 +108,9 @@ test('se mira como where.exe: carpeta de trabajo, rutas relativas, PATHEXT y ent
   for (const [where, wanted] of cases) {
     use(where);
     assert.equal(claude(), wanted, JSON.stringify(where));
-    // Y es lo que sale de aplicar el mismo criterio a lo que dice where.exe.
+    // Y es lo que sale de aplicar el mismo criterio a lo que dice where.exe (que escribe mal las
+    // rutas con tildes: si la carpeta temporal las tiene, no se puede comparar).
+    if (!/^[\x20-\x7e]+$/.test(base)) continue;
     let listed = [];
     try { listed = execFileSync('where.exe', ['claude'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).filter(Boolean); } catch { /* no hay ninguno */ }
     assert.equal(listed.find((f) => /\.exe$/i.test(f)) || listed.find((f) => /\.(cmd|bat)$/i.test(f)) || null, wanted, `where.exe: ${JSON.stringify(where)}`);

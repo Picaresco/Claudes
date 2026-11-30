@@ -17,6 +17,10 @@ function packed(ignored, file) {
 test('lo que carga la app va en el ejecutable', async () => {
   const { ignoredFiles, interfaceFiles } = await load();
   const ignored = ignoredFiles();
+  // Los binarios de node-pty: los que trae o, si se ha compilado al instalar, los de build/Release.
+  const native = ['prebuilds/win32-x64', 'build/Release'].map((dir) => `node_modules/node-pty/${dir}`)
+    .find((dir) => fs.existsSync(path.join(root, dir, 'conpty.node')));
+  assert.ok(native, 'faltan los binarios de node-pty');
   const wanted = [
     'package.json', 'CHANGELOG.md', 'LICENSE', 'build/icon.ico',
     'src/main/main.js', 'src/main/install-update.js', 'src/main/pdf-text.ps1', 'src/main/pdf-page.ps1', 'src/preload/preload.js',
@@ -24,8 +28,7 @@ test('lo que carga la app va en el ejecutable', async () => {
     'src/plugins/superpowers/skills/pruebas-primero/writing-good-tests.md',
     'node_modules/node-pty/package.json', 'node_modules/node-pty/LICENSE', 'node_modules/node-pty/lib/index.js',
     'node_modules/node-pty/lib/worker/conoutSocketWorker.js', 'node_modules/node-pty/lib/conpty_console_list_agent.js',
-    'node_modules/node-pty/prebuilds/win32-x64/conpty.node', 'node_modules/node-pty/prebuilds/win32-x64/conpty_console_list.node',
-    'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
+    ...['conpty.node', 'conpty_console_list.node', 'conpty/OpenConsole.exe'].map((file) => `${native}/${file}`),
     ...interfaceFiles(),
     ...['@fontsource/ibm-plex-sans', '@fontsource/ibm-plex-mono', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-web-links', '@xterm/addon-unicode-graphemes']
       .flatMap((name) => [`node_modules/${name}/LICENSE`, `node_modules/${name}/package.json`]),
