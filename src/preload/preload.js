@@ -25,7 +25,6 @@ contextBridge.exposeInMainWorld('api', {
   onUsage: on('session:usage'), // (tabId, { size, used, pct }) cuánto ocupa la conversación
   onModel: on('session:model'), // (tabId, { id, name, effort, fast }) el modelo y el esfuerzo de la sesión
   modelSaveDefault: (choice) => ipcRenderer.invoke('model:saveDefault', choice), // { model, effort } → configuración de Claude Code
-  modelGetDefault: () => ipcRenderer.invoke('model:getDefault'), // { model, effort } de la configuración de Claude Code
   // Límites de uso del plan: { five_hour, seven_day }, cada uno { pct, resetsAt, expired, tokens }.
   limitsGet: () => ipcRenderer.invoke('limits:get'),
   onLimits: on('limits:update'),
@@ -69,7 +68,6 @@ contextBridge.exposeInMainWorld('api', {
   codexSetEnabled: (on) => ipcRenderer.invoke('codex:setEnabled', Boolean(on)),
   optimizeCheck: (tabId) => ipcRenderer.invoke('optimize:check', String(tabId)),
   optimizeArm: (tabId) => ipcRenderer.invoke('optimize:arm', String(tabId)),
-  optimizeHint: (tabId) => ipcRenderer.invoke('optimize:hint', String(tabId)),
   optimizeSnooze: (tabId) => ipcRenderer.invoke('optimize:snooze', String(tabId)),
   onOptimizeHint: on('optimize:hint'), // (tabId, { recommended, reasons, snoozed, first })
   // SuperPowers: ideas para el proyecto (src/main/ideas.js).

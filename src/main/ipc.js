@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { checkProject } = require('./optimize');
-const { saveDefaultModel, defaultModel } = require('./claude-config');
+const { saveDefaultModel } = require('./claude-config');
 const { repoUrl } = require('./project-card');
 const { openAction, revealTarget, isFolder } = require('./open-file');
 const { trackTitle } = require('./interrupted');
@@ -95,8 +95,7 @@ function registerIpc({
     optimizer.arm(tabId, project);
     return true;
   });
-  // Si conviene optimizar (optimize-hint.js) y «Ahora no».
-  ipcMain.handle('optimize:hint', (_e, tabId) => optimizeHints.hint(tabId));
+  // «Ahora no», cuando se recomienda optimizar (optimize-hint.js).
   ipcMain.handle('optimize:snooze', (_e, tabId) => optimizeHints.snooze(tabId));
 
   // SuperPowers: la idea para el proyecto que espera respuesta y lo que decide el usuario (ideas.js).
@@ -188,7 +187,6 @@ function registerIpc({
   });
 
   // Modelo y esfuerzo como predeterminados de Claude Code (la casilla del panel de la barra inferior).
-  ipcMain.handle('model:getDefault', () => defaultModel());
   ipcMain.handle('model:saveDefault', (_e, choice) => {
     const res = saveDefaultModel(choice || {});
     appLog(res.ok ? `modelo predeterminado de Claude Code: ${choice.model}${choice.effort ? `, esfuerzo ${choice.effort}` : ''}` : `no se ha guardado el modelo predeterminado: ${res.error}`);
