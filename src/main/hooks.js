@@ -201,7 +201,8 @@ function narration(eventName, payload) {
     agentId: s(payload.agent_id, 100),
     agentType: s(payload.agent_type, 100),
     transcript: s(payload.transcript_path, 4000),
-    last: s(payload.last_assistant_message, 2000),
+    // Entera (hasta 6 000 caracteres): el contraste de lo que dice (claims.js) no debe perder una salvedad del final.
+    last: s(payload.last_assistant_message, 6000),
     error: eventName === 'PostToolUseFailure' ? s(payload.error, 400) : null,
     interrupted: payload.is_interrupt === true,
   };

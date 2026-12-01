@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.38.0 — 2026-12-01
+- Si Claude dice que las pruebas pasan y la última vez que las pasó fallaron, ClaudHome no le deja terminar así: le pide que lo compruebe o que cuente bien qué falla. Si no cuadra de otra forma (no se le han visto pasar, las lanzó en segundo plano o cambió algo después), el panel «Actividad» te avisa con un «Ojo».
+- Si la misma orden falla tres veces seguidas sin cambiar nada entre medias, ClaudHome le pide a Claude que pare, piense qué puede fallar y pruebe otra cosa, pida una segunda opinión a Codex o te lo cuente, en vez de seguir repitiéndola. El panel «Actividad» lo dice.
+- Con SuperPowers, si lo que pides parece un fallo, Claude lo reproduce antes de arreglarlo: una prueba que falla y, después del arreglo, pasa. Si no se puede reproducir, lo dice. La tarjeta de la pasada final indica si el fallo se reprodujo.
+- Con SuperPowers, al terminar, Haiku compara lo que dice Claude en su respuesta con lo que se ha visto hacer (pruebas, archivos cambiados, capturas). La tarjeta de la pasada final muestra lo que no tiene respaldo, o que todo cuadra.
+- En el panel «Actividad», cada tipo de paso tiene su color: mirar (azul), buscar (turquesa), cambiar (violeta), pruebas (ámbar), fallos (rojo), hecho (verde) y agentes (rosa). Antes casi todo salía azul.
+
 ## 0.37.0 — 2026-12-01
 - El panel «Actividad» cuenta cada tarea con datos, no solo con frases. Arriba, una tarjeta con lo que pediste y el tiempo que lleva. Las tareas anteriores se pliegan en una línea con su resultado y se despliegan al pulsarlas. El plan sigue abajo, como antes.
 - Cada paso cuelga de una línea de tiempo, con su icono en un círculo del color de su tipo: lo que mira, lo que cambia, las pruebas, los fallos y los agentes.

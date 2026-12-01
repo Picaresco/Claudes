@@ -109,7 +109,7 @@ function setup(t, { enabled = true, reply = null } = {}) {
   const asked = [];
   const logs = [];
   const narrator = createNarrator({
-    tabs, enabled, gather: 30, gap: 0, findClaude: () => 'claude.exe', workDir: () => dir, log: (x) => logs.push(x),
+    tabs, enabled, gather: 30, gap: 0, claimsDelay: 20, findClaude: () => 'claude.exe', workDir: () => dir, log: (x) => logs.push(x),
     send: (channel, tabId, snap) => sent.push({ channel, tabId, snap }),
     run: async (_cmd, input) => { asked.push(input); return reply ? reply(input, asked.length) : answer([{ tipo: 'leer', texto: SAID[(asked.length - 1) % SAID.length] }]); },
   });
@@ -347,6 +347,25 @@ test('las líneas de Haiku heredan los datos de las grises y el resultado que ll
   ev('PostToolUse', { toolName: 'Bash', toolUseId: 'b1', narr: { tests: { pass: 24, fail: 0 } } });
   assert.deepEqual(last().entries.find((e) => e.src === 'haiku').facts.tests, { pass: 24, fail: 0 });
   assert.ok(dir);
+});
+
+test('los avisos de ClaudHome salen en el panel y, con SuperPowers, la tarjeta contrasta lo que dice', async (t) => {
+  const deepReply = JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ sin_respaldo: [{ dice: 'lo he probado con capturas', visto: 'ninguna captura' }] }) });
+  const { last, ev } = setup(t, { reply: (input) => (/Lo que ClaudHome ha visto/.test(input) ? { code: 0, stdout: deepReply } : answer([{ tipo: 'otro', texto: 'Sigo' }])) });
+  ev('UserPromptSubmit', { request: 'Arregla el IVA' });
+  ev('PreToolUse', { toolName: 'Bash', toolUseId: 'b1', narr: { input: { command: 'npm test' } } });
+  ev('PostToolUseFailure', { toolName: 'Bash', toolUseId: 'b1', loopAsk: true, narr: { error: 'Exit code 1' } });
+  assert.ok(last().entries.some((e) => e.kind === 'wait' && /le pide parar y pensar: pasando las pruebas ha fallado 3 veces/.test(e.text)));
+  ev('Stop', { claimAsk: true, narr: { last: 'Las pruebas pasan.' } });
+  assert.ok(last().entries.some((e) => /le pide revisarlo: dice que las pruebas pasan/.test(e.text)));
+  assert.equal(last().tasks[0].state, 'running'); // retenido: la tarea sigue
+  ev('Stop', { claimWarn: 'Dice «Las pruebas pasan.», pero en esta tarea no se han visto pasar', superPass: { tests: 'none', captures: 'skip', captured: 0, visual: [], codex: false, repro: 'missing', seconds: 3 }, narr: { last: 'Lo he probado con capturas.' } });
+  assert.ok(last().entries.some((e) => e.kind === 'error' && e.src === 'local' && /^Ojo: Dice «Las pruebas pasan\.»/.test(e.text)));
+  const card = () => last().entries.find((e) => e.kind === 'pass');
+  await waitFor(() => card().pass.claims === 'found');
+  assert.deepEqual(card().pass.claimItems, [{ said: 'lo he probado con capturas', seen: 'ninguna captura' }]);
+  assert.match(card().text, /fallo sin reproducir antes del arreglo/);
+  assert.match(card().text, /1 afirmaciones sin respaldo/);
 });
 
 test('del aviso salen las líneas cambiadas (del parche) y las pruebas (del resumen)', () => {

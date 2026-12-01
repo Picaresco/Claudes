@@ -416,6 +416,30 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
   // Las órdenes de pruebas que han fallado, para nombrarlas.
   const failedCommands = (bad) => [...new Set(bad.map((s) => plain(s.command, 80)).filter(Boolean))].slice(0, 3).join(', ');
 
+  // Lo visto de las pruebas en este turno, para contrastarlo con lo que dice Claude (claims.js) y
+  // para la pasada final: el veredicto, si se ha pasado alguna, si quedan unas lanzadas en segundo
+  // plano sin otras terminadas después en esa carpeta (no se sabe cómo acabaron), qué órdenes
+  // fallan y si se vio el fallo antes del arreglo: unas pruebas que fallaron, un cambio de código
+  // después y, al final, pasadas.
+  function facts(tabId) {
+    const tab = tabs.get(tabId);
+    if (!tab || !tab.testsLog) return { verdict: 'unknown', ran: false, launched: false, failed: '', failedThenPassed: false };
+    const runs = tab.testsLog.filter((item) => item.kind === 'test');
+    const now = status(tab);
+    const seen = verdict(tabId);
+    const launched = runs.some((item) => item.result === 'launched'
+      && !runs.some((later) => later.seq > item.seq && later.result !== 'launched' && key(later.dir) === key(item.dir)));
+    const failedAt = runs.find((item) => item.result === 'failed');
+    const fixedAfter = Boolean(failedAt) && tab.testsLog.some((item) => item.kind === 'edit' && item.seq > failedAt.seq);
+    return {
+      verdict: seen,
+      ran: runs.length > 0,
+      launched,
+      failed: now.bad.length ? failedCommands(now.bad) : '',
+      failedThenPassed: seen === 'ok' && !launched && fixedAfter,
+    };
+  }
+
   // ¿Hay que retenerlo en este Stop? Se decide al llegar el aviso, sin esperar.
   function willAsk(tabId) {
     const tab = tabs.get(tabId);
@@ -488,7 +512,7 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
   // Para las pruebas: espera a que terminen las búsquedas en marcha.
   const settled = (tabId) => Promise.all(((tabs.get(tabId) || {}).testsWork || []).slice());
 
-  return { turnStarted, toolStarting, toolUsed, willAsk, answer, failing, verdict, settled };
+  return { turnStarted, toolStarting, toolUsed, willAsk, answer, failing, verdict, facts, settled };
 }
 
 module.exports = { createTestReminder, detectTests, findTestRoot, isTestCommand, testInvocation, testRuns, outcome, splitCommands, nativeDir };

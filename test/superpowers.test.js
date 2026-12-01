@@ -90,7 +90,7 @@ test('el resumen sale de lo visto (pruebas, capturas, Codex) y una sola vez', ()
   sp.willAsk('t1');
   tick(42_000);
   let pass = sp.summary('t1', { tests: 'ok', codex: true });
-  assert.deepEqual(pass, { tests: 'ok', captures: 'missing', captured: 0, visual: ['cabecera.html'], codex: true, seconds: 42 });
+  assert.deepEqual(pass, { tests: 'ok', captures: 'missing', captured: 0, visual: ['cabecera.html'], codex: true, repro: 'skip', seconds: 42 });
   assert.equal(sp.summary('t1', { tests: 'ok' }), null); // ya se ha dado
 
   sp.turnStarted('t1', 'Rediseña el pie');

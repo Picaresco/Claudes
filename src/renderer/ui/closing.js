@@ -20,7 +20,7 @@ export function statusAfter(ev) {
     case 'Notification':
       return ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(ev.notificationType) ? 'needs' : null;
     case 'Stop':
-      return ev.superAsk || ev.testsAsk ? 'working' : 'idle'; // ClaudHome le pide algo más: sigue
+      return ev.superAsk || ev.testsAsk || ev.claimAsk ? 'working' : 'idle'; // ClaudHome le pide algo más: sigue
     case 'Interrupted': // lo ha parado el usuario
       return 'idle';
     case 'StopFailure':

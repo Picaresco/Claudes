@@ -261,6 +261,11 @@ function passRows(pass) {
       ok: ['ok', `Revisión visual: ${pass.captured === 1 ? '1 captura' : `${pass.captured} capturas`} de pantalla`],
       missing: ['warn', `Ha cambiado ${visual || 'algo que se ve'} y no lo ha capturado después`],
     })[pass.captures] || ['off', 'Revisión visual: no hacía falta (nada que se vea)'],
+    // Si parecía un fallo: ¿se vio fallar una prueba antes del arreglo y pasar después?
+    ...(({
+      ok: [['ok', 'Fallo reproducido: una prueba falló antes del arreglo y pasa después']],
+      missing: [['warn', 'No se ha visto reproducir el fallo con una prueba antes de arreglarlo']],
+    })[pass.repro] || []),
     ({
       running: ['run', 'Codex revisa el resultado…'],
       clean: ['ok', 'Codex: sin objeciones'],
@@ -268,6 +273,13 @@ function passRows(pass) {
       nothing: ['off', 'Codex: no había cambios pendientes que revisar'],
       none: ['off', 'Codex no ha podido revisar esta vez'],
     })[pass.codex] || ['off', 'Codex no revisa esta vez'],
+    // Lo que dice su respuesta, contrastado por Haiku con lo visto (claims.js), al cerrar la tarea.
+    ...(({
+      running: [['run', 'Haiku contrasta lo que dice con lo comprobado…']],
+      ok: [['ok', 'Lo que dice cuadra con lo comprobado']],
+      found: (pass.claimItems || []).map((c) => ['warn', `Dice «${c.said}»${c.seen ? `; visto: ${c.seen}` : ''}`]),
+      none: [['off', 'No se ha podido contrastar lo que dice']],
+    })[pass.claims] || []),
   ];
 }
 function passCard(entry) {
@@ -342,7 +354,7 @@ function buildRows(tabId, snap) {
     groups.get(turn).push(e);
   }
   const looked = new Set(snap.entries.filter((e) => e.src === 'seen' && e.link && e.link.target).map((e) => e.link.target.toLowerCase()));
-  const line = (e) => ({ key: `${e.id}|${e.pending ? 1 : 0}|${e.kind}|${e.text}|${e.facts ? JSON.stringify(e.facts) : ''}`, make: () => item(e, looked) });
+  const line = (e) => ({ key: `${e.id}|${e.pending ? 1 : 0}|${e.kind}|${e.text}|${e.facts ? JSON.stringify(e.facts) : ''}|${e.pass ? JSON.stringify(e.pass) : ''}`, make: () => item(e, looked) });
   const rows = [];
   for (const turn of [...groups.keys()].sort((a, b) => a - b)) {
     const entries = groups.get(turn);

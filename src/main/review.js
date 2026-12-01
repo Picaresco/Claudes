@@ -263,10 +263,10 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   function willReview(tabId, event) {
     const tab = tabs.get(tabId);
     // Tras otro aviso del Stop (stopHookActive), solo si ese aviso era de ClaudHome: el de las
-    // pruebas o la pasada final de SuperPowers.
+    // pruebas, la pasada final de SuperPowers o el contraste de lo que dice (claims.js).
     const follow = Boolean(tab && tab.reviewFollow && tab.reviewFollow.turn === tab.turn && reviews(tabId));
     const go = follow || Boolean(reviews(tabId) && tab && tab.reviewArmed && tab.edited
-      && !tab.reviewSkip && !tab.reviewed && (!(event && event.stopHookActive) || tab.testsAsked || tab.superAsked) && usable());
+      && !tab.reviewSkip && !tab.reviewed && (!(event && event.stopHookActive) || tab.testsAsked || tab.superAsked || tab.claimAsked) && usable());
     if (tab) tab.reviewPending = go;
     return go;
   }

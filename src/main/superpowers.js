@@ -33,6 +33,10 @@ const NOTE_ON = [
   '- Proporción: el esfuerzo de comprobar, a la medida del cambio. En un cambio pequeño no montes bancos de pruebas ni copias o páginas de vista previa aparte (para las capturas, arranca el servidor del propio proyecto y mira la página real), y no escribas pruebas nuevas para algo que solo cambia cómo se ve.',
 ].join('\n');
 const NOTE_OFF = 'ClaudHome · SuperPowers desactivado por el usuario en esta pestaña: vuelve a trabajar como siempre (sin pasada final ni agentes extra).';
+// ¿Parece la petición un fallo que arreglar? Solo es un indicio: decide Claude, y si no se
+// puede reproducir, lo dice.
+const BUG = /\b(?:arregl\w*|corrig\w*|repar\w*|falla\w*|fallo\w*|error\w*|bugs?|no\s+(?:funciona|va|carga|arranca|sale|guarda|abre)|rot[oa]s?|se\s+rompe|crash\w*|excepci[oó]n|peta\w*|se\s+cuelga|fix\w*|broken|fails?|failing)\b/i;
+const BUG_NOTE = 'ClaudHome · SuperPowers: esta petición parece un fallo que arreglar. Antes de cambiar el código, reprodúcelo: una prueba que falle por ese motivo (o, si no cabe en una prueba, una orden que lo muestre) y enseña su salida. Después del arreglo, que esa misma prueba pase. Si no se puede reproducir (depende de la red, de algo visual o de datos que no tienes), dilo y explica cómo lo has comprobado en su lugar. Si en realidad no es un fallo, sigue como siempre.';
 
 // Al arrancar la sesión con SuperPowers: esfuerzo alto como mínimo (si el elegido para la
 // pestaña, o el predeterminado de Claude Code, ya es mayor, ese).
@@ -63,6 +67,8 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const said = typeof request === 'string' && request ? request : String(prompt || '');
     tab.spRequest = clip(said, 1500);
     tab.spSkip = said.startsWith(WRAPUP.slice(0, 30));
+    tab.spBug = !tab.spSkip && BUG.test(said); // ¿parece un fallo? (reproducirlo antes de arreglarlo)
+    tab.spBugTold = false;
     tab.spEdited = false;
     tab.spVisual = [];
     tab.spCaptures = 0; // imágenes capturadas en el turno
@@ -128,9 +134,21 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   // ¿Es un cambio pequeño? Pocos archivos del proyecto y pocas ediciones: pasada ligera.
   const isSmall = (tab) => (tab.spFiles || []).length <= SMALL_FILES && (tab.spEdits || 0) <= SMALL_EDITS;
 
-  // La respuesta al Stop: que no termine sin la pasada final, proporcional al cambio.
-  function answer(tabId) {
+  // Con el mensaje del usuario: si parece un fallo, que lo reproduzca antes de arreglarlo (una vez
+  // por turno, aparte del aviso de cómo trabajar, que no llega con cada mensaje).
+  function bugHint(tabId) {
+    const tab = tabs.get(tabId);
+    if (!tab || !on(tabId) || !tab.spBug || tab.spBugTold) return null;
+    tab.spBugTold = true;
+    return BUG_NOTE;
+  }
+
+  // La respuesta al Stop: que no termine sin la pasada final, proporcional al cambio. facts: lo
+  // visto de las pruebas (testcheck.facts), para saber si se vio el fallo antes del arreglo.
+  function answer(tabId, facts = null) {
     const tab = tabs.get(tabId) || {};
+    // (Solo si ha cambiado lógica: un arreglo de cómo se ve se comprueba con capturas, no con pruebas.)
+    const unreproduced = tab.spBug && tab.spLogic && !(facts && facts.failedThenPassed);
     const visual = (tab.spPass && tab.spPass.visual) || [];
     const small = isSmall(tab);
     const asked = `«${tab.spRequest || 'lo que pidió en este turno'}»`;
@@ -139,17 +157,21 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       ? `Has cambiado archivos que se ven (${visual.join(', ')}): ${small ? 'una ronda' : 'revísalos'} con capturar_pantalla a 390, 1024 y 1440 px después de tu último cambio (habilidad revision-visual); mira las imágenes y arregla solapes, textos cortados o contraste.`
       : 'Si algo de lo cambiado se ve en pantalla, revísalo con capturar_pantalla (habilidad revision-visual).';
     const close = 'Termina con un bloque «Pasada final» breve: lo comprobado (con su prueba: comando y resultado, capturas), lo que queda pendiente y, solo si merecen la pena de verdad, hasta tres mejoras propuestas (sin aplicarlas).';
+    // Un fallo que la app no ha visto fallar y luego pasar: que lo cubra una prueba (o diga por qué no).
+    const repro = unreproduced
+      ? ' Además, esto parecía un fallo y ClaudHome no ha visto una prueba que fallara antes del arreglo y pase ahora: añade una que cubra este caso y pásala; si no se puede reproducir con una prueba, di por qué y cómo lo has comprobado.'
+      : '';
     const steps = small
       ? [
-        tab.spLogic
+        (tab.spLogic
           ? '1. Pasa las pruebas que tenga el proyecto y que toquen lo cambiado (si no tiene, comprueba lo cambiado de una forma que se pueda repetir). Para un cambio así de pequeño no hace falta un archivo de pruebas nuevo.'
-          : '1. No hace falta escribir pruebas nuevas para un cambio que solo cambia cómo se ve; si el proyecto tiene pruebas de esa parte, pásalas.',
+          : '1. No hace falta escribir pruebas nuevas para un cambio que solo cambia cómo se ve; si el proyecto tiene pruebas de esa parte, pásalas.') + repro,
         `2. Repasa punto por punto lo que pidió el usuario: ${asked}. ${expected}`,
         `3. ${shots} Mira la página real (con el servidor del propio proyecto si lo necesita), sin montar copias ni vistas previas aparte.`,
         `4. ${close}`,
       ]
       : [
-        `1. Pasa la suite de pruebas completa del proyecto (si no tiene, una comprobación que se pueda repetir de lo que has cambiado)${tab.spLogic ? ' y añade las pruebas que falten para la lógica cambiada (no hacen falta para lo que solo cambia cómo se ve)' : ''}. Que la salida lo demuestre.`,
+        `1. Pasa la suite de pruebas completa del proyecto (si no tiene, una comprobación que se pueda repetir de lo que has cambiado)${tab.spLogic ? ' y añade las pruebas que falten para la lógica cambiada (no hacen falta para lo que solo cambia cómo se ve)' : ''}. Que la salida lo demuestre.${repro}`,
         `2. Repasa punto por punto lo que pidió el usuario: ${asked}. ${expected}`,
         `3. ${shots}`,
         '4. Si puedes, reparte la comprobación: un agente de solo lectura para las pruebas o las capturas mientras tú repasas lo pedido.',
@@ -160,8 +182,9 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
 
   // El resumen de la pasada para la interfaz, con lo que se ha visto (no con lo que diga Claude),
   // una sola vez por turno. tests: el veredicto de testcheck ('ok', 'failing', 'pending', 'none' o
-  // 'unknown'); codex: si Codex va a revisar ahora.
-  function summary(tabId, { tests = 'unknown', codex = false } = {}) {
+  // 'unknown'); codex: si Codex va a revisar ahora; facts: lo visto de las pruebas
+  // (testcheck.facts), para la fila del fallo reproducido.
+  function summary(tabId, { tests = 'unknown', codex = false, facts = null } = {}) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.spPass || tab.spPass.told) return null;
     tab.spPass.told = true;
@@ -176,6 +199,8 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       captured: images,
       visual,
       codex: Boolean(codex),
+      // Si parecía un fallo: ¿se vio una prueba fallar y luego pasar? ('ok', 'missing' o 'skip').
+      repro: tab.spBug && tab.spLogic ? (facts && facts.failedThenPassed ? 'ok' : 'missing') : 'skip',
       seconds: Math.max(0, Math.round((now() - tab.spPass.at) / 1000)),
     };
   }
@@ -226,7 +251,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   const sessionStarted = (tabId) => { tabs.ensure(tabId).spTold = undefined; };
   const compacted = (tabId) => { const tab = tabs.get(tabId); if (tab && tab.spTold === true) tab.spTold = undefined; };
 
-  return { on, turnStarted, toolUsed, captured, willAsk, answer, summary, turnEnded, note, sessionStarted, compacted, CAPTURE_TOOL };
+  return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, note, sessionStarted, compacted, CAPTURE_TOOL };
 }
 
 module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF, VISUAL };

@@ -26,6 +26,7 @@ const {
   oneLine, plain, clip, firstSentence, lowerFirst, norm, similar, fresh, shortName, commandLabel, describe, showables, seenFile,
 } = require('./narrator-steps');
 const { createFacts } = require('./narrator-facts');
+const { deep: deepClaims } = require('./claims');
 
 const MAX_ENTRIES = 150; // líneas que se guardan de cada pestaña
 const GATHER = 1800; // ms desde el primer paso nuevo hasta preguntar, para juntar los que vienen seguidos
@@ -40,6 +41,9 @@ const TRANSCRIPT_MAX = 2 * 1024 * 1024; // lo que se lee como mucho del registro
 const MERGE_MS = 20000; // pasos iguales seguidos (leer, buscar) se juntan en una línea
 const MERGEABLE = new Set(['read', 'search']);
 const WAITING = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
+// ms que se espera tras terminar antes de contrastar lo que dice (SuperPowers): si Claude sigue
+// (una revisión de Codex que encuentra algo), se contrasta la respuesta que dé al terminar de verdad.
+const CLAIMS_DELAY = 4000;
 
 const SYSTEM = 'Eres un compañero que cuenta en voz alta, a alguien que no es programador, lo que está haciendo Claude (un asistente que programa) en su proyecto. Hablas como si fueras Claude, en primera persona, en español de España, con frases cortas, naturales y sin jerga. Respondes solo con JSON válido, sin texto alrededor.';
 const ARGS = haikuArgs(SYSTEM);
@@ -128,11 +132,16 @@ function passText(pass) {
   const tests = { ok: 'pruebas pasadas', failing: 'pruebas que fallan', pending: 'cambios sin probar', none: 'sin pruebas que pasar', unknown: 'pruebas sin saber' }[pass.tests] || 'pruebas sin saber';
   const shots = { ok: `${pass.captured} captura${pass.captured === 1 ? '' : 's'}`, missing: 'algo visual sin capturas después del cambio', skip: 'nada visual' }[pass.captures] || '';
   const codex = { running: 'Codex revisa', clean: 'Codex sin objeciones', found: `Codex: ${pass.found || 0} posibles problemas`, nothing: 'Codex sin cambios que revisar', none: 'Codex no ha podido revisar', off: 'sin Codex' }[pass.codex] || '';
-  return `Pasada final de SuperPowers: ${[tests, shots, codex].filter(Boolean).join(' · ')}`;
+  const repro = { ok: 'fallo reproducido antes del arreglo', missing: 'fallo sin reproducir antes del arreglo' }[pass.repro] || '';
+  const said = {
+    running: 'contrastando lo que dice', ok: 'lo que dice cuadra', found: `${(pass.claimItems || []).length} afirmaciones sin respaldo`, none: 'sin contrastar lo que dice',
+  }[pass.claims] || '';
+  return `Pasada final de SuperPowers: ${[tests, shots, repro, codex, said].filter(Boolean).join(' · ')}`;
 }
 
 function createNarrator({
   tabs, send, log = () => {}, findClaude, env, workDir, enabled = true, now = Date.now, run = null, gather = GATHER, gap = MIN_GAP,
+  claimsDelay = CLAIMS_DELAY,
 }) {
   const runner = createRunner({ env, workDir, timeout: TIMEOUT });
   const exec = run || runner.run;
@@ -317,6 +326,12 @@ function createNarrator({
 
   // La imagen que ha mirado, con su miniatura: una línea propia que Haiku no sustituye, una vez
   // por tarea e imagen.
+  // Un aviso de ClaudHome (no un paso de Claude): una línea fija que Haiku no sustituye.
+  function addNotice(st, kind, text) {
+    st.seq += 1;
+    st.entries.push({ id: `n${st.seq}-${now()}`, at: now(), kind, text: clip(text, 220), src: 'local', pending: false, steps: [], items: [], turn: st.turn });
+    trim(st);
+  }
   function addLook(st, turn, key, entry) {
     if (st.looked.has(key)) return false;
     remember(st.looked, key, true);
@@ -534,6 +549,8 @@ function createNarrator({
             const why = n.interrupted ? 'lo ha parado el usuario' : clip(redact(n.error || ''), 300) || 'sin detalle';
             addStep(tabId, st, { kind: 'fail', show: `No ha salido: ${lowerFirst(d.show)}`, info: `FALLA el paso «${d.info}»: ${why}`, agent });
           }
+          // La misma orden ha fallado tres veces seguidas: ClaudHome le pide parar (loops.js).
+          if (ev.loopAsk) addNotice(st, 'wait', `ClaudHome le pide parar y pensar: ${d ? lowerFirst(d.show) : 'la misma orden'} ha fallado 3 veces seguidas`);
         }
         idleNow(st);
         break;
@@ -574,6 +591,7 @@ function createNarrator({
         break;
       }
       case 'Stop': {
+        if (ev.testFacts) st.testFacts = ev.testFacts; // lo último visto de las pruebas (para contrastar lo que dice)
         if (ev.superAsk) {
           addStep(tabId, st, { kind: 'power', show: 'SuperPowers le pide la pasada final antes de terminar', info: 'ClaudHome no le deja terminar todavía: SuperPowers le pide la pasada final (pasar las pruebas, repasar lo pedido punto por punto y, si ha cambiado algo que se ve, revisarlo con capturas)' });
           setNow(st, 'power', 'Pasada final de SuperPowers');
@@ -585,6 +603,13 @@ function createNarrator({
           setNow(st, 'think', 'Pensando…');
           break;
         }
+        if (ev.claimAsk) {
+          addStep(tabId, st, { kind: 'tests', show: 'ClaudHome le pide revisarlo: dice que las pruebas pasan y la última vez fallaron', info: 'ClaudHome no le deja terminar todavía: en su respuesta dice que las pruebas pasan, pero la última vez que las pasó fallaron; le pide que lo compruebe o que lo cuente bien' });
+          setNow(st, 'think', 'Pensando…');
+          break;
+        }
+        // Lo que dice no cuadra con lo visto (sin retenerle): un aviso fijo, que Haiku no cuenta.
+        if (ev.claimWarn) addNotice(st, 'error', `Ojo: ${ev.claimWarn}`);
         if (ev.reviewing) {
           // Si Codex no encuentra nada (o no puede revisar), esta parada es la final: se guarda
           // la respuesta hasta saberlo (review()).
@@ -631,12 +656,57 @@ function createNarrator({
   function addPass(tabId, st, pass) {
     const entry = {
       id: `s${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'pass', src: 'pass', pending: false, steps: [], items: [], turn: st.turn,
-      pass: { ...pass, codex: pass.codex ? 'running' : 'off' },
+      // claims: Haiku contrastará lo que dice con lo visto al cerrarse la tarea (con la actividad activada).
+      pass: { ...pass, codex: pass.codex ? 'running' : 'off', claims: haikuOn() ? 'waiting' : 'off', claimItems: [] },
     };
     entry.text = passText(entry.pass);
     st.entries.push(entry);
     st.passEntry = entry;
     trim(st);
+  }
+
+  // SuperPowers, al cerrarse la tarea: Haiku repasa lo que dice la respuesta final frente a lo
+  // visto (claims.js) y la tarjeta enseña lo que no tiene respaldo. Sin bloquear nada: es para el
+  // usuario. Se espera un poco por si Claude sigue (una revisión de Codex que encuentra algo): si
+  // sigue, lo contrastado no vale y se repite al terminar otra vez. Con las pruebas vistas en el
+  // último Stop (no las de la tarjeta) y dentro de los límites de preguntas a Haiku.
+  function scheduleClaims(tabId, st, entry, last) {
+    clearTimeout(st.claimsTimer);
+    entry.pass.claims = 'running';
+    entry.pass.claimItems = [];
+    entry.text = passText(entry.pass);
+    st.claimsTimer = setTimeout(() => runClaims(tabId, st, entry, last, 0), claimsDelay);
+  }
+  function runClaims(tabId, st, entry, last, tries) {
+    if (states.get(tabId) !== st || st.passEntry !== entry) return; // pestaña cerrada u otra tarea
+    const stale = () => { entry.pass.claims = 'waiting'; entry.text = passText(entry.pass); changed(tabId); };
+    if (st.busy) { stale(); return; } // ha seguido trabajando: al terminar
+    if (asking >= MAX_ASKS || st.asking) {
+      if (tries < 30) st.claimsTimer = setTimeout(() => runClaims(tabId, st, entry, last, tries + 1), 700);
+      else { entry.pass.claims = 'none'; entry.text = passText(entry.pass); changed(tabId); }
+      return;
+    }
+    const t = st.turnInfo.get(entry.turn);
+    const seen = st.testFacts || {};
+    const facts = {
+      verdict: seen.verdict || entry.pass.tests, launched: Boolean(seen.launched), tests: t && t.tests,
+      files: t ? [...t.files.values()] : [], captures: t ? t.captures : 0, images: t ? t.images : 0,
+    };
+    asking += 1;
+    st.asking = true;
+    deepClaims({ last: String(last || ''), facts, exe: findClaude(), ask: exec }).then((result) => {
+      asking -= 1;
+      st.asking = false;
+      if (states.get(tabId) !== st) return; // la pestaña se ha cerrado
+      schedule(tabId, st); // lo que Haiku tuviera pendiente de contar
+      if (st.passEntry !== entry) return;
+      if (st.busy) { stale(); return; }
+      entry.pass.claims = result.state;
+      entry.pass.claimItems = result.items;
+      entry.text = passText(entry.pass);
+      log(`Actividad: contraste de lo que dice en «${(tabs.get(tabId) || {}).name || tabId}»: ${result.state}${result.items.length ? ` (${result.items.length})` : ''}`);
+      changed(tabId);
+    });
   }
 
   // Fin de la tarea: el «Ha terminado», con la respuesta final para que Haiku la resuma.
@@ -647,6 +717,11 @@ function createNarrator({
     if (last) st.finals = [...st.finals, norm(last)].slice(-3);
     addStep(tabId, st, { kind: 'done', show: 'Ha terminado', info: last ? `Termina la tarea y le responde al usuario: «${clip(plain(last), 900)}»` : 'Termina la tarea' });
     closeTurn(st, 'done');
+    // (También si ya se contrastó: si ha vuelto a terminar, es otra respuesta.)
+    if (st.passEntry && st.passEntry.pass.claims !== 'off') {
+      if (haikuOn()) scheduleClaims(tabId, st, st.passEntry, last);
+      else { st.passEntry.pass.claims = 'off'; st.passEntry.text = passText(st.passEntry.pass); }
+    }
     st.tools.clear(); // los agentes en segundo plano pueden seguir: avisarán al acabar
     st.busy = false;
     setNow(st, null, null);
@@ -722,11 +797,11 @@ function createNarrator({
   const get = (tabId) => snapshot(state(tabId));
   function forget(tabId) {
     const st = states.get(tabId);
-    if (st) clearTimeout(st.timer);
+    if (st) { clearTimeout(st.timer); clearTimeout(st.claimsTimer); }
     states.delete(tabId);
   }
   function stop() {
-    for (const st of states.values()) clearTimeout(st.timer);
+    for (const st of states.values()) { clearTimeout(st.timer); clearTimeout(st.claimsTimer); }
     runner.stop();
   }
   return { event, review, exited, captured, setEnabled, isEnabled: () => isOn, get, forget, stop };

@@ -22,11 +22,13 @@ const { createWeb } = require('./web-page');
 const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
 const { SystemUsage } = require('./system-usage');
-const { Growth, EDIT_TOOLS } = require('./growth');
+const { Growth, EDIT_TOOLS, isCode } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
 const { ensureRepo } = require('./git-init');
 const { Secrets } = require('./secrets');
 const { createTestReminder } = require('./testcheck');
+const { createClaims } = require('./claims');
+const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
 const { registerIpc } = require('./ipc');
 const { createOptimizer } = require('./optimize');
@@ -77,6 +79,8 @@ let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
+let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
+let loops = null; // la misma orden fallando una y otra vez (loops.js)
 let superpowers = null; // SuperPowers por pestaña: pasada final y cómo trabajar (superpowers.js)
 let maybeInterrupted = null; // ¿ha parado el usuario a Claude? (interrupted.js)
 let capture = null; // capturas de pantalla para la revisión visual de SuperPowers (capture.js)
@@ -403,6 +407,8 @@ if (!app.requestSingleInstanceLock()) {
       extraFor: (tabId) => Boolean(superpowers && superpowers.on(tabId)), // SuperPowers incluye la revisión final
     });
     testcheck = createTestReminder({ tabs, log: appLog });
+    claims = createClaims({ tabs, log: appLog });
+    loops = createLoops({ tabs, log: appLog });
     superpowers = createSuperpowers({ tabs, log: appLog });
     powerStats = createPowerStats({ store });
     capture = createCapture({ electron: { BrowserWindow, session }, dir: capturesDir, log: appLog });
@@ -487,6 +493,8 @@ if (!app.requestSingleInstanceLock()) {
         review.turnStarted(tabId, event.prompt, event.request);
         testcheck.turnStarted(tabId, event.prompt);
         superpowers.turnStarted(tabId, event.prompt, event.request);
+        claims.turnStarted(tabId);
+        loops.turnStarted(tabId);
       }
       if (event.event === 'PostToolUse') {
         review.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
@@ -506,6 +514,14 @@ if (!app.requestSingleInstanceLock()) {
         testcheck.toolUsed(tabId, event.toolName, event.toolInput, {
           cwd: event.cwd, failed: event.event === 'PostToolUseFailure', background: event.background, shell: event.shell, toolUseId: event.toolUseId,
         });
+        // La misma orden fallando una y otra vez: al tercer fallo seguido, que pare (se le dice al contestar).
+        // (Solo un cambio de código vuelve a contar: una nota o el README entre intentos, no.)
+        if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && typeof event.toolInput.file === 'string' && isCode(event.toolInput.file)) loops.edited(tabId);
+        event.loopAsk = loops.used(tabId, {
+          toolName: event.toolName, toolUseId: event.toolUseId, cwd: event.cwd, agentId: event.narr && event.narr.agentId,
+          command: event.shell && event.shell.command ? event.shell.command : event.toolInput && event.toolInput.command,
+          failed: event.event === 'PostToolUseFailure', interrupted: Boolean((event.shell && event.shell.interrupted) || (event.narr && event.narr.interrupted)),
+        });
       }
       delete event.shell; // la orden entera y su salida no van al registro ni a la interfaz
       // Al pararse: primero, las pruebas (que las pase si cambió código sin pasarlas, o que
@@ -520,15 +536,23 @@ if (!app.requestSingleInstanceLock()) {
         if (event.superAsk) review.startEarly(tabId);
         // Tras la pasada final (que ya pide las pruebas), no se le vuelve a pedir pasarlas.
         event.testsAsk = !event.superAsk && !(tabs.get(tabId) || {}).superAsked && testcheck.willAsk(tabId);
-        event.reviewing = !event.superAsk && !event.testsAsk && review.willReview(tabId, event);
-        event.testsFailing = event.superAsk || event.testsAsk ? null : testcheck.failing(tabId);
+        // Lo que dice de las pruebas, contrastado con lo visto: si las da por buenas y fallaron, se
+        // le retiene una vez (como al recordatorio, y Codex revisa en el siguiente Stop); si no
+        // cuadra de otra forma, solo un aviso en el panel.
+        event.testFacts = testcheck.facts(tabId); // también para el panel (el contraste a fondo de SuperPowers)
+        const said = event.superAsk || event.testsAsk ? null : claims.atStop(tabId, event.narr && event.narr.last, event.testFacts);
+        event.claimAsk = Boolean(said && said.ask);
+        event.claimWarn = said && said.warn ? said.warn : null;
+        const held = event.superAsk || event.testsAsk || event.claimAsk; // ClaudHome le pide algo más: sigue
+        event.reviewing = !held && review.willReview(tabId, event);
+        event.testsFailing = held ? null : testcheck.failing(tabId);
         // El resumen de la pasada (panel «Actividad»): cuando ya no queda nada que pedirle.
-        if (!event.superAsk && !event.testsAsk) {
+        if (!held) {
           const verdict = testcheck.verdict(tabId);
           // Para medir lo que aporta SuperPowers: cada tarea que ha cambiado algo, con o sin él,
           // al terminar de verdad (si Codex va a revisar, al saber lo que dice).
           if (!event.reviewing) measureTurn(tabId);
-          const pass = superpowers.summary(tabId, { tests: verdict, codex: event.reviewing });
+          const pass = superpowers.summary(tabId, { tests: verdict, codex: event.reviewing, facts: testcheck.facts(tabId) });
           if (pass) {
             event.superPass = pass;
             ideas.turnDone(tabId, (tabs.get(tabId) || {}).spRequest || '');
@@ -637,9 +661,12 @@ if (!app.requestSingleInstanceLock()) {
       // Al pararse Claude: la revisión de Codex, si toca.
       if (eventName === 'Stop') {
         if (isClosing(tabId)) return null;
-        if (event.superAsk) return superpowers.answer(tabId);
-        return event.testsAsk ? testcheck.answer(tabId) : review.onStop(tabId, event, signal);
+        if (event.superAsk) return superpowers.answer(tabId, testcheck.facts(tabId));
+        if (event.testsAsk) return testcheck.answer(tabId);
+        return event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal);
       }
+      // La tercera vez seguida que falla la misma orden: que pare y piense (loops.js).
+      if (eventName === 'PostToolUseFailure') return event && event.loopAsk ? loops.answer(tabId) : null;
       // Al presentar un plan: la crítica de Codex, si toca.
       if (eventName === 'PlanReview') return review.onPlan(tabId, event, signal);
       if (eventName === 'ContextUpdate') {
@@ -680,6 +707,9 @@ if (!app.requestSingleInstanceLock()) {
       // SuperPowers: cómo trabajar (habilidades, agentes, pasada final), si la sesión no lo sabe.
       const powers = event && event.agentReport ? null : superpowers.note(tabId, event);
       if (powers) parts.push(powers);
+      // SuperPowers y una petición que parece un fallo: reproducirlo antes de arreglarlo.
+      const bug = event && event.agentReport ? null : superpowers.bugHint(tabId);
+      if (bug) parts.push(bug);
       const optimize = optimizer.consume(tabId, event && event.prompt);
       if (optimize) { parts.push(optimize); optimizeHints.optimized(tabId); }
       return parts.length ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } } : null;
