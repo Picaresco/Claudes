@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.35.2 — 2026-12-01
+- Entre las sesiones y el modelo, la barra inferior muestra la CPU y la memoria de todo tu equipo en los últimos 2 minutos, con una barrita por cada toma de 20 segundos. El número de la CPU es la media, para que no avise un pico suelto; el de la memoria, la última toma. Pasan a ámbar desde el 80 % y a rojo con «⚠» desde el 90 %. Al pasar el ratón, o al llegar con el tabulador, sale el detalle. Si la ventana es estrecha, quedan solo los números o, si no hay sitio, nada; para hacerles hueco, pueden ocultarse el esfuerzo del modelo o las fechas de renovación, que siguen al pasar el ratón.
+- Arreglado: al cambiar el nombre de la pestaña elegida, no se veía lo que escribías.
+- Arreglado: los atajos de ClaudHome (F2, Ctrl+Tab, Ctrl+1…9, Ctrl+Mayús+T…) no funcionaban mientras escribías en la terminal y algunos hacían otra cosa. Ctrl+3 enviaba un Esc, que puede interrumpir a Claude, y Ctrl+Mayús+Tab llegaba como Mayús+Tab, que cambia su modo de permisos. Ahora hacen lo suyo; los de Claude Code, como Ctrl+T, Ctrl+R y Ctrl+O, le siguen llegando.
+
 ## 0.35.1 — 2026-12-01
 - ClaudHome se abre más rápido: en las pruebas, alrededor de un 25 % menos de tiempo.
 - Al abrirse, contar los tokens de tus conversaciones gasta menos de la mitad de procesador, sobre todo si tienes muchas. El recuento es el mismo.
