@@ -4,6 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.35.1 — 2026-12-01
+- ClaudHome se abre más rápido: en las pruebas, alrededor de un 25 % menos de tiempo.
+- Al abrirse, contar los tokens de tus conversaciones gasta menos de la mitad de procesador, sobre todo si tienes muchas. El recuento es el mismo.
+- La descarga ocupa unos 4 MB menos: ya no lleva archivos que la app no usa.
+- Arreglado: si Claude Code o Codex están en una carpeta con tildes o eñes en el nombre (por ejemplo, la de un usuario que se llama «José»), ClaudHome ya los encuentra. Antes podía decir que no estaban instalados.
+
 ## 0.35.0 — 2026-12-01
 - El botón «Contexto» ahora es una carpeta del color de la pestaña. Asoma una hoja por cada tipo de lo que recibe Claude (cuatro como mucho) y el número dice cuántos elementos son. Si está vacío o todo desactivado, se ve gris hasta que abres el panel.
 - En el botón «Contexto» aparece «!» si hay algo activado que Claude quizá no pueda leer, por ejemplo, un archivo que se ha movido o borrado; en el panel está señalado cuál es. Se revisa al cambiar de pestaña o la lista, y al volver a ClaudHome. Al pasar el ratón por el botón, dice qué hay dentro.
