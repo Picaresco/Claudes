@@ -15,6 +15,8 @@
   --accent: #6AA5F8; /* azul de la app: actualizar */
   --claude: #E08A68; /* gasto de Claude (barra inferior) */
   --codex: #6FC3A8;  /* gasto de Codex (barra inferior) */
+  --cpu: #5B97EE;    /* CPU del equipo (barra inferior)… */
+  --memory: #B8508F; /* …y su memoria; se distinguen también con daltonismo */
   --ink: #12151A; /* texto y detalles oscuros encima de un color */
   --wf-key: #5FC8D6; /* en el mapa del Workflow: credenciales */
   --wf-back: #9AA7FF; /* …lo que corre en segundo plano */
@@ -543,19 +545,48 @@ body.dragging #workspace * { pointer-events: none; }
 .sb-left, .sb-right { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .sb-item { display: flex; align-items: center; gap: 6px; }
 /* La barra se compacta por pasos hasta caber en una línea (fitStatusbar, en render.js):
-   1 sin la pista de atajos · 2 fechas abreviadas · 3 sin tokens · 4 sin fechas ·
-   5 sin recuento ni barritas, sin saltos de línea y recortando la parte izquierda. */
+   1 sin la pista de atajos · 2 fechas abreviadas · 3 sin el esfuerzo del modelo · 4 CPU y memoria,
+   solo los números · 5 sin fechas · 6 sin CPU ni memoria, recuento ni barras del gasto, sin saltos
+   de línea y recortando la parte izquierda. */
 .sb-short { display: none; }
-#statusbar[data-compact="1"] #sb-hint, #statusbar[data-compact="2"] #sb-hint, #statusbar[data-compact="3"] #sb-hint, #statusbar[data-compact="4"] #sb-hint, #statusbar[data-compact="5"] #sb-hint { display: none; }
-#statusbar[data-compact="2"] .sb-long, #statusbar[data-compact="3"] .sb-long, #statusbar[data-compact="4"] .sb-long, #statusbar[data-compact="5"] .sb-long { display: none; }
-#statusbar[data-compact="2"] .sb-short, #statusbar[data-compact="3"] .sb-short { display: inline; }
-#statusbar[data-compact="3"] .sb-extra, #statusbar[data-compact="4"] .sb-extra, #statusbar[data-compact="5"] .sb-extra { display: none; }
-#statusbar[data-compact="5"] { flex-wrap: nowrap; overflow: hidden; }
-#statusbar[data-compact="5"] .sb-left, #statusbar[data-compact="5"] .sb-right { flex-wrap: nowrap; white-space: nowrap; }
-#statusbar[data-compact="5"] .sb-left { flex: 0 1 auto; min-width: 0; overflow: hidden; }
-#statusbar[data-compact="5"] .sb-right { flex: none; }
-#statusbar[data-compact="5"] .sb-left > *, #statusbar[data-compact="5"] .sb-right > * { flex: none; }
-#statusbar[data-compact="5"] #sb-count, #statusbar[data-compact="5"] .sb-meter { display: none; }
+#statusbar:is([data-compact="1"], [data-compact="2"], [data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) #sb-hint { display: none; }
+#statusbar:is([data-compact="2"], [data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .sb-long { display: none; }
+#statusbar:is([data-compact="2"], [data-compact="3"], [data-compact="4"]) .sb-short { display: inline; }
+#statusbar:is([data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .sb-extra { display: none; }
+#statusbar:is([data-compact="4"], [data-compact="5"]) .sys-bars { display: none; }
+#statusbar[data-compact="6"] { flex-wrap: nowrap; overflow: hidden; }
+#statusbar[data-compact="6"] .sb-left, #statusbar[data-compact="6"] .sb-right { flex-wrap: nowrap; white-space: nowrap; }
+#statusbar[data-compact="6"] .sb-left { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+#statusbar[data-compact="6"] .sb-right { flex: none; }
+#statusbar[data-compact="6"] .sb-left > *, #statusbar[data-compact="6"] .sb-right > * { flex: none; }
+#statusbar[data-compact="6"] :is(#sb-system, #sb-count, .sb-meter) { display: none; }
+/* CPU y memoria del equipo (ui/system.js). El ancho es fijo: al cambiar los números no se mueve nada. */
+.sb-system { flex: none; font-size: 11px; line-height: 12px; white-space: nowrap; }
+.sb-system:focus-visible { outline-offset: 1px; } /* por fuera, sin pisar el texto */
+.sys-row { display: flex; align-items: center; gap: 6px; height: 12px; }
+.sys-name { width: 46px; }
+.sys-bars { flex: none; width: 46px; height: 10px; }
+.sys-track { fill: var(--line); }
+.sys-fill { fill: var(--sys); }
+[data-what="cpu"] { --sys: var(--cpu); }
+[data-what="memory"] { --sys: var(--memory); }
+.sys-pct { width: 46px; color: var(--txt); font-weight: 600; }
+.sys-pct[data-level="mid"] { color: var(--warn); }
+.sys-pct[data-level="high"] { color: var(--alert); }
+/* Su detalle, encima (por debajo de los avisos: #toast, 40). */
+.sys-card { position: fixed; z-index: 38; display: flex; flex-direction: column; gap: 12px; width: 340px; padding: 14px 16px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55); font-size: 12px; color: var(--dim); pointer-events: none; }
+.sys-card strong { font-weight: 600; color: var(--txt); }
+.sys-head, .sys-axis { display: flex; align-items: baseline; justify-content: space-between; }
+.sys-head strong { font-size: 13px; }
+.sys-block { display: flex; flex-direction: column; gap: 4px; }
+.sys-title { display: flex; align-items: center; gap: 7px; }
+.sys-title i { width: 9px; height: 9px; border-radius: 3px; background: var(--sys); }
+.sys-title strong { flex: 1 1 0; }
+.sys-chart { width: 306px; height: 72px; overflow: visible; font-size: 11px; } /* visible: el «100 %» de la primera barra es más ancho que ella */
+.sys-lines { fill: none; stroke: var(--line2); }
+.sys-scale { fill: var(--dim); text-anchor: end; }
+.sys-labels { fill: var(--txt); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--bg2); stroke-width: 3px; }
+.sys-axis { width: 263px; font-size: 11px; }
 /* El modelo y el esfuerzo de la pestaña activa, junto al gasto (solo informa: se cambian en la
    tarjeta del proyecto, con el botón derecho sobre la pestaña). */
 .sb-model { display: flex; align-items: center; gap: 0; padding: 1px 8px; white-space: pre; color: var(--txt); font-size: 12px; font-weight: 500; }

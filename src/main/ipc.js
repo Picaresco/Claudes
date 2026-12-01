@@ -13,7 +13,7 @@ const { trackTitle } = require('./interrupted');
 function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-  sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, web,
+  sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
   previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
@@ -203,6 +203,8 @@ function registerIpc({
 
   // Límites de uso del plan (5 horas y semanal) y tokens gastados en cada periodo.
   ipcMain.handle('limits:get', () => (limits ? limits.snapshot() : null));
+  // CPU y memoria del equipo en los últimos 2 minutos.
+  ipcMain.handle('system:get', () => (systemUsage ? systemUsage.snapshot() : null));
 
   ipcMain.on('status:summary', (_e, value) => {
     wm.setBusy(value && value.working);

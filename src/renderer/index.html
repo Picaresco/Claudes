@@ -228,6 +228,12 @@
     <span id="sb-sleeping" class="sb-item" hidden></span>
   </div>
   <div class="sb-right">
+    <!-- CPU y memoria de todo el equipo: 6 barritas, una por toma de 20 segundos, y su
+         número (ui/system.js). Con el ratón o el tabulador sale el detalle, #sys-card. -->
+    <div id="sb-system" class="sb-system" role="img" tabindex="0">
+      <div class="sys-row" data-what="cpu"><span class="sys-name">CPU</span><svg class="sys-bars" viewBox="0 0 46 10"><path class="sys-track"/><path class="sys-fill"/></svg><span class="sys-pct">—</span></div>
+      <div class="sys-row" data-what="memory"><span class="sys-name">Memoria</span><svg class="sys-bars" viewBox="0 0 46 10"><path class="sys-track"/><path class="sys-fill"/></svg><span class="sys-pct">—</span></div>
+    </div>
     <!-- El modelo y el esfuerzo de la pestaña activa (de su línea de estado). Solo informa: se
          cambian en la tarjeta del proyecto (botón derecho sobre la pestaña, ui/tabcard.js). -->
     <span id="sb-model" class="sb-item sb-model" hidden></span>
@@ -250,6 +256,19 @@
 
 <div id="toast" role="status" hidden></div>
 <div id="preview" class="preview" aria-hidden="true" hidden></div>
+<div id="sys-card" class="sys-card" aria-hidden="true" hidden>
+  <div class="sys-head"><strong>Este equipo</strong><span>Últimos 2 minutos</span></div>
+  <div class="sys-block" data-what="cpu">
+    <div class="sys-title"><i></i><strong>CPU</strong><span class="sys-sum"></span></div>
+    <svg class="sys-chart" viewBox="0 0 306 72"><path class="sys-lines" d="M0 15.5H263M0 71.5H263"/><text class="sys-scale" x="306" y="19">100 %</text><path class="sys-fill"/><g class="sys-labels"></g></svg>
+  </div>
+  <div class="sys-block" data-what="memory">
+    <div class="sys-title"><i></i><strong>Memoria</strong><span class="sys-sum"></span></div>
+    <svg class="sys-chart" viewBox="0 0 306 72"><path class="sys-lines" d="M0 15.5H263M0 71.5H263"/><text class="sys-scale" x="306" y="19">100 %</text><path class="sys-fill"/><g class="sys-labels"></g></svg>
+    <div class="sys-axis"><span>hace 2 min</span><span>ahora</span></div>
+  </div>
+  <p id="sys-how"></p>
+</div>
 
 <dialog id="dlg-new" aria-labelledby="dlg-new-title">
   <form id="form-new" method="dialog" novalidate>

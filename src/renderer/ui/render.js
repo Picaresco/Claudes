@@ -181,11 +181,12 @@ export function renderHeads() {
 
 // La barra inferior, en una sola línea: si no cabe todo, se compacta por pasos (estilos de
 // #statusbar[data-compact]) hasta que cabe: 1 sin la pista de atajos · 2 con las fechas
-// abreviadas · 3 (sin uso desde que los tokens solo están en el texto emergente) · 4 sin las fechas · 5 sin el recuento de sesiones ni las
-// barritas, y en una línea pase lo que pase: si aun así no cabe, la parte izquierda se
-// recorta (su texto entero queda en el texto emergente). Al haber sitio, vuelve a mostrarlo todo.
+// abreviadas · 3 sin el esfuerzo del modelo · 4 de la CPU y la memoria, solo los números · 5 sin las
+// fechas · 6 sin la CPU ni la memoria, el recuento de sesiones ni las barras del gasto, y en una
+// línea pase lo que pase: si aun así no cabe, la parte izquierda se recorta (su texto entero queda
+// en el texto emergente). Al haber sitio, vuelve a mostrarlo todo.
 const ONE_LINE = 40; // px: más alto que esto es que ha saltado a otra línea
-const MAX_COMPACT = 5;
+const MAX_COMPACT = 6;
 let lastFit = '';
 export function fitStatusbar() {
   const bar = $('#statusbar');

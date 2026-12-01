@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('api', {
   // Límites de uso del plan: { five_hour, seven_day }, cada uno { pct, resetsAt, expired, tokens }.
   limitsGet: () => ipcRenderer.invoke('limits:get'),
   onLimits: on('limits:update'),
+  // CPU y memoria del equipo: { cpu, memory }, cada una con sus últimas tomas en %, la más nueva al final.
+  systemGet: () => ipcRenderer.invoke('system:get'),
+  onSystem: on('system:update'),
   onNotifyClick: on('notify:click'),
   notify: (options) => ipcRenderer.send('notify', options),
   setSummary: (summary) => ipcRenderer.send('status:summary', summary),

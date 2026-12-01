@@ -4,7 +4,7 @@
 // respuestas y los plugins (style.js), el registro de depuración (applog.js), lo que se
 // sabe de cada pestaña (tabs.js), lo que se sabe de Codex (codex-state.js) y los canales
 // con la interfaz (ipc.js).
-const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const pty = require('node-pty');
@@ -21,6 +21,7 @@ const { createReader, shrinkWith, windowsPdf } = require('./context-read');
 const { createWeb } = require('./web-page');
 const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
+const { SystemUsage } = require('./system-usage');
 const { Growth, EDIT_TOOLS } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
 const { ensureRepo } = require('./git-init');
@@ -71,6 +72,7 @@ let contexts = null; // contexto del proyecto de cada pestaña (context.js)
 let stopCards = () => {}; // corta lo que esté preparando las fichas del contexto
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
+let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
@@ -599,6 +601,7 @@ if (!app.requestSingleInstanceLock()) {
     // Límites de uso del plan: llegan con los mismos datos, en cualquier pestaña. También
     // se cuentan los tokens de la conversación de cada pestaña.
     limits = new Limits({ store, send, log: appLog, openSessions: () => tabs.sessions() });
+    systemUsage = new SystemUsage({ send });
     hookServer.onStatus = (tabId, data) => {
       limits.fromStatus(data);
       limits.refreshSoon();
@@ -754,10 +757,12 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-      sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, web,
+      sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
       previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
     });
     limits.start();
+    systemUsage.start();
+    powerMonitor.on('resume', () => systemUsage.restart()); // tras una suspensión, de cero
     await wm.create();
   };
   app.whenReady().then(() => boot(start, { app, dialog, logsDir }));
@@ -773,6 +778,7 @@ if (!app.requestSingleInstanceLock()) {
     if (workflow) workflow.stop(); // un mapa a medias no sigue tras cerrar
     if (hookServer) hookServer.stop();
     if (limits) limits.stop();
+    if (systemUsage) systemUsage.stop();
     // Con una versión nueva lista, se instala ahora que Claudes se cierra.
     const attempt = updater ? updater.installOnQuit() : null;
     if (attempt && store) store.set('updateAttempt', attempt);

@@ -5,6 +5,7 @@ import { wireSuperpowers, setSuperpowers } from './ui/superpowers.js';
 import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
+import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
 import { EFFORT_LEVELS } from './ui/constants.js';
 import { renderCodex, codexInfo } from './ui/codex.js';
@@ -140,6 +141,8 @@ async function init() {
       showIgnite: () => ignite(),
       // Enseña en «Actividad» lo que se le dé (p. ej. la tarjeta de la pasada final de SuperPowers).
       showActivity: (snap) => setActivity(S.activeId, snap),
+      // Pinta estas tomas de CPU y memoria en la barra inferior: { cpu: [%…], memory: [%…] }.
+      showSystem: (snap) => renderSystem(snap),
       // Enseña una idea para el proyecto de SuperPowers en la pestaña activa.
       showIdea: (card) => setIdea(S.activeId, card),
       // Pone una pestaña en un estado, para ver cómo se pinta.
@@ -192,6 +195,7 @@ async function init() {
   wireSuperpowers();
   wireIdeas();
   wireZoom();
+  wireSystem();
   wireTabCard();
   wireTabs();
   wireDialog();
@@ -227,6 +231,8 @@ async function init() {
   api.limitsGet().then((snap) => { if (!limitsArrived) takeLimits(snap); }).catch(() => { /* sin límites */ });
   // «hoy a las 21:00» pasa a ser «ayer…» con el cambio de día.
   setInterval(renderPlanLimits, 60 * 1000);
+  api.onSystem(renderSystem);
+  api.systemGet().then(renderSystem).catch(() => { /* sin CPU ni memoria hasta la próxima toma */ });
   api.onNotifyClick((tabId) => { if (byId(tabId)) activate(tabId); });
   api.onOptimizeHint(setOptimizeHint);
   api.onCodexChanged((codexState) => {
