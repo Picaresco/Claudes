@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.36.0 — 2026-12-01
+- El plan ya no sale dos veces. Se sigue viendo en el panel «Actividad», pero en la conversación no se despliega la lista de tareas de Claude Code, así que queda más sitio. Mientras Claude trabaja, ahí solo se ven la tarea en curso y la siguiente. Con Ctrl+T abres la lista y, si la cierras, ya no se vuelve a abrir sola. Si al actualizar retomas una conversación con tareas a medias y sale abierta, ciérrala una vez con Ctrl+T.
+- Si cierras ClaudHome a mitad de un plan, el panel «Actividad» lo recupera al retomar la conversación. Antes salía vacío.
+
 ## 0.35.2 — 2026-12-01
 - Entre las sesiones y el modelo, la barra inferior muestra la CPU y la memoria de todo tu equipo en los últimos 2 minutos, con una barrita por cada toma de 20 segundos. El número de la CPU es la media, para que no avise un pico suelto; el de la memoria, la última toma. Pasan a ámbar desde el 80 % y a rojo con «⚠» desde el 90 %. Al pasar el ratón, o al llegar con el tabulador, sale el detalle. Si la ventana es estrecha, quedan solo los números o, si no hay sitio, nada; para hacerles hueco, pueden ocultarse el esfuerzo del modelo o las fechas de renovación, que siguen al pasar el ratón.
 - Arreglado: al cambiar el nombre de la pestaña elegida, no se veía lo que escribías.
