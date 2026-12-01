@@ -5,9 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const {
-  createNarrator, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence,
+  createNarrator, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, seenFile,
 } = require('../src/main/narrator');
-const { narration, HookServer } = require('../src/main/hooks');
+const { narration, HookServer, patchCounts, testCounts } = require('../src/main/hooks');
 const { tempDir } = require('./helpers');
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -119,6 +119,47 @@ function setup(t, { enabled = true, reply = null } = {}) {
   return { dir, narrator, sent, asked, logs, last, ev };
 }
 
+test('solo las imágenes de este equipo tienen miniatura (nada de documentos, red ni flujos)', (t) => {
+  const dir = tempDir(t);
+  for (const f of ['foto.png', 'captura.JPG', 'informe.pdf', 'carta.docx']) fs.writeFileSync(path.join(dir, f), 'x');
+  const ctx = { folder: dir, cwd: dir };
+  assert.equal(seenFile('foto.png', ctx), path.join(dir, 'foto.png'));
+  assert.equal(seenFile(path.join(dir, 'captura.JPG'), ctx), path.join(dir, 'captura.JPG'));
+  assert.equal(seenFile('informe.pdf', ctx), null);
+  assert.equal(seenFile('carta.docx', ctx), null);
+  assert.equal(seenFile('no-existe.png', ctx), null);
+  assert.equal(seenFile('\\\\servidor\\share\\foto.png', { ...ctx, exists: () => true }), null);
+  assert.equal(seenFile('//servidor/share/foto.png', { ...ctx, exists: () => true }), null);
+  assert.equal(seenFile(`${path.join(dir, 'foto.png')}:oculto.png`, { ...ctx, exists: () => true }), null);
+  assert.equal(seenFile('', ctx), null);
+  assert.equal(seenFile(null, ctx), null);
+});
+
+test('la imagen que mira Claude sale en su propia línea con miniatura, una vez por tarea', (t) => {
+  const { dir, last, ev, narrator } = setup(t, { enabled: false });
+  for (const f of ['pantalla.png', 'informe.pdf']) fs.writeFileSync(path.join(dir, f), 'x');
+  const seenLines = () => last().entries.filter((e) => e.src === 'seen');
+  ev('UserPromptSubmit', { request: 'Mira la captura' });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r1', narr: { input: { file: 'pantalla.png' } } });
+  assert.equal(seenLines().length, 0); // aún no la ha leído
+  ev('PostToolUse', { toolName: 'Read', toolUseId: 'r1' }); // sin ruta en el aviso: la de su mismo paso
+  assert.deepEqual(seenLines().map((e) => [e.text, e.link.target, e.pending]), [['pantalla.png', path.join(dir, 'pantalla.png'), false]]);
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r2', narr: { input: { file: 'pantalla.png' } } });
+  ev('PostToolUse', { toolName: 'Read', toolUseId: 'r2', narr: { input: { file: 'pantalla.png' } } });
+  assert.equal(seenLines().length, 1); // la misma imagen en la misma tarea, una vez
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r3', narr: { input: { file: 'informe.pdf' } } });
+  ev('PostToolUse', { toolName: 'Read', toolUseId: 'r3', narr: { input: { file: 'informe.pdf' } } });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r4', narr: { input: { file: 'pantalla.png' } } });
+  ev('PostToolUseFailure', { toolName: 'Read', toolUseId: 'r4', narr: { error: 'no' } });
+  assert.equal(seenLines().length, 1); // ni documentos ni lecturas fallidas
+  // Otra tarea: la vuelve a enseñar. Y las capturas de pantalla de la app, también.
+  ev('UserPromptSubmit', { request: 'Otra vez' });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r5', narr: { input: { file: 'pantalla.png' } } });
+  ev('PostToolUse', { toolName: 'Read', toolUseId: 'r5', narr: { input: { file: 'pantalla.png' } } });
+  narrator.captured('t1', [path.join(dir, 'shot-390.png'), 'relativa.png']);
+  assert.deepEqual(seenLines().map((e) => e.text), ['pantalla.png', 'pantalla.png', 'Captura de pantalla: shot-390.png']);
+});
+
 test('si el usuario para a Claude, el panel lo dice y deja de trabajar', (t) => {
   const { last, ev, narrator } = setup(t);
   narrator.event('t1', { event: 'Interrupted' }); // sin nada en marcha, no dice nada
@@ -219,7 +260,7 @@ test('lo que escribe Claude va delante de la herramienta que lo sigue, y su resp
   assert.equal(all.match(/Todo correcto/g).length, 1); // solo en el final
 });
 
-test('los pasos de un agente llevan su nombre y, mientras trabaja, se le espera', async (t) => {
+test('los pasos de un agente se pliegan en el paso que lo lanzó y, mientras trabaja, se le espera', async (t) => {
   const { dir, last, ev, asked } = setup(t);
   ev('PreToolUse', { toolName: 'Agent', toolUseId: 'ag', narr: { input: { agent: 'Explore', task: 'Buscar el IVA' } } });
   ev('SubagentStart', { narr: { agentId: 'a1', agentType: 'Explore' } });
@@ -227,14 +268,101 @@ test('los pasos de un agente llevan su nombre y, mientras trabaja, se le espera'
   assert.equal(last().now.text, 'Agente «Explore»: buscando «IVA»');
   ev('PostToolUse', { toolName: 'Grep', toolUseId: 'g1', narr: { agentId: 'a1', agentType: 'Explore' } });
   assert.equal(last().now.text, 'Esperando al agente «Buscar el IVA»');
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r1', narr: { input: { file: 'x.js' }, agentId: 'a1', agentType: 'Explore' } });
+  ev('PostToolUseFailure', { toolName: 'Read', toolUseId: 'r1', narr: { agentId: 'a1', agentType: 'Explore', error: 'no existe' } });
+  // Sin líneas sueltas del agente: su trabajo va dentro de la línea que lo lanzó.
+  assert.equal(last().entries.filter((e) => /Buscando|x\.js/.test(e.text)).length, 0);
+  const host = () => last().entries.find((e) => e.facts && e.facts.agents);
+  assert.equal(host().text, 'Llamando a un agente «Explore»: Buscar el IVA');
+  assert.deepEqual([host().facts.agents[0].count, host().facts.agents[0].fails, host().facts.agents[0].sub], [2, 1, ['Buscando «IVA»', 'Leyendo x.js', 'No ha salido: leyendo x.js']]);
   ev('SubagentStop', { narr: { agentId: 'a1', agentType: 'Explore', last: 'El IVA está en calc.js' } });
+  assert.ok(host().facts.agents[0].endedAt);
   await waitFor(() => asked.length >= 1);
   await wait(60);
-  assert.match(asked.join('\n'), /\[un agente «Explore» que trabaja para Claude\] Busca el texto «IVA»/);
-  assert.match(asked.join('\n'), /El agente «Explore» termina y le cuenta a Claude: «El IVA está en calc\.js»/);
+  const all = asked.join('\n');
+  assert.doesNotMatch(all, /Busca el texto «IVA»/); // a Haiku, solo que empieza y lo que informa
+  assert.match(all, /El agente «Explore» termina y le cuenta a Claude: «El IVA está en calc\.js»/);
+  await waitFor(() => last().entries.some((e) => e.src === 'haiku'));
+  assert.equal(host().src, 'haiku'); // la línea de Haiku hereda el agente
   ev('PostToolUse', { toolName: 'Agent', toolUseId: 'ag' });
   assert.equal(last().now.text, 'Pensando…');
   assert.ok(dir);
+});
+
+test('dos agentes del mismo tipo a la vez: cada uno con su paso, aunque acaben en la siguiente tarea', (t) => {
+  const { last, ev } = setup(t, { enabled: false });
+  ev('UserPromptSubmit', { request: 'Busca en dos sitios' });
+  ev('PreToolUse', { toolName: 'Agent', toolUseId: 'ag1', narr: { input: { agent: 'Explore', task: 'Buscar en src' } } });
+  ev('PreToolUse', { toolName: 'Agent', toolUseId: 'ag2', narr: { input: { agent: 'Explore', task: 'Buscar en test' } } });
+  ev('PreToolUse', { toolName: 'Grep', toolUseId: 'g1', narr: { input: { pattern: 'uno' }, agentId: 'a1', agentType: 'Explore' } });
+  ev('PreToolUse', { toolName: 'Grep', toolUseId: 'g2', narr: { input: { pattern: 'dos' }, agentId: 'a2', agentType: 'Explore' } });
+  ev('Stop', { narr: { last: 'Los agentes siguen.' } });
+  ev('UserPromptSubmit', { request: 'Otra cosa' });
+  ev('PreToolUse', { toolName: 'Grep', toolUseId: 'g3', narr: { input: { pattern: 'tres' }, agentId: 'a2', agentType: 'Explore' } });
+  const hosts = last().entries.filter((e) => e.facts && e.facts.agents);
+  assert.deepEqual(hosts.map((e) => [e.text.replace(/^.*: /, ''), e.turn, e.facts.agents[0].sub.length]), [['Buscar en src', 1, 1], ['Buscar en test', 1, 2]]);
+  assert.equal(last().tasks.find((x) => x.id === 1).agents, 2);
+});
+
+test('cada tarea guarda lo hecho: líneas cambiadas, pruebas, imágenes y cuánto ha durado', (t) => {
+  const { dir, last, ev, narrator } = setup(t, { enabled: false });
+  fs.writeFileSync(path.join(dir, 'foto.png'), 'x');
+  ev('UserPromptSubmit', { request: 'Arregla el IVA' });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r1', narr: { input: { file: 'calc.js' } } });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r2', narr: { input: { file: 'iva.js' } } });
+  ev('PreToolUse', { toolName: 'Edit', toolUseId: 'e1', narr: { input: { file: path.join(dir, 'iva.js') } } });
+  ev('PostToolUse', { toolName: 'Edit', toolUseId: 'e1', narr: { input: { file: path.join(dir, 'iva.js') }, diff: { add: 4, del: 2 } } });
+  ev('PreToolUse', { toolName: 'Edit', toolUseId: 'e2', narr: { input: { file: path.join(dir, 'iva.js') } } });
+  ev('PostToolUse', { toolName: 'Edit', toolUseId: 'e2', narr: { input: { file: path.join(dir, 'iva.js') }, diff: { add: 1, del: 0 } } });
+  ev('PreToolUse', { toolName: 'Edit', toolUseId: 'e3', narr: { input: { file: path.join(dir, 'otro.js') } } });
+  ev('PostToolUseFailure', { toolName: 'Edit', toolUseId: 'e3', narr: { error: 'no' } }); // fallido: no suma
+  ev('PreToolUse', { toolName: 'Bash', toolUseId: 'b1', narr: { input: { command: 'npm test' } } });
+  ev('PostToolUseFailure', { toolName: 'Bash', toolUseId: 'b1', narr: { error: 'Exit code 1', tests: { pass: 23, fail: 1 } } });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'r3', narr: { input: { file: 'foto.png' } } });
+  ev('PostToolUse', { toolName: 'Read', toolUseId: 'r3', narr: { input: { file: 'foto.png' } } });
+  narrator.captured('t1', [path.join(dir, 'shot.png')]);
+  const reads = last().entries.find((e) => e.kind === 'read' && e.facts && e.facts.files);
+  assert.deepEqual(reads.facts.files, ['calc.js', 'iva.js']);
+  const edit = last().entries.find((e) => e.kind === 'edit' && e.facts && e.facts.diffs);
+  assert.deepEqual(edit.facts.diffs, [{ name: 'iva.js', add: 4, del: 2 }]);
+  assert.deepEqual(last().entries.find((e) => e.kind === 'tests').facts.tests, { pass: 23, fail: 1 });
+  let task = last().tasks.find((x) => x.id === 1);
+  assert.deepEqual([task.state, task.endedAt, task.files, task.tests.fail, task.images, task.captures], ['running', null, [{ name: 'iva.js', add: 5, del: 2 }], 1, 1, 1]);
+  ev('Stop', { narr: { last: 'Hecho.' } });
+  task = last().tasks.find((x) => x.id === 1);
+  assert.equal(task.state, 'done');
+  assert.ok(task.endedAt >= task.startedAt);
+  // Si el usuario lo para, el reloj se queda parado.
+  ev('UserPromptSubmit', { request: 'Otra' });
+  narrator.event('t1', { event: 'Interrupted' });
+  assert.equal(last().tasks.find((x) => x.id === 2).state, 'stopped');
+  assert.ok(last().entries.every((e) => typeof e.turn === 'number'));
+});
+
+test('las líneas de Haiku heredan los datos de las grises y el resultado que llega después', async (t) => {
+  const { dir, last, ev } = setup(t, { reply: () => answer([{ tipo: 'pruebas', texto: 'Paso las pruebas del IVA' }]) });
+  ev('UserPromptSubmit', { request: 'Prueba' });
+  ev('PreToolUse', { toolName: 'Bash', toolUseId: 'b1', narr: { input: { command: 'npm test' } } });
+  await waitFor(() => last().entries.some((e) => e.src === 'haiku'));
+  ev('PostToolUse', { toolName: 'Bash', toolUseId: 'b1', narr: { tests: { pass: 24, fail: 0 } } });
+  assert.deepEqual(last().entries.find((e) => e.src === 'haiku').facts.tests, { pass: 24, fail: 0 });
+  assert.ok(dir);
+});
+
+test('del aviso salen las líneas cambiadas (del parche) y las pruebas (del resumen)', () => {
+  assert.deepEqual(patchCounts({ structuredPatch: [{ lines: [' a', '-b', '+c', '+d'] }, { lines: ['-x'] }] }), { add: 2, del: 2 });
+  assert.deepEqual(patchCounts({ type: 'create', content: 'a\nb\nc', structuredPatch: [] }), { add: 3, del: 0 });
+  assert.equal(patchCounts({}), null);
+  assert.deepEqual(testCounts('...\nℹ tests 636\nℹ pass 635\nℹ fail 1\n'), { pass: 635, fail: 1 });
+  assert.deepEqual(testCounts('Test Suites: 1 failed, 3 passed, 4 total\nTests:       2 failed, 30 passed, 32 total'), { pass: 30, fail: 2 });
+  assert.deepEqual(testCounts(' Test Files  4 passed (4)\n      Tests  12 passed (12)'), { pass: 12, fail: 0 });
+  assert.deepEqual(testCounts('  23 passing (40ms)\n  1 failing\n'), { pass: 23, fail: 1 });
+  assert.deepEqual(testCounts('====== 1 failed, 20 passed in 1.2s ======'), { pass: 20, fail: 1 });
+  assert.deepEqual(testCounts('Failed!  - Failed:     1, Passed:    20, Skipped: 0'), { pass: 20, fail: 1 });
+  assert.equal(testCounts('Compilando… listo'), null);
+  const n = narration('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ℹ pass 3\nℹ fail 0\n' } });
+  assert.deepEqual(n.tests, { pass: 3, fail: 0 });
+  assert.deepEqual(narration('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'a.js' }, tool_response: { structuredPatch: [{ lines: ['+a'] }] } }).diff, { add: 1, del: 0 });
 });
 
 test('el aviso trae lo del panel: el agente, el registro, la respuesta final y el error', async (t) => {
@@ -243,7 +371,7 @@ test('el aviso trae lo del panel: el agente, el registro, la respuesta final y e
     transcript_path: 'C:\\x\\conv.jsonl', error: 'Exit code 1', is_interrupt: false,
   });
   assert.deepEqual(n, {
-    input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, error: 'Exit code 1', interrupted: false,
+    diff: null, tests: null, input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, error: 'Exit code 1', interrupted: false,
   });
   assert.equal(narration('Stop', { last_assistant_message: 'Hecho.' }).last, 'Hecho.');
   assert.equal(narration('PostToolUse', { error: 'x' }).error, null);

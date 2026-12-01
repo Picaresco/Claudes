@@ -257,6 +257,8 @@ src/main/          proceso principal, una pieza por archivo
   optimize-hint.js   cuándo conviene optimizar un proyecto (sin gastar nada)
   optimize-check.js  la segunda mirada de Haiku antes de recomendar
   narrator.js        panel «Actividad»: los pasos de Claude y lo que cuenta Haiku de ellos
+  narrator-steps.js  las palabras fijas de cada paso (herramientas, comandos, archivos)
+  narrator-facts.js  lo hecho en cada tarea y paso (cambios, pruebas) y los agentes plegados
   plan.js            el plan de la tarea al pie del panel «Actividad»
   project-card.js    tarjeta del proyecto: autocompactar y dirección en GitHub
   haiku.js           preguntas rápidas a Haiku a través de Claude Code

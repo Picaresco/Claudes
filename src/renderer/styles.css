@@ -474,17 +474,23 @@ body.dragging #workspace * { pointer-events: none; }
 .act-list { flex: 1 1 0; min-height: 0; overflow-y: auto; margin: 0; padding: 10px 12px 12px; list-style: none; user-select: text; }
 .act-empty { flex: 1 1 0; padding: 14px; font-size: 13px; color: var(--mute); }
 #act-list:not(:empty) + .act-empty { display: none; }
-.act-item { display: grid; grid-template-columns: 18px 1fr auto; column-gap: 8px; align-items: start; padding: 5px 0; color: var(--txt); }
-.act-ico { display: flex; padding-top: 2px; color: var(--dim); }
+.act-item { position: relative; display: grid; grid-template-columns: 20px 1fr auto; column-gap: 8px; align-items: start; padding: 5px 0; color: var(--txt); }
+/* Línea de tiempo: cada paso cuelga de un eje, con su icono en un círculo del color de su tipo. */
+.act-item:not(.act-pass):not([data-src="user"])::before { content: ''; position: absolute; left: 9.25px; top: 0; bottom: 0; width: 1.5px; background: var(--line); }
+.act-ico { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; background: var(--bg0); color: var(--dim); }
+.act-ico svg { width: 11px; height: 11px; stroke-width: 1.8; }
+.act-item[data-kind="read"] .act-ico, .act-item[data-kind="search"] .act-ico, .act-item[data-kind="web"] .act-ico { color: var(--focus); }
+.act-item[data-kind="edit"] .act-ico, .act-item[data-kind="write"] .act-ico { color: #C9A2F7; }
 .act-text { margin: 0; font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .act-time { font-size: 11px; color: var(--mute); padding-top: 2px; font-variant-numeric: tabular-nums; }
 /* Los pasos que Haiku aún no ha contado, al momento y en gris. */
 .act-item[data-pending="true"] { color: var(--mute); padding: 2px 0; }
 .act-item[data-pending="true"] .act-text { font-size: 12px; -webkit-line-clamp: 1; }
-.act-item[data-pending="true"] .act-ico { color: var(--line2); }
+.act-item[data-pending="true"] .act-ico { width: 14px; height: 14px; margin: 1px 3px; border-width: 1px; color: var(--line2); }
+.act-item[data-pending="true"] .act-ico svg { width: 8px; height: 8px; }
 .act-item[data-src="local"]:not([data-pending]) { color: var(--dim); }
 /* Lo que ha pedido el usuario: separa una tarea de otra. */
-.act-item[data-src="user"] { grid-template-columns: 18px auto 1fr auto; margin: 10px 0 4px; padding: 7px 8px; background: var(--bg2); border-radius: 8px; color: var(--dim); }
+.act-item[data-src="user"] { grid-template-columns: 20px auto 1fr auto; margin: 10px 0 4px; padding: 7px 8px; background: var(--bg2); border-radius: 8px; color: var(--dim); }
 .act-item[data-src="user"]:first-child { margin-top: 0; }
 .act-who { font-size: 12px; font-weight: 600; color: var(--txt); padding-top: 1px; }
 .act-item[data-kind="fail"] .act-ico, .act-item[data-kind="error"] .act-ico { color: var(--alert); }
@@ -515,6 +521,52 @@ body.dragging #workspace * { pointer-events: none; }
 .act-thumb { grid-column: 2 / 4; justify-self: start; margin-top: 6px; padding: 0; overflow: hidden; border: 1px solid var(--line2); border-radius: 6px; background: var(--bg1); cursor: pointer; }
 .act-thumb:hover { border-color: var(--focus); }
 .act-thumb img { display: block; max-width: min(290px, 100%); max-height: 120px; object-fit: contain; }
+/* Los datos de un paso, debajo de su texto: archivos, líneas cambiadas, pruebas y agentes. */
+.act-facts { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+.act-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.act-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg2); font: 500 11px var(--mono); color: var(--dim); }
+.act-diff { font: 500 11px var(--mono); white-space: nowrap; }
+.act-add { color: var(--ok); }
+.act-del { color: var(--alert); }
+.act-tests { display: flex; align-items: center; gap: 8px; }
+.act-tbar { flex: 0 1 150px; height: 5px; overflow: hidden; border-radius: 3px; background: var(--alert); }
+.act-tbar.ok { background: var(--ok); }
+.act-tbar i { display: block; height: 100%; background: var(--ok); }
+.act-tlab { font: 500 11px var(--mono); color: var(--dim); white-space: nowrap; }
+.act-agent summary { cursor: pointer; list-style: none; font-size: 12px; color: var(--accent); }
+.act-agent summary::-webkit-details-marker { display: none; }
+.act-agent summary::before { content: '▸ '; }
+.act-agent[open] summary::before { content: '▾ '; }
+.act-sub { margin: 4px 0 0; padding: 0 0 0 10px; border-left: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); list-style: none; font-size: 12px; color: var(--dim); }
+.act-sub li { padding: 2px 0; overflow-wrap: anywhere; }
+.act-sub .act-sub-more { color: var(--mute); }
+/* La tarea en curso: lo pedido y cuánto lleva. Las anteriores, plegadas en una línea. */
+.act-task { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg1); }
+.act-task:first-child { margin-top: 0; }
+.act-task-q { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--txt); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.act-task-time { flex: none; font-size: 11px; color: var(--mute); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.act-task[data-state="done"] .act-task-time { color: var(--ok); }
+.act-task[data-state="error"] .act-task-time { color: var(--alert); }
+.act-fold { margin: 0 0 6px; }
+.act-fold-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 1px dashed var(--line); border-radius: 8px; background: none; font: inherit; font-size: 12px; color: var(--mute); text-align: left; cursor: pointer; }
+.act-fold-btn:hover, .act-fold-btn:focus-visible { border-color: var(--line2); color: var(--dim); }
+.act-fold-btn[aria-expanded="true"] { border-style: solid; }
+.act-fold-btn .act-ico { width: 16px; height: 16px; border: none; background: none; }
+.act-fold[data-state="done"] .act-ico { color: var(--ok); }
+.act-fold[data-state="error"] .act-ico { color: var(--alert); }
+.act-fold-q { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--dim); }
+.act-fold-meta { flex: none; font-variant-numeric: tabular-nums; }
+/* Al terminar: lo cambiado y las cifras de la tarea. */
+.act-sum { margin: 8px 0 4px; padding: 10px 11px; border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--ok) 7%, var(--bg1)); font-size: 12.5px; }
+.act-sum-head { display: flex; justify-content: space-between; margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ok); }
+.act-sum-time { font-weight: 400; color: var(--mute); }
+.act-sum-file { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 2px 0; font: 12px var(--mono); color: var(--dim); }
+.act-sum-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-sum-more { margin: 2px 0 0; font-size: 11.5px; color: var(--mute); }
+.act-sum-kpis { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 7px 0 0; padding-top: 7px; border-top: 1px solid var(--line); color: var(--dim); }
+.act-sum-head + .act-sum-kpis { margin-top: 0; padding-top: 0; border-top: 0; }
+.act-kpi b { font-weight: 600; color: var(--txt); }
+.act-kpi[data-state="bad"] b { color: var(--alert); }
 .act-item.fresh { animation: act-in 0.35s ease-out; }
 @keyframes act-in { from { opacity: 0; transform: translateY(4px); } }
 .act-now { display: flex; align-items: center; gap: 8px; flex: none; padding: 9px 14px; border-top: 1px solid var(--line); background: var(--bg1); font-size: 12px; color: var(--dim); }

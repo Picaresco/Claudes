@@ -700,6 +700,7 @@ if (!app.requestSingleInstanceLock()) {
           const base = tab.cwd && inside(tab.cwd, roots) ? tab.cwd : tab.folder;
           return capture.take(tabId, args, { roots, base, signal }).then((shot) => {
             superpowers.captured(tabId, shot.images); // la pasada final sabe que ha mirado la pantalla
+            if (narrator) narrator.captured(tabId, shot.files); // y el panel «Actividad», sus miniaturas
             logCdn(tabId, shot);
             return shot;
           });

@@ -13,13 +13,19 @@
 // Solo se le pregunta a Haiku con la actividad activada (rueda de opciones), aunque la columna
 // esté oculta; desactivada, no gasta nada y los pasos se
 // quedan con sus palabras fijas. Si Haiku falla varias veces seguidas, se descansa un rato.
+//
+// Las palabras fijas de cada paso están en narrator-steps.js; lo hecho en cada tarea y en cada
+// paso (archivos cambiados, pruebas, agentes plegados), en narrator-facts.js.
 const { REPORT } = require('./turns');
 const fs = require('fs');
 const path = require('path');
 const { redact } = require('./netlog');
 const { maskSecrets } = require('./secrets');
-const { isTestCommand } = require('./testcommands');
 const { haikuArgs, command, resultText, jsonIn, createRunner } = require('./haiku');
+const {
+  oneLine, plain, clip, firstSentence, lowerFirst, norm, similar, fresh, shortName, commandLabel, describe, showables, seenFile,
+} = require('./narrator-steps');
+const { createFacts } = require('./narrator-facts');
 
 const MAX_ENTRIES = 150; // líneas que se guardan de cada pestaña
 const GATHER = 1800; // ms desde el primer paso nuevo hasta preguntar, para juntar los que vienen seguidos
@@ -42,245 +48,6 @@ const TYPES = {
   plan: 'plan', leer: 'read', buscar: 'search', crear: 'write', cambiar: 'edit', comando: 'command',
   pruebas: 'tests', web: 'web', agente: 'agent', fallo: 'fail', listo: 'done', otro: 'say',
 };
-
-// ── Textos ───────────────────────────────────────────────────────
-
-const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-// Lo que escribe Claude (o Haiku), sin las marcas de Markdown: código entre acentos graves,
-// negritas, títulos y citas. Lo demás se queda (test_activity.js, C#, 2 * 3).
-const plain = (text) => oneLine(String(text || '')
-  .replace(/```\w*/g, ' ')
-  .replace(/`([^`\n]*)`/g, '$1')
-  .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-  .replace(/__([^_\n]+)__/g, '$1')
-  .replace(/^[ \t]{0,3}(?:#{1,6}|>)[ \t]+/gm, ''));
-// Recortado por una palabra entera.
-function clip(text, max) {
-  const line = oneLine(text);
-  return line.length > max ? `${line.slice(0, max).replace(/[\s,;:]+\S*$/, '')}…` : line;
-}
-// La primera frase (si no es demasiado corta), recortada.
-function firstSentence(text, max = 160) {
-  const line = plain(text);
-  const m = /^(.{20,}?[.!?:])\s/.exec(line);
-  return clip(m ? m[1] : line, max);
-}
-const lowerFirst = (text) => (text ? text[0].toLowerCase() + text.slice(1) : text);
-const norm = (text) => plain(text).toLowerCase();
-// Un patrón de búsqueda que se puede enseñar tal cual (palabras, no una expresión regular).
-const simple = (pattern) => typeof pattern === 'string' && /^[\p{L}\p{N} _.,:'"-]{1,40}$/u.test(pattern);
-
-// ¿Dos frases cuentan lo mismo? Haiku a veces repite con otras palabras lo que ya contó: si
-// comparten la mayoría de sus palabras con significado, sí.
-const FILLER = new Set(['para', 'pero', 'como', 'esta', 'este', 'esto', 'estoy', 'porque', 'donde', 'cuando', 'ahora', 'luego', 'sobre', 'entre', 'desde', 'hasta', 'tambien', 'todo', 'toda', 'todos', 'cada', 'otra', 'otro', 'solo', 'mismo', 'misma', 'primero', 'despues', 'antes', 'voy', 'vamos']);
-const bare = (text) => norm(text).normalize('NFD').replace(/\p{M}/gu, '');
-const words = (text) => new Set(bare(text).split(/[^a-z0-9%]+/).filter((w) => w.length > 3 && !FILLER.has(w)));
-// Lo que cambia el sentido de una frase aunque las palabras sean casi las mismas.
-const OUTCOMES = [/\b(no|ni|nunca|sin|tampoco)\b/, /\b(fall\w*|error\w*|rot[oa]s?)\b/, /\b(pasan?|funciona\w*|arreglad[oa]s?|bien|correct[oa]s?)\b/];
-function similar(a, b) {
-  const x = words(a);
-  const y = words(b);
-  if (!x.size || !y.size) return false;
-  if (OUTCOMES.some((re) => re.test(bare(a)) !== re.test(bare(b)))) return false; // «pasan» y «no pasan» no son lo mismo
-  let shared = 0;
-  for (const w of x) if (y.has(w)) shared += 1;
-  return shared / Math.min(x.size, y.size) >= 0.6;
-}
-// Lo que cuenta Haiku, sin lo repetido y con una línea como mucho por cada paso nuevo (el
-// «Listo» y los fallos, siempre).
-function fresh(lines, recent, max) {
-  const kept = [];
-  for (const line of lines) {
-    if (line.kind !== 'done' && line.kind !== 'fail' && [...recent, ...kept.map((l) => l.text)].some((r) => similar(r, line.text))) continue;
-    kept.push(line);
-  }
-  const done = kept.filter((l) => l.kind === 'done').slice(-1);
-  return [...kept.filter((l) => l.kind !== 'done').slice(0, Math.max(1, max - done.length)), ...done];
-}
-
-// Cómo se nombra un archivo: relativo al proyecto si está dentro; si no, solo su nombre.
-function shortName(file, folder, cwd) {
-  if (typeof file !== 'string' || !file) return 'un archivo';
-  const full = path.resolve(cwd || folder || '.', file);
-  if (folder) {
-    const rel = path.relative(folder, full);
-    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-      const parts = rel.split(/[\\/]+/);
-      return parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
-    }
-    if (!rel) return path.basename(full);
-  }
-  return path.basename(full);
-}
-
-// Lo que hace un comando, en palabras de todos los días (la descripción de Claude suele venir
-// en inglés). Si no se reconoce, el principio del comando.
-const PROGRAMS = [
-  [/^git$/, (args) => {
-    // La suborden, aunque antes vaya algo como «-C carpeta».
-    const sub = args.find((a) => /^(status|diff|log|show|blame|commit|push|pull|fetch|clone|checkout|switch|branch|merge|rebase|worktree|add|restore|reset|stash|rm|mv)$/.test(a)) || '';
-    if (/^(status|diff|log|show|blame)$/.test(sub)) return 'Mirando los cambios en git';
-    if (sub === 'commit') return 'Guardando los cambios en git';
-    if (sub === 'push') return 'Subiendo los cambios';
-    if (/^(pull|fetch|clone)$/.test(sub)) return 'Bajando cambios de git';
-    if (/^(checkout|switch|branch|merge|rebase|worktree)$/.test(sub)) return 'Trabajando con las ramas de git';
-    if (/^(add|restore|reset|stash|rm|mv)$/.test(sub)) return 'Preparando cambios en git';
-    return 'Usando git';
-  }],
-  [/^(npm|pnpm|yarn|bun)$/, (args) => (/^(i|install|ci|add)$/.test(args[0] || '') ? 'Instalando dependencias' : args[0] === 'run' && args[1] ? `Ejecutando «${args[1]}»` : null)],
-  [/^(pip|pip3|uv|poetry)$/, (args) => (/^(install|add|sync)$/.test(args[0] || '') ? 'Instalando dependencias' : null)],
-  [/^(ls|dir|tree|get-childitem|gci)$/, () => 'Mirando qué archivos hay'],
-  [/^(cat|type|head|tail|get-content|gc|more|less)$/, () => 'Mirando un archivo'],
-  [/^(grep|rg|findstr|select-string|sls|find)$/, () => 'Buscando en los archivos'],
-  [/^(mkdir|md|new-item|ni)$/, () => 'Creando una carpeta o un archivo'],
-  [/^(rm|del|rmdir|rd|remove-item|ri)$/, () => 'Borrando archivos'],
-  [/^(cp|copy|copy-item|mv|move|move-item|ren|rename-item)$/, () => 'Copiando o moviendo archivos'],
-  [/^(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm)$/, () => 'Descargando de internet'],
-  [/^(node|deno|bun)$/, () => 'Ejecutando un programa de JavaScript'],
-  [/^(python|python3|py)$/, () => 'Ejecutando un programa de Python'],
-  [/^(gh)$/, () => 'Usando GitHub'],
-  [/^(docker|docker-compose|podman)$/, () => 'Usando Docker'],
-  [/^(tsc|eslint|prettier|ruff|black|flake8|mypy)$/, () => 'Revisando el código'],
-  [/^(make|cmake|msbuild|dotnet|cargo|go|mvn|gradle)$/, (args) => (args[0] === 'build' ? 'Compilando el proyecto' : null)],
-];
-function commandLabel(cmd, shell) {
-  const text = String(cmd || '').trim();
-  if (!text) return 'Ejecutando un comando';
-  try { if (isTestCommand(text, { shell })) return 'Pasando las pruebas'; } catch { /* no se reconoce */ }
-  // Sin los «cd carpeta &&» del principio ni las variables de entorno.
-  const rest = text.replace(/^(?:(?:cd|pushd|set-location|sl)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*)+/i, '').replace(/^(?:\w+=\S*\s+)+/, '');
-  // El programa puede ir entre comillas (una ruta con espacios) y, en PowerShell, tras «&».
-  const head = /^(?:&\s*)?(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(rest);
-  const program = (head ? head[1] || head[2] || head[3] : '').split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
-  const args = rest.slice(head ? head[0].length : 0).split(/\s+/).filter((w) => w && !/^-/.test(w)).map((w) => w.toLowerCase());
-  for (const [re, label] of PROGRAMS) {
-    if (re.test(program)) {
-      const said = label(args);
-      if (said) return said;
-    }
-  }
-  return `Ejecutando «${clip(redact(rest), 50)}»`;
-}
-
-// Un paso a partir de una herramienta: { kind, show (al momento), info (para Haiku), wait
-// (mientras dura), verb + item (para juntar pasos iguales) }, o null si no merece contarse.
-function describe(tool, input, { folder = null, cwd = null, exists = fs.existsSync } = {}) {
-  const i = input && typeof input === 'object' ? input : {};
-  const name = (file) => shortName(file, folder, cwd);
-  const step = (kind, show, info, extra = {}) => ({ kind, show, info: info || show, ...extra });
-  switch (tool) {
-    case 'Read': return step('read', `Leyendo ${name(i.file)}`, `Lee el archivo ${name(i.file)}`, { verb: 'Leyendo', item: name(i.file) });
-    case 'Write': {
-      let there = false;
-      try { there = Boolean(i.file) && exists(path.resolve(cwd || folder || '.', i.file)); } catch { /* no se sabe */ }
-      const size = i.lines > 1 ? ` (${i.lines} líneas)` : '';
-      return there
-        ? step('edit', `Reescribiendo ${name(i.file)}`, `Reescribe entero el archivo ${name(i.file)}${size}`)
-        : step('write', `Creando ${name(i.file)}`, `Crea el archivo nuevo ${name(i.file)}${size}`);
-    }
-    case 'Edit': {
-      // Qué cambia, en corto y sin claves: así Haiku puede decir «cambio el IVA del 12 al 21 %».
-      const was = clip(redact(i.old || ''), 120);
-      const is = clip(redact(i.new || ''), 120);
-      const what = was && is ? `: cambia «${was}» por «${is}»` : is ? `: añade «${is}»` : was ? `: quita «${was}»` : '';
-      return step('edit', `Cambiando ${name(i.file)}`, `Cambia el archivo ${name(i.file)}${what}`);
-    }
-    case 'MultiEdit':
-    case 'NotebookEdit': return step('edit', `Cambiando ${name(i.file)}`, `Cambia ${i.edits > 1 ? `${i.edits} partes` : 'una parte'} del archivo ${name(i.file)}`);
-    case 'Glob': {
-      const pattern = oneLine(i.pattern);
-      const short = pattern && pattern.length <= 30 ? pattern : null;
-      return step('search', short ? `Buscando archivos (${short})` : 'Buscando archivos', `Busca archivos con el patrón «${clip(pattern, 80)}»`, { verb: 'Buscando archivos', item: short });
-    }
-    case 'Grep': {
-      const what = simple(i.pattern) ? `«${oneLine(i.pattern)}»` : 'en el código';
-      return step('search', `Buscando ${what}`, `Busca ${simple(i.pattern) ? 'el texto' : 'con la expresión'} «${clip(i.pattern, 80)}» en ${i.path ? name(i.path) : 'el proyecto'}`, { verb: 'Buscando', item: what });
-    }
-    case 'WebFetch': {
-      let host = 'una web';
-      try { host = new URL(i.url).hostname.replace(/^www\./, ''); } catch { /* sin dirección */ }
-      return step('web', `Leyendo la web ${host}`, `Lee la página web ${clip(redact(i.url || ''), 150)}`);
-    }
-    case 'WebSearch': return step('web', `Buscando en internet «${clip(i.query, 60)}»`, `Busca en internet «${clip(i.query, 150)}»`);
-    case 'Bash':
-    case 'PowerShell': {
-      const label = commandLabel(i.command, tool === 'PowerShell' ? 'powershell' : 'bash');
-      const said = i.description ? ` (su descripción: «${clip(i.description, 150)}»)` : '';
-      return step('command', label, `Ejecuta un comando${said}: ${clip(redact(i.command || ''), 200)}`, { kind: label === 'Pasando las pruebas' ? 'tests' : 'command' });
-    }
-    case 'Agent':
-    case 'Task': {
-      const who = i.agent ? ` «${clip(i.agent, 40)}»` : '';
-      const task = clip(i.task, 80);
-      return step('agent', `Llamando a un agente${who}${task ? `: ${task}` : ''}`,
-        `Lanza un agente${who} con la tarea «${task || 'sin descripción'}»${i.background ? ', en segundo plano' : ''}`,
-        { wait: `Esperando al agente${task ? ` «${task}»` : who}` });
-    }
-    case 'TodoWrite': {
-      const said = { pending: 'pendiente', in_progress: 'en curso', completed: 'hecha' };
-      const todos = Array.isArray(i.todos) ? i.todos : [];
-      // A Haiku, como mucho las 12 primeras (el panel del plan las enseña todas).
-      const list = todos.slice(0, 12).map((t) => `${clip(t.content, 100)} (${said[t.status] || t.status || '¿?'})`).join('; ');
-      return step('plan', 'Organizando sus tareas', `Apunta su lista de tareas: ${list || 'vacía'}`);
-    }
-    case 'TaskCreate': return step('plan', `Apuntando una tarea: ${clip(i.subject, 60)}`, `Se apunta la tarea «${clip(i.subject, 120)}»`);
-    case 'TaskUpdate': return step('plan', 'Actualizando sus tareas', `Marca una tarea como «${i.status || 'cambiada'}»${i.subject ? `: ${clip(i.subject, 100)}` : ''}`);
-    case 'EnterPlanMode': return step('plan', 'Preparando un plan', 'Se pone a preparar un plan antes de cambiar nada');
-    case 'ExitPlanMode': return step('plan', 'Presentándote un plan', 'Presenta su plan al usuario para que lo apruebe');
-    case 'AskUserQuestion': return step('ask', `Preguntándote: ${clip(i.question, 80) || 'una duda'}`, `Le pregunta al usuario: «${clip(i.question, 150)}»`);
-    case 'Skill': return step('tool', `Usando la habilidad «${clip(i.skill, 40)}»`);
-    case 'ToolSearch':
-    case 'TaskList':
-    case 'TaskGet':
-    case 'SubagentHandback': return null; // preparativos y trámites sin interés
-    case 'Monitor': return step('command', 'Vigilando un proceso en marcha');
-    case 'ScheduleWakeup':
-    case 'CronCreate': return step('wait', 'Programando una espera');
-    default: break;
-  }
-  if (typeof tool === 'string' && tool.startsWith('mcp__')) {
-    const [, server = '', what = ''] = /^mcp__(.+?)__(.+)$/.exec(tool) || [];
-    if (what === 'segunda_opinion') return step('codex', 'Pidiendo una segunda opinión a Codex', 'Pide una segunda opinión a Codex (otro asistente)');
-    if (what === 'generar_imagen') return step('codex', 'Pidiendo una imagen a Codex', 'Pide a Codex que dibuje una imagen');
-    return step('tool', `Usando «${what.replace(/_/g, ' ')}» de ${server.replace(/^claude_ai_/, '').replace(/_/g, ' ')}`,
-      `Usa la herramienta «${what}» del servicio ${server}${i.summary ? ` con ${clip(redact(i.summary), 150)}` : ''}`);
-  }
-  return typeof tool === 'string' && tool ? step('tool', `Usando ${tool}`) : null;
-}
-
-// ── Lo que Claude enseña ─────────────────────────────────────────
-
-// Lo que se puede abrir de lo que escribe Claude: imágenes, PDF y páginas (archivos que existen,
-// con ruta absoluta o relativa a la carpeta de trabajo) y direcciones web (urls: false, sin
-// ellas). Como mucho 3.
-const SHOW_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|pdf|html?)$/i;
-const SHOW_WHAT = { pdf: 'el PDF', html: 'la página', htm: 'la página' };
-function showables(text, { folder = null, cwd = null, exists = fs.existsSync, urls = true } = {}) {
-  const out = [];
-  const seen = new Set();
-  const add = (item) => { if (out.length < 3 && !seen.has(item.target.toLowerCase())) { seen.add(item.target.toLowerCase()); out.push(item); } };
-  const body = String(text || '');
-  // Primero los archivos (lo que Claude ha hecho o encontrado) y después las webs.
-  const files = [
-    ...[...body.matchAll(/[A-Za-z]:[\\/][^\s"'<>|*?`]+/g)].map((m) => m[0]),
-    ...[...body.matchAll(/(?:^|[\s(`"'«[])((?:\.{1,2}[\\/])?[\w.-]+(?:[\\/][\w.-]+)*\.[A-Za-z]{2,4})(?=$|[\s)`"'»\],;:!?]|\.(?:\s|$))/g)].map((m) => m[1]),
-  ];
-  for (const raw of files) {
-    const file = raw.replace(/[.,;:!?»)]+$/, '');
-    if (!SHOW_EXT.test(file)) continue;
-    const full = path.resolve(cwd || folder || '.', file);
-    try { if (!exists(full)) continue; } catch { continue; }
-    const ext = path.extname(full).slice(1).toLowerCase();
-    add({ type: 'file', target: full, what: SHOW_WHAT[ext] || 'la imagen', name: path.basename(full) });
-  }
-  for (const m of urls ? body.matchAll(/https?:\/\/[^\s<>"'`)\]]+/gi) : []) {
-    const url = m[0].replace(/[.,;:!?»]+$/, '');
-    let where;
-    try { const u = new URL(url); where = `${u.host}${u.pathname !== '/' ? u.pathname : ''}`; } catch { continue; }
-    add({ type: 'url', target: url, what: 'la web', name: clip(where, 60) });
-  }
-  return out;
-}
 
 // ── Registro de la conversación ──────────────────────────────────
 
@@ -390,6 +157,13 @@ function createNarrator({
         seenTools: new Set(), // herramientas que ya tienen su paso (para saber si un texto llega tarde)
         finals: [], // las últimas respuestas finales (llegan con Stop; en el registro, a veces más tarde)
         offered: new Set(), // lo que ya se ha ofrecido abrir («Pincha aquí»)
+        looked: new Map(), // lo que ya tiene su miniatura en esta tarea («turno|ruta» → true)
+        // Cada tarea (turno): lo pedido, cuándo empezó y acabó, cómo, y lo hecho (archivos
+        // cambiados con sus líneas, pruebas, capturas, imágenes). Aunque Haiku resuma o se
+        // recorten líneas, el resumen sale de aquí. Las 12 últimas.
+        turnInfo: new Map(),
+        agentRuns: new Map(), // id del agente → su trabajo, plegado en el paso que lo lanzó
+        launchers: [], // pasos «Llamando a un agente» que aún no tienen agente
         cwd: null, // la carpeta de trabajo de la sesión (para las rutas relativas)
         agentDoneAt: 0, // cuándo terminó el último agente (su informe llega después como mensaje)
       });
@@ -398,7 +172,11 @@ function createNarrator({
   };
 
   const snapshot = (st) => ({
-    entries: st.entries.slice(-MAX_ENTRIES).map(({ id, at, kind, text, src, pending, link, pass }) => ({ id, at, kind, text, src, pending, ...(link ? { link } : {}), ...(pass ? { pass: { ...pass } } : {}) })),
+    entries: st.entries.slice(-MAX_ENTRIES).map(({ id, at, kind, text, src, pending, link, pass, turn, facts }) => {
+      const data = factsView(st, facts);
+      return { id, at, kind, text, src, pending, turn: turn || 0, ...(link ? { link } : {}), ...(pass ? { pass: { ...pass } } : {}), ...(data ? { facts: data } : {}) };
+    }),
+    tasks: [...st.turnInfo.values()].map((t) => taskView(st, t)),
     now: st.now,
     enabled: isOn,
   });
@@ -442,6 +220,9 @@ function createNarrator({
     }
   }
 
+  // Lo hecho en cada tarea y en cada paso, y el trabajo de los agentes (narrator-facts.js).
+  const { factsView, taskView, mergeFacts, closeTurn, addDiff, addTests, agentRun, agentStep } = createFacts({ now, remember, trim });
+
   // Un paso nuevo: su línea gris al momento y, con la actividad activada, a la cola de Haiku.
   // `late`: un texto de Claude que llega cuando lo que le sigue ya se ha contado: solo le
   // sirve a Haiku de contexto, sin línea propia.
@@ -463,10 +244,12 @@ function createNarrator({
       last.steps.push(step.id);
       const more = last.items.length - 3;
       last.text = withAgent(step.agent, `${step.verb} ${last.items.slice(0, 3).join(', ')}${more > 0 ? ` y ${more} más` : ''}`);
+      if (step.kind === 'read') mergeFacts(last, { files: [step.item] }); // los archivos leídos, como etiquetas
     } else {
       const entry = {
         id: `p${tabId.slice(0, 8)}-${step.id}`, at: step.at, kind: step.kind, text, src: 'local', pending: narrate,
-        steps: [step.id], verb: step.verb, items: step.item ? [step.item] : [], agent: step.agent,
+        steps: [step.id], verb: step.verb, items: step.item ? [step.item] : [], agent: step.agent, turn: step.turn,
+        ...(step.kind === 'read' && step.item ? { facts: { files: [step.item] } } : {}),
       };
       const at = before === null ? -1 : st.entries.findIndex((e) => e.steps.includes(before.id));
       if (at >= 0) st.entries.splice(at, 0, entry); else st.entries.push(entry);
@@ -525,12 +308,31 @@ function createNarrator({
       if (st.offered.size > 300) st.offered.delete(st.offered.values().next().value);
       st.entries.push({
         id: `l${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'link', text: `Pincha aquí para ver ${item.what} ${item.name}`,
-        src: 'link', pending: false, steps: [], items: [], link: { target: item.target },
+        src: 'link', pending: false, steps: [], items: [], link: { target: item.target }, turn: st.turn,
       });
       trim(st);
     }
   }
   const sayStep = (text) => ({ kind: 'say', show: firstSentence(text), info: `Claude escribe: «${clip(plain(text), 600)}»`, text });
+
+  // La imagen que ha mirado, con su miniatura: una línea propia que Haiku no sustituye, una vez
+  // por tarea e imagen.
+  function addLook(st, turn, key, entry) {
+    if (st.looked.has(key)) return false;
+    remember(st.looked, key, true);
+    st.seq += 1;
+    st.entries.push({ id: `v${st.seq}-${now()}`, at: now(), src: 'seen', pending: false, steps: [], items: [], turn, ...entry });
+    trim(st);
+    return true;
+  }
+  function looked(st, tool, input, ctx, turn) {
+    if (tool !== 'Read' || !input || typeof input !== 'object') return;
+    const file = seenFile(input.file, ctx);
+    if (file && addLook(st, turn, `${turn}|${file.toLowerCase()}`, { kind: 'read', text: path.basename(file), link: { target: file } })) {
+      const t = st.turnInfo.get(turn);
+      if (t) t.images += 1;
+    }
+  }
 
   // El final del turno ya llega entero con Stop: si también estaba en el registro (entero o
   // en trozos), se quita.
@@ -609,11 +411,29 @@ function createNarrator({
       return;
     }
     const first = st.entries.findIndex(mine);
-    const kept = st.entries.filter((e) => !mine(e));
-    // En el sitio de la primera línea gris que cuentan (o al final, si no tenían ninguna).
-    const pos = first < 0 ? kept.length : st.entries.slice(0, first).filter((e) => !mine(e)).length;
+    const replaced = st.entries.filter(mine);
     const at = now();
-    const fresh = lines.map((l, n) => ({ id: `h${at}-${st.seq}-${n}`, at, kind: l.kind, text: l.text, src: 'haiku', pending: false, steps: [], items: [] }));
+    const turn = replaced.length ? replaced[0].turn : st.turn;
+    const fresh = lines.map((l, n) => ({ id: `h${at}-${st.seq}-${n}`, at, kind: l.kind, text: l.text, src: 'haiku', pending: false, steps: [], items: [], turn }));
+    // Cada línea de Haiku hereda los pasos y los datos de las grises que cuenta (la del mismo
+    // tipo o, si no la hay, la primera que no sea el «Listo»): así lo que llegue después (el
+    // resultado de unas pruebas, el trabajo de un agente) encuentra su línea. Si Haiku no ha
+    // dicho nada que las recoja, se queda la gris que lleva datos o los espera.
+    const kindOf = (k) => (k === 'write' ? 'edit' : k);
+    const stay = new Set();
+    for (const old of replaced) {
+      const target = fresh.find((l) => kindOf(l.kind) === kindOf(old.kind)) || fresh.find((l) => l.kind !== 'done');
+      if (target) {
+        target.steps.push(...old.steps);
+        mergeFacts(target, old.facts);
+      } else if (old.facts || ['tests', 'edit', 'write', 'agent'].includes(old.kind)) {
+        old.pending = false;
+        stay.add(old);
+      }
+    }
+    const kept = st.entries.filter((e) => !mine(e) || stay.has(e));
+    // En el sitio de la primera línea gris que cuentan (o al final, si no tenían ninguna).
+    const pos = first < 0 ? kept.length : st.entries.slice(0, first).filter((e) => !mine(e) || stay.has(e)).length;
     st.entries = [...kept.slice(0, pos), ...fresh, ...kept.slice(pos)];
     trim(st);
   }
@@ -661,8 +481,11 @@ function createNarrator({
         st.passEntry = null; // la pasada final es de cada turno
         st.tools.clear();
         st.agents.clear();
+        remember(st.turnInfo, st.turn, {
+          id: st.turn, request: clip(said, 300), startedAt: now(), endedAt: null, state: 'running', files: new Map(), tests: null, captures: 0, images: 0,
+        }, 12);
         if (oneLine(said)) {
-          st.entries.push({ id: `u${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'user', text: clip(said, 160), src: 'user', pending: false, steps: [], items: [] });
+          st.entries.push({ id: `u${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'user', text: clip(said, 160), src: 'user', pending: false, steps: [], items: [], turn: st.turn });
           trim(st);
         }
         st.busy = true;
@@ -672,11 +495,19 @@ function createNarrator({
       case 'PreToolUse': {
         const d = describe(ev.toolName, n.input, ctx);
         if (!d) break;
-        if (ev.toolUseId) st.tools.set(ev.toolUseId, { d, agent, tool: ev.toolName });
         if (agent) remember(st.known, n.agentId, agent);
         else st.busy = true; // Claude trabaja (también si la app se abrió a mitad de un turno)
         setNow(st, d.kind, withAgent(agent, d.show));
-        addStep(tabId, st, { ...d, agent, toolUseId: ev.toolUseId || null });
+        // Lo que hace un agente no tiene línea propia ni se le cuenta a Haiku: se suma al paso
+        // que lo lanzó (se ve al desplegarlo). Haiku sí cuenta que empieza y lo que informa.
+        const run = agent ? agentRun(st, n.agentId, agent) : null;
+        let stepId = null;
+        if (run) agentStep(st, run, d.show);
+        else stepId = addStep(tabId, st, { ...d, agent, toolUseId: ev.toolUseId || null }).id;
+        if (ev.toolUseId) st.tools.set(ev.toolUseId, { d, agent, tool: ev.toolName, input: n.input, stepId, turn: run ? run.turn : st.turn });
+        if (!agent && (ev.toolName === 'Agent' || ev.toolName === 'Task')) {
+          st.launchers = [...st.launchers, { stepId, type: String((n.input && n.input.agent) || '').toLowerCase(), turn: st.turn, at: now(), claimed: false }].slice(-20);
+        }
         break;
       }
       case 'PostToolUse':
@@ -686,9 +517,20 @@ function createNarrator({
         if (!key) for (const [k, v] of st.tools) if (v.tool === ev.toolName && v.agent === agent) { key = k; break; }
         const running = key ? st.tools.get(key) : null;
         if (key) st.tools.delete(key);
+        // Lo de este mismo paso (no el de otro parecido): su ruta, su línea y su tarea.
+        const exact = running && key === ev.toolUseId ? running : null;
+        const turnId = exact ? exact.turn : st.turn;
+        if (ev.event === 'PostToolUse') {
+          const input = n.input && n.input.file ? n.input : exact ? exact.input : null;
+          looked(st, ev.toolName, input, ctx, turnId);
+          if (n.diff && input && input.file) addDiff(st, turnId, exact, input.file, n.diff, ctx);
+        }
+        if (exact && exact.d.kind === 'tests' && n.tests) addTests(st, turnId, exact, n.tests);
         if (ev.event === 'PostToolUseFailure') {
           const d = running ? running.d : describe(ev.toolName, n.input, ctx);
-          if (d) {
+          const run = agent ? st.agentRuns.get(n.agentId) : null;
+          if (d && run) agentStep(st, run, `No ha salido: ${lowerFirst(d.show)}`, true);
+          else if (d) {
             const why = n.interrupted ? 'lo ha parado el usuario' : clip(redact(n.error || ''), 300) || 'sin detalle';
             addStep(tabId, st, { kind: 'fail', show: `No ha salido: ${lowerFirst(d.show)}`, info: `FALLA el paso «${d.info}»: ${why}`, agent });
           }
@@ -697,7 +539,12 @@ function createNarrator({
         break;
       }
       case 'SubagentStart':
-        if (n.agentId) { st.agents.set(n.agentId, n.agentType || 'agente'); remember(st.known, n.agentId, n.agentType || 'agente'); }
+        if (n.agentId) {
+          st.agents.set(n.agentId, n.agentType || 'agente');
+          remember(st.known, n.agentId, n.agentType || 'agente');
+          if (!st.agentStarts) st.agentStarts = new Map();
+          remember(st.agentStarts, n.agentId, now(), 30); // su trabajo empieza a contar desde aquí
+        }
         idleNow(st);
         break;
       case 'SubagentStop': {
@@ -705,6 +552,8 @@ function createNarrator({
         // por el plugin «You should know», también avisan al acabar).
         const type = st.known.get(n.agentId);
         st.agents.delete(n.agentId);
+        const run = st.agentRuns.get(n.agentId);
+        if (run && !run.endedAt) run.endedAt = now();
         if (type) {
           st.known.delete(n.agentId);
           st.agentDoneAt = now();
@@ -754,6 +603,7 @@ function createNarrator({
       case 'Interrupted': // lo ha parado el usuario (interrupted.js)
         if (!st.busy) break;
         addStep(tabId, st, { kind: 'wait', show: 'Lo has parado', info: 'El usuario para a Claude antes de que termine' });
+        closeTurn(st, 'stopped');
         st.reviewing = null;
         st.tools.clear();
         st.busy = false;
@@ -763,6 +613,7 @@ function createNarrator({
         break;
       case 'StopFailure':
         addStep(tabId, st, { kind: 'error', show: 'Se ha detenido por un error', info: 'Se detiene por un error del servicio de Anthropic' });
+        closeTurn(st, 'error');
         st.tools.clear();
         st.busy = false;
         setNow(st, null, null);
@@ -779,7 +630,7 @@ function createNarrator({
   // Haiku no la cuenta: es un resumen fijo. La línea de Codex cambia cuando termina su revisión.
   function addPass(tabId, st, pass) {
     const entry = {
-      id: `s${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'pass', src: 'pass', pending: false, steps: [], items: [],
+      id: `s${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'pass', src: 'pass', pending: false, steps: [], items: [], turn: st.turn,
       pass: { ...pass, codex: pass.codex ? 'running' : 'off' },
     };
     entry.text = passText(entry.pass);
@@ -795,6 +646,7 @@ function createNarrator({
     dropSaid(st, last);
     if (last) st.finals = [...st.finals, norm(last)].slice(-3);
     addStep(tabId, st, { kind: 'done', show: 'Ha terminado', info: last ? `Termina la tarea y le responde al usuario: «${clip(plain(last), 900)}»` : 'Termina la tarea' });
+    closeTurn(st, 'done');
     st.tools.clear(); // los agentes en segundo plano pueden seguir: avisarán al acabar
     st.busy = false;
     setNow(st, null, null);
@@ -832,6 +684,7 @@ function createNarrator({
   function exited(tabId) {
     const st = states.get(tabId);
     if (!st || !st.busy) return;
+    closeTurn(st, 'stopped');
     st.busy = false;
     st.reviewing = null;
     st.tools.clear();
@@ -852,6 +705,20 @@ function createNarrator({
     log(`Actividad: ${isOn ? 'activada (Haiku cuenta lo que pasa)' : 'desactivada (sin Haiku)'}`);
     return isOn;
   }
+  // Las capturas de pantalla que acaba de hacer la herramienta «capturar_pantalla» (capture.js),
+  // con su miniatura: son PNG de la app, en este equipo.
+  function captured(tabId, files) {
+    if (!Array.isArray(files) || !files.length) return;
+    const st = state(tabId);
+    for (const file of files.slice(0, 3)) {
+      if (typeof file !== 'string' || !path.isAbsolute(file)) continue;
+      if (addLook(st, st.turn, `${st.turn}|${file.toLowerCase()}`, { kind: 'read', text: `Captura de pantalla: ${path.basename(file)}`, link: { target: file } })) {
+        const t = st.turnInfo.get(st.turn);
+        if (t) t.captures += 1;
+      }
+    }
+    changed(tabId);
+  }
   const get = (tabId) => snapshot(state(tabId));
   function forget(tabId) {
     const st = states.get(tabId);
@@ -862,7 +729,7 @@ function createNarrator({
     for (const st of states.values()) clearTimeout(st.timer);
     runner.stop();
   }
-  return { event, review, exited, setEnabled, isEnabled: () => isOn, get, forget, stop };
+  return { event, review, exited, captured, setEnabled, isEnabled: () => isOn, get, forget, stop };
 }
 
-module.exports = { createNarrator, showables, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };
+module.exports = { createNarrator, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };

@@ -132,12 +132,70 @@ function taskInfo(eventName, payload) {
 const relayedTask = (payload) => (payload.tool_name === 'TaskCreate' || payload.tool_name === 'TaskUpdate')
   && typeof payload.tool_use_id === 'string' && payload.tool_use_id.startsWith('toolu_plugin_');
 
+// Las líneas añadidas y quitadas por un cambio ya hecho, del parche que devuelve Claude Code
+// (structuredPatch); de un archivo nuevo, sus líneas. Sin parche, no se sabe (null).
+function patchCounts(response) {
+  const r = response && typeof response === 'object' ? response : {};
+  if (r.type === 'create' && typeof r.content === 'string') return { add: r.content ? r.content.split('\n').length : 0, del: 0 };
+  if (!Array.isArray(r.structuredPatch)) return null;
+  let add = 0;
+  let del = 0;
+  for (const hunk of r.structuredPatch) {
+    for (const line of Array.isArray(hunk && hunk.lines) ? hunk.lines : []) {
+      if (typeof line !== 'string') continue;
+      if (line[0] === '+') add += 1;
+      else if (line[0] === '-') del += 1;
+    }
+  }
+  return { add, del };
+}
+
+// Cuántas pruebas pasan y fallan, del resumen final de lo que ha escrito la orden: node:test y
+// TAP («ℹ pass 12»), Jest y Vitest (la línea «Tests», no la de «Test Suites»), Mocha («12 passing»),
+// pytest («=== 1 failed, 20 passed in 2s ===») y dotnet («Failed: 1, Passed: 20»). Si no hay un
+// resumen claro, null: mejor nada que una cifra inventada.
+function testCounts(text) {
+  const t = String(text || '').slice(-8000);
+  const lastMatch = (re) => {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let found = null;
+    for (let m = g.exec(t); m; m = g.exec(t)) found = m;
+    return found;
+  };
+  const both = (line) => {
+    const pass = /(\d+) passed/.exec(line);
+    const fail = /(\d+) failed/.exec(line);
+    return pass || fail ? { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 } : null;
+  };
+  const tapPass = lastMatch(/^(?:ℹ|#) pass (\d+)\s*$/m);
+  if (tapPass) {
+    const fail = lastMatch(/^(?:ℹ|#) fail (\d+)\s*$/m);
+    return { pass: Number(tapPass[1]), fail: fail ? Number(fail[1]) : 0 };
+  }
+  const jest = lastMatch(/^\s*Tests:?\s+(.*\d+ (?:passed|failed).*)$/m);
+  if (jest && both(jest[1])) return both(jest[1]);
+  const mocha = lastMatch(/^\s*(\d+) passing\b/m);
+  if (mocha) {
+    const fail = lastMatch(/^\s*(\d+) failing\b/m);
+    return { pass: Number(mocha[1]), fail: fail ? Number(fail[1]) : 0 };
+  }
+  const pytest = lastMatch(/^=+ (.*\d+ (?:passed|failed).*) =+\s*$/m);
+  if (pytest && both(pytest[1])) return both(pytest[1]);
+  const dotnet = lastMatch(/Failed:\s*(\d+),\s*Passed:\s*(\d+)/);
+  if (dotnet) return { pass: Number(dotnet[2]), fail: Number(dotnet[1]) };
+  return null;
+}
+
 // Del aviso entero, lo del panel «Actividad»: el paso, de qué agente es (si no es Claude), el
-// registro de la conversación, la última respuesta (al pararse) y el error (si ha fallado).
+// registro de la conversación, la última respuesta (al pararse) y el error (si ha fallado), y de
+// lo ya hecho, las líneas cambiadas y el resultado de las pruebas.
 // No sale del proceso principal: main.js lo quita antes de pasar el aviso a la interfaz.
 function narration(eventName, payload) {
   const s = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  const shell = shellResult(eventName, payload);
   return {
+    diff: eventName === 'PostToolUse' && EDIT_TOOL_NAMES.includes(payload.tool_name) ? patchCounts(payload.tool_response) : null,
+    tests: shell && !shell.interrupted ? testCounts(shell.output) : null,
     input: narrInput(payload.tool_name, payload.tool_input),
     task: taskInfo(eventName, payload),
     agentId: s(payload.agent_id, 100),
@@ -542,4 +600,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narrInput, narration };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narrInput, narration, patchCounts, testCounts };
