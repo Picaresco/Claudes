@@ -154,7 +154,7 @@ La primera vez, `npm start` descarga el binario de Electron. Para tener un ejecu
 | `Ctrl`+clic sobre una ruta o un `[Image #n]` | Abrir el archivo |
 | `F12` | Herramientas de desarrollo |
 
-Los atajos de la app usan `Ctrl+Mayús` para no pisar los de Claude Code (`Ctrl+T`, `Ctrl+R`, `Ctrl+O`…).
+Los atajos de la app funcionan también mientras escribes en la terminal. Muchos usan `Ctrl+Mayús` para no pisar los de Claude Code (`Ctrl+T`, `Ctrl+R`, `Ctrl+O`…).
 
 ## Cómo funciona por dentro
 

@@ -241,8 +241,9 @@ export function wireKeyboard() {
     if (dialogOpen()) return;
     if (e.key === 'Escape' && !$('#plus-menu').hidden) { closePlusMenu(); focusTerminal(); e.preventDefault(); e.stopPropagation(); return; }
     if (e.key === 'Escape' && closeSettings()) { $('#btn-settings').focus(); e.preventDefault(); e.stopPropagation(); return; }
-    // En un campo de texto de la app (no en la terminal) las teclas son suyas.
-    if (e.target instanceof HTMLElement && e.target.matches('input, select, textarea')) return;
+    // En un campo de texto de la app las teclas son suyas. En la terminal no, aunque escribir en
+    // ella sea escribir en un <textarea> de xterm.
+    if (e.target instanceof HTMLElement && e.target.matches('input, select, textarea:not(.xterm-helper-textarea)')) return;
 
     const key = e.key;
     const lower = key.toLowerCase();
