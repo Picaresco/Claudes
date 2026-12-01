@@ -4,6 +4,14 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.37.0 — 2026-12-01
+- El panel «Actividad» cuenta cada tarea con datos, no solo con frases. Arriba, una tarjeta con lo que pediste y el tiempo que lleva. Las tareas anteriores se pliegan en una línea con su resultado y se despliegan al pulsarlas. El plan sigue abajo, como antes.
+- Cada paso cuelga de una línea de tiempo, con su icono en un círculo del color de su tipo: lo que mira, lo que cambia, las pruebas, los fallos y los agentes.
+- Los archivos que lee Claude salen como etiquetas, cada cambio con las líneas que añade y quita, y las pruebas con una barra de las que pasan y las que fallan.
+- Lo que hace un agente ya no llena el panel de líneas: va dentro del paso que lo lanzó, con los pasos que lleva y lo que tarda, y se despliega al pulsarlo. Haiku solo cuenta cuándo empieza y qué informa, así que gasta menos.
+- Al terminar una tarea, una tarjeta resume los archivos cambiados con sus líneas, las pruebas, las capturas, las imágenes y los agentes.
+- Cuando Claude o un agente mira una imagen de tu equipo (png, jpg, gif o webp) o hace una captura de pantalla, sale en el panel con su miniatura. Al pulsarla, se abre.
+
 ## 0.36.0 — 2026-12-01
 - El plan ya no sale dos veces. Se sigue viendo en el panel «Actividad», pero en la conversación no se despliega la lista de tareas de Claude Code, así que queda más sitio. Mientras Claude trabaja, ahí solo se ven la tarea en curso y la siguiente. Con Ctrl+T abres la lista y, si la cierras, ya no se vuelve a abrir sola. Si al actualizar retomas una conversación con tareas a medias y sale abierta, ciérrala una vez con Ctrl+T.
 - Si cierras ClaudHome a mitad de un plan, el panel «Actividad» lo recupera al retomar la conversación. Antes salía vacío.
