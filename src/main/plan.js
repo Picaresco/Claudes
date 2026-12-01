@@ -7,11 +7,20 @@
 // cuentan las tareas que apunta el hilo principal de esta conversación (no las de un agente
 // ni las de otra sesión que comparta la lista). Con TaskCreate llega el número de la tarea en
 // la respuesta; TaskUpdate la cambia o la borra; TodoWrite (modelos anteriores) trae la lista
-// entera de una vez.
+// entera de una vez. Cada cambio puede llegar dos veces (relayed, hooks.js): la segunda lo
+// deja igual.
+//
+// Esa carpeta solo se lee al retomar una conversación que aún no se sigue (savedTasks): la lista
+// no se despliega en la conversación (src/plugins/claudhome-plan), así que, si el panel saliera
+// vacío, el plan a medias no se vería en ningún sitio.
 //
 // «Plan actual»: las tareas apuntadas desde el último encargo. Si todas están terminadas y el
 // usuario pide otra cosa, la siguiente tarea empieza un plan nuevo; si Claude añade un último
 // paso dentro del mismo encargo, sigue siendo el mismo plan.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const MAX_STEPS = 60;
 const MAX_TEXT = 140;
@@ -30,6 +39,25 @@ const clip = (text) => {
   const one = String(text || '').replace(/\s+/g, ' ').trim();
   return one.length > MAX_TEXT ? `${one.slice(0, MAX_TEXT - 1)}…` : one;
 };
+
+// Las tareas que Claude Code tiene guardadas de una conversación: [{ id, subject, status }], por
+// orden (cuando se terminan todas, las borra). Su formato no está documentado: lo que no se entienda
+// se deja. Con CLAUDE_CODE_TASK_LIST_ID la lista es de varias sesiones, así que no se mira.
+async function savedTasks(session, env = process.env) {
+  if (typeof session !== 'string' || !/^[\w-]{1,100}$/.test(session) || env.CLAUDE_CODE_TASK_LIST_ID) return [];
+  const dir = path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'tasks', session);
+  let names;
+  try { names = await fs.promises.readdir(dir); } catch { return []; } // no tiene tareas
+  const ids = names.filter((name) => /^\d{1,9}\.json$/.test(name)).map((name) => parseInt(name, 10)).sort((a, b) => a - b);
+  const tasks = await Promise.all(ids.slice(-MAX_STEPS).map(async (id) => {
+    try {
+      const { subject, status, metadata } = JSON.parse(await fs.promises.readFile(path.join(dir, `${id}.json`), 'utf8'));
+      const own = typeof subject === 'string' && Object.hasOwn(STATUS, status) && !(metadata && metadata._internal);
+      return own ? { id: String(id), subject, status } : null;
+    } catch { return null; } // a medio escribir o con otro formato
+  }));
+  return tasks.filter(Boolean);
+}
 
 // send(canal, …): a la interfaz. now: reloj (pruebas).
 function createPlanTracker({ send = () => {}, now = Date.now } = {}) {
@@ -102,9 +130,20 @@ function createPlanTracker({ send = () => {}, now = Date.now } = {}) {
     }
   }
 
+  // Al retomar una conversación, el plan que tenía (savedTasks). Si ya se seguía (la sesión se
+  // reinicia con la app abierta), vale lo que hay.
+  function restore(tabId, session, tasks) {
+    const st = state(tabId);
+    if (!tasks.length || (st.session === session && st.steps.length)) return;
+    st.session = session;
+    st.newTask = false;
+    st.steps = tasks.map(({ id, subject, status }) => ({ id, text: clip(subject) || `Paso ${id}`, status: STATUS[status] }));
+    changed(tabId, st);
+  }
+
   const get = (tabId) => view(plans.get(tabId));
   const forget = (tabId) => { plans.delete(tabId); };
-  return { event, get, forget };
+  return { event, restore, get, forget };
 }
 
-module.exports = { createPlanTracker, PLAN_NOTE };
+module.exports = { createPlanTracker, savedTasks, PLAN_NOTE };

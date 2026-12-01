@@ -1,0 +1,4 @@
+{
+  "description": "TaskCreate y TaskUpdate, sin desplegar la lista de tareas",
+  "modules": ["./register.mjs"]
+}

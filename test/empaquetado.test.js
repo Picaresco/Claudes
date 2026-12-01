@@ -26,6 +26,7 @@ test('lo que carga la app va en el ejecutable', async () => {
     'src/main/main.js', 'src/main/install-update.js', 'src/main/pdf-text.ps1', 'src/main/pdf-page.ps1', 'src/preload/preload.js',
     'src/renderer/index.html', 'src/renderer/styles.css', 'src/renderer/assets/vacio.jpg', 'src/workflow/SKILL.md',
     'src/plugins/superpowers/skills/pruebas-primero/writing-good-tests.md',
+    ...['.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/register.mjs'].map((file) => `src/plugins/claudhome-plan/${file}`),
     'node_modules/node-pty/package.json', 'node_modules/node-pty/LICENSE', 'node_modules/node-pty/lib/index.js',
     'node_modules/node-pty/lib/worker/conoutSocketWorker.js', 'node_modules/node-pty/lib/conpty_console_list_agent.js',
     ...['conpty.node', 'conpty_console_list.node', 'conpty/OpenConsole.exe'].map((file) => `${native}/${file}`),

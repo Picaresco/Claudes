@@ -3,7 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { createPlanTracker, PLAN_NOTE } = require('../src/main/plan');
+const path = require('path');
+const { createPlanTracker, savedTasks, PLAN_NOTE } = require('../src/main/plan');
 const { compactEnv, compactTarget, githubUrl, repoUrl, DEFAULT_COMPACT } = require('../src/main/project-card');
 const { narration } = require('../src/main/hooks');
 const { createContext } = require('../src/main/context');
@@ -63,6 +64,85 @@ test('un plan nuevo empieza con el siguiente encargo, no con un último paso del
   // Otra conversación en la pestaña (/clear): el plan se vacía.
   plans.event('t1', hook('UserPromptSubmit', { session_id: 's2' }));
   assert.equal(plans.get('t1'), null);
+});
+
+test('con la extensión, cada cambio llega dos veces y el plan queda igual', () => {
+  const twice = (plans, ev) => { plans.event('t1', { ...ev, relayed: true }); plans.event('t1', ev); };
+  const plans = createPlanTracker();
+  twice(plans, created('1', 'Uno'));
+  twice(plans, created('2', 'Dos'));
+  twice(plans, updated('1', 'in_progress'));
+  twice(plans, updated('1', 'completed'));
+  assert.deepEqual(plans.get('t1').steps.map((s) => [s.id, s.status]), [['1', 'done'], ['2', 'todo']]);
+  twice(plans, updated('2', 'deleted'));
+  assert.equal(plans.get('t1').total, 1);
+  // Otro encargo con todo terminado: el plan nuevo empieza con su primera tarea, no con la repetida.
+  plans.event('t1', hook('UserPromptSubmit', {}));
+  twice(plans, created('3', 'Tres'));
+  twice(plans, created('4', 'Cuatro'));
+  assert.deepEqual(plans.get('t1').steps.map((s) => s.text), ['Tres', 'Cuatro']);
+  // Si el segundo aviso no llega, el primero ya cuenta: la tarea está guardada.
+  plans.event('t1', { ...created('5', 'Cinco'), relayed: true });
+  assert.equal(plans.get('t1').total, 3);
+});
+
+test('las tareas guardadas de una conversación, por orden y sin lo que no se entiende', async (t) => {
+  const config = tempDir(t);
+  const env = { CLAUDE_CONFIG_DIR: config };
+  const dir = path.join(config, 'tasks', 's-1');
+  fs.mkdirSync(dir, { recursive: true });
+  const save = (name, data) => fs.writeFileSync(path.join(dir, name), typeof data === 'string' ? data : JSON.stringify(data));
+  save('10.json', { id: '10', subject: 'Probarlo', status: 'pending', blocks: [], blockedBy: [] });
+  save('9.json', { id: '9', subject: 'Crearlo', status: 'in_progress' });
+  save('2.json', { id: '2', subject: 'Mirarlo', status: 'completed' });
+  save('3.json', { id: '3', subject: 'De Claude Code', status: 'pending', metadata: { _internal: true } });
+  save('4.json', '{ a medio escribir');
+  save('5.json', 'null');
+  save('6.json', { id: '6', subject: 'Estado raro', status: 'toString' });
+  save('7.json', { id: '7', status: 'pending' }); // sin texto
+  save('.highwatermark', '12');
+  save('nota.json', { id: '1', subject: 'No es una tarea', status: 'pending' });
+  assert.deepEqual(await savedTasks('s-1', env), [
+    { id: '2', subject: 'Mirarlo', status: 'completed' },
+    { id: '9', subject: 'Crearlo', status: 'in_progress' },
+    { id: '10', subject: 'Probarlo', status: 'pending' },
+  ]);
+  assert.deepEqual(await savedTasks('s-2', env), []); // sin tareas
+  for (const bad of ['', '..', '../tasks/s-1', 's-1/..', null, undefined]) assert.deepEqual(await savedTasks(bad, env), [], String(bad));
+  // Una lista que comparten varias sesiones no es el plan de esta.
+  assert.deepEqual(await savedTasks('s-1', { ...env, CLAUDE_CODE_TASK_LIST_ID: 'equipo' }), []);
+  // Como mucho 60: las más recientes.
+  for (let id = 101; id <= 170; id += 1) save(`${id}.json`, { subject: `Paso ${id}`, status: 'pending' });
+  const many = await savedTasks('s-1', env);
+  assert.deepEqual([many.length, many[0].id, many.at(-1).id], [60, '111', '170']);
+});
+
+test('al retomar una conversación, el panel recupera su plan y lo sigue', () => {
+  const sent = [];
+  const plans = createPlanTracker({ send: (...args) => sent.push(args), now: () => 1000 });
+  const tasks = [{ id: '4', subject: 'Crearlo', status: 'completed' }, { id: '5', subject: 'Probarlo', status: 'in_progress' }, { id: '6', subject: '', status: 'pending' }];
+  plans.restore('t1', 's1', tasks);
+  assert.deepEqual(plans.get('t1').steps, [
+    { id: '4', text: 'Crearlo', status: 'done' }, { id: '5', text: 'Probarlo', status: 'work' }, { id: '6', text: 'Paso 6', status: 'todo' },
+  ]);
+  assert.deepEqual(sent.at(-1).slice(0, 2), ['plan:update', 't1']);
+  // Los avisos de esa conversación lo siguen: no empieza de cero.
+  plans.event('t1', hook('UserPromptSubmit', {}));
+  plans.event('t1', updated('5', 'completed'));
+  plans.event('t1', created('7', 'Contarlo'));
+  assert.deepEqual(plans.get('t1').steps.map((s) => s.status), ['done', 'done', 'todo', 'todo']);
+  // La sesión se reinicia con la app abierta: vale lo que hay (lo guardado puede ser anterior).
+  plans.restore('t1', 's1', tasks);
+  assert.equal(plans.get('t1').total, 4);
+  // Sin tareas guardadas no se toca nada; con otra conversación, el plan es el suyo.
+  plans.restore('t1', 's2', []);
+  assert.equal(plans.get('t1').total, 4);
+  plans.restore('t1', 's2', [{ id: '1', subject: 'De otra', status: 'completed' }]);
+  assert.deepEqual(plans.get('t1').steps.map((s) => s.text), ['De otra']);
+  // Con todo terminado, el siguiente encargo empieza un plan nuevo.
+  plans.event('t1', hook('UserPromptSubmit', { session_id: 's2' }));
+  plans.event('t1', created('2', 'Otra cosa', { session_id: 's2' }));
+  assert.deepEqual(plans.get('t1').steps.map((s) => s.text), ['Otra cosa']);
 });
 
 test('con TodoWrite (modelos anteriores) llega la lista entera', () => {

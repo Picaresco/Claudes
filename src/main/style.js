@@ -13,6 +13,10 @@
 //   o una pantalla, para que el diseño tenga personalidad y no parezca una plantilla. No
 //   tiene hooks, así que se carga también sin Git Bash.
 //
+//   claudhome-plan, propio: evita que Claude Code despliegue su lista de tareas en la
+//   conversación (el plan ya está en el panel «Actividad»). Solo en las sesiones en las que
+//   se le pide a Claude que la lleve (main.js, createPty). Cómo funciona, en su README.md.
+//
 //   «You should know», integrado en Claude Code y apagado de serie: un agente aparte
 //   avisa con tarjetas («Heads up», «You should know») de lo que conviene saber.
 //   ClaudHome lo enciende en sus sesiones salvo que el usuario lo haya decidido en su
@@ -29,7 +33,9 @@ const path = require('path');
 const EXPLAIN_PLUGIN = 'explanatory-output-style';
 const DESIGN_PLUGIN = 'frontend-design';
 const SUPERPOWERS_PLUGIN = 'superpowers'; // solo en las pestañas con SuperPowers (main.js, createPty)
-const BUNDLED_PLUGINS = [EXPLAIN_PLUGIN, DESIGN_PLUGIN, SUPERPOWERS_PLUGIN];
+const PLAN_PLUGIN = 'claudhome-plan'; // solo en las que llevan el plan (main.js, createPty)
+const BUNDLED_PLUGINS = [EXPLAIN_PLUGIN, DESIGN_PLUGIN, SUPERPOWERS_PLUGIN, PLAN_PLUGIN];
+const ON_REQUEST = new Set([SUPERPOWERS_PLUGIN, PLAN_PLUGIN]); // no van con los de siempre (sessionPlugins)
 const NEEDS_BASH = new Set([EXPLAIN_PLUGIN]); // los que tienen hooks de bash
 const OFFICIAL_MARKETPLACE = 'claude-plugins-official';
 const YOU_SHOULD_KNOW = 'cc-plugin-you-should-know@builtin';
@@ -103,10 +109,11 @@ function createStyle({ srcDir, dstDir, userSettings, gitBash, tabs, log, label }
       const key = `${p.name}@${OFFICIAL_MARKETPLACE}`;
       return p.name === EXPLAIN_PLUGIN ? enabled[key] === true : Object.prototype.hasOwnProperty.call(enabled, key);
     };
-    return pluginDirs.filter((p) => p.name !== SUPERPOWERS_PLUGIN && usable(p) && !decided(p) && !(brief && p.name === EXPLAIN_PLUGIN));
+    return pluginDirs.filter((p) => !ON_REQUEST.has(p.name) && usable(p) && !decided(p) && !(brief && p.name === EXPLAIN_PLUGIN));
   }
-  // El de SuperPowers ({ name, dir }), si se ha podido preparar.
+  // El de SuperPowers y el del plan ({ name, dir }), si se han podido preparar.
   const superpowersPlugin = () => pluginDirs.find((p) => p.name === SUPERPOWERS_PLUGIN) || null;
+  const planPlugin = () => pluginDirs.find((p) => p.name === PLAN_PLUGIN) || null;
 
   // ¿Tiene el usuario el plugin explicativo instalado y activado en su Claude Code?
   const userExplains = () => (userSettings().enabledPlugins || {})[`${EXPLAIN_PLUGIN}@${OFFICIAL_MARKETPLACE}`] === true;
@@ -140,6 +147,7 @@ function createStyle({ srcDir, dstDir, userSettings, gitBash, tabs, log, label }
     prepare,
     sessionPlugins,
     superpowersPlugin,
+    planPlugin,
     sessionSettings,
     started,
     update,
@@ -148,4 +156,4 @@ function createStyle({ srcDir, dstDir, userSettings, gitBash, tabs, log, label }
   };
 }
 
-module.exports = { createStyle, EXPLAIN_PLUGIN, DESIGN_PLUGIN, SUPERPOWERS_PLUGIN, YOU_SHOULD_KNOW, BRIEF_TEXT };
+module.exports = { createStyle, EXPLAIN_PLUGIN, DESIGN_PLUGIN, SUPERPOWERS_PLUGIN, PLAN_PLUGIN, YOU_SHOULD_KNOW, BRIEF_TEXT };

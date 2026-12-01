@@ -1,0 +1,8 @@
+{
+  "name": "claudhome-plan",
+  "description": "El plan de ClaudHome: Claude Code guarda sus tareas como siempre, pero no despliega la lista en la conversación (ya está en el panel «Actividad»). Con Ctrl+T se puede abrir.",
+  "version": "1.0.0",
+  "author": {
+    "name": "ClaudHome"
+  }
+}

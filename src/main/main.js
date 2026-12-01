@@ -34,7 +34,7 @@ const { createOptimizeHints } = require('./optimize-hint');
 const { createChecker } = require('./optimize-check');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
-const { createPlanTracker, PLAN_NOTE } = require('./plan');
+const { createPlanTracker, savedTasks, PLAN_NOTE } = require('./plan');
 const { isAgentReport } = require('./turns');
 const { createSuperpowers, powerEffort, powerEnv } = require('./superpowers');
 const { boot } = require('./boot');
@@ -265,6 +265,11 @@ async function createPty(o) {
   // SuperPowers: sus habilidades (src/plugins/superpowers).
   const powerPlugin = powers ? style.superpowersPlugin() : null;
   if (powerPlugin) plugins.push(powerPlugin);
+  // El plan ya está en el panel: la lista de tareas no se despliega en la conversación.
+  const planPlugin = planOn ? style.planPlugin() : null;
+  if (planPlugin) plugins.push(planPlugin);
+  // Y al retomarla (p. ej. al volver a abrir la app), el panel recupera el plan que tenga guardado.
+  if (chosen.resumed && planTracker) planTracker.restore(o.id, chosen.sessionId, await savedTasks(chosen.sessionId));
   for (const plugin of plugins) args.push('--plugin-dir', plugin.dir);
   style.started(o.id, plugins);
   const extraEnv = { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDES_TAB_ID: o.id, ...(powers ? powerEnv() : {}) };
@@ -540,7 +545,8 @@ if (!app.requestSingleInstanceLock()) {
       // El panel «Actividad», después de contestar al hook (lee el registro de la conversación) y
       // en el orden de llegada, con lo que ya se sabe de Stop (pruebas, revisión).
       const forActivity = { ...event };
-      setImmediate(() => narrator.event(tabId, forActivity));
+      // Los cambios del plan llegan dos veces (relayed, hooks.js): se cuentan una. El plan mira las dos.
+      if (!event.relayed) setImmediate(() => narrator.event(tabId, forActivity));
       if (planTracker) planTracker.event(tabId, forActivity); // el plan, al pie del panel
 
       delete event.narr; // solo para el panel «Actividad»
@@ -753,7 +759,7 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     const pluginNames = style.prepare();
-    appLog(`plugins preparados (el de SuperPowers, solo en sus pestañas): ${pluginNames.join(', ') || 'ninguno'}${gitBash ? '' : ' (sin Git Bash, sin el explicativo)'}`);
+    appLog(`plugins preparados (el de SuperPowers y el del plan, solo en sus pestañas): ${pluginNames.join(', ') || 'ninguno'}${gitBash ? '' : ' (sin Git Bash, sin el explicativo)'}`);
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,

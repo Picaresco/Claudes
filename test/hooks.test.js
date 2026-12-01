@@ -68,7 +68,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
     toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, readCut: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
-    toolUseId: 'tu1', shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
+    toolUseId: 'tu1', relayed: false, shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».
     narr: { input: { command: 'npm test', description: '' }, task: null, agentId: null, agentType: null, transcript: null, last: null, error: null, interrupted: false },
   });
@@ -76,6 +76,20 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   const bad = await post(`http://127.0.0.1:${server.port}/hook/${'0'.repeat(32)}/t1/Stop`, {});
   assert.equal(bad.status, 404);
   assert.equal(events.length, 1);
+});
+
+test('los cambios del plan que hace la extensión se reconocen, y llegan igual', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  const task = { tool_input: { subject: 'Uno' }, tool_response: { task: { id: '1', subject: 'Uno' } } };
+  const calls = [
+    ['TaskCreate', 'toolu_plugin_d12c'], ['TaskCreate', 'toolu_014k'], ['TaskUpdate', 'toolu_plugin_ed24'],
+    ['Bash', 'toolu_plugin_03bd'], // otra cosa que haga una extensión del usuario: cuenta
+    ['TaskCreate', undefined],
+  ];
+  for (const [name, id] of calls) await post(urlOf('PostToolUse'), { session_id: 's1', tool_name: name, tool_use_id: id, ...task });
+  await waitFor(() => events.length === calls.length);
+  assert.deepEqual(events.map((e) => e.relayed), [true, false, true, false, false]);
+  assert.deepEqual(events[0].narr.task, { id: '1', subject: 'Uno', status: 'pending' }); // el plan ya la puede apuntar
 });
 
 test('de un aviso enorme se lee el principio', async (t) => {

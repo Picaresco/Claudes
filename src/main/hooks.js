@@ -126,6 +126,12 @@ function taskInfo(eventName, payload) {
   return null;
 }
 
+// ¿Es la llamada que hace la extensión del plan (src/plugins/claudhome-plan) en lugar de la de
+// Claude? La de Claude también avisa, así que cada cambio llega dos veces. Claude Code pone este
+// principio al número de lo que llama una extensión.
+const relayedTask = (payload) => (payload.tool_name === 'TaskCreate' || payload.tool_name === 'TaskUpdate')
+  && typeof payload.tool_use_id === 'string' && payload.tool_use_id.startsWith('toolu_plugin_');
+
 // Del aviso entero, lo del panel «Actividad»: el paso, de qué agente es (si no es Claude), el
 // registro de la conversación, la última respuesta (al pararse) y el error (si ha fallado).
 // No sale del proceso principal: main.js lo quita antes de pasar el aviso a la interfaz.
@@ -413,6 +419,7 @@ class HookServer {
         stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,
         // Para emparejar el antes y el después de una misma llamada.
         toolUseId: typeof payload.tool_use_id === 'string' ? payload.tool_use_id.slice(0, 200) : null,
+        relayed: relayedTask(payload),
         // De una orden ya ejecutada: entera, con su salida (solo para el proceso principal).
         shell: shellResult(eventName, payload, partial),
         // Para el panel «Actividad» (solo para el proceso principal).
