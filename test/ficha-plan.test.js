@@ -865,3 +865,33 @@ test('lo que no se recuerda de un punto se cuenta por archivos, no por lecturas'
   s.read('y-otro.js');
   assert.deepEqual([s.step('1').reads.length, s.step('1').moreReads], [200, 2]);
 });
+
+test('el medidor cuenta lo que tarda mirar la carpeta y lo que espera Claude', async () => {
+  const d = fakeDisk({ 'a.js': 'a\n' });
+  const s = setup({ look: d.look });
+  s.add('1', 'Uno');
+  assert.equal(s.plans.detail('t1').meter, null); // aún sin ninguna foto
+  s.set('1', 'in_progress');
+  await s.run('node a.js', () => d.disk.set('a.js', 'b\n'));
+  await s.seen();
+  const m = s.plans.detail('t1').meter;
+  assert.ok(m.looks >= 2 && m.waits >= 1 && m.timeouts === 0, JSON.stringify(m));
+  for (const k of ['avg', 'max', 'last', 'waited']) assert.ok(Number.isInteger(m[k]) && m[k] >= 0, k);
+  assert.ok(m.max >= m.avg && m.max >= m.last, JSON.stringify(m));
+});
+
+test('si mirar la carpeta tarda más de 1,5 s, Claude deja de esperar y el medidor lo cuenta', async () => {
+  const d = fakeDisk({});
+  let slow = false;
+  const look = async (...args) => { if (slow) await new Promise((resolve) => { setTimeout(resolve, 2000); }); return d.look(...args); };
+  const s = setup({ look });
+  s.add('1', 'Uno');
+  s.set('1', 'in_progress');
+  await s.seen();
+  slow = true;
+  await s.run('node lento.js', () => d.disk.set('x.js', 'x\n'));
+  const began = Date.now();
+  await s.seen();
+  assert.ok(Date.now() - began < 1900, 'no espera más de 1,5 s');
+  assert.equal(s.plans.detail('t1').meter.timeouts, 1);
+});

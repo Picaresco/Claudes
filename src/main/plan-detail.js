@@ -503,14 +503,20 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
       added: d.added, was: d.was, changed: d.changed, reopened: d.reopened,
     };
   }
-  // Lo de todo el plan: archivos sin punto, puntos quitados y si se mira la carpeta.
+  // Lo de todo el plan: archivos sin punto, puntos quitados, si se mira la carpeta y lo que cuesta
+  // mirarla (meter: ms de media, la foto más lenta y la última, y lo que ha esperado Claude).
   function planView(st) {
     const w = watches.of(st.tab);
     const loose = [...st.loose.values()];
+    const s = w.stats;
     return {
       loose: { names: loose.slice(-MAX_NAMES).reverse(), total: loose.length },
       removed: { names: st.removed.slice(-MAX_NAMES).reverse(), total: st.removed.length },
       watch: { state: w.state, why: w.why, partial: w.partial },
+      meter: s.looks ? {
+        looks: s.looks, avg: Math.round(s.total / s.looks), max: Math.round(s.max), last: Math.round(s.last),
+        waits: s.waits, waited: Math.round(s.waited), timeouts: s.timeouts,
+      } : null,
     };
   }
 

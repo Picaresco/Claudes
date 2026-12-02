@@ -15,7 +15,7 @@
 import { api, $, el } from './dom.js';
 import { focusTerminal } from './views.js';
 import {
-  NONE, STATE, timeText, titleText, namesText, testInfo, fileRows, fileChips, marks, planNotes, grid, pageOf, tabWindow, largest,
+  NONE, STATE, timeText, titleText, namesText, testInfo, fileRows, fileChips, marks, planNotes, meterText, grid, pageOf, tabWindow, largest,
 } from './plan-sheet-data.js';
 
 const ROW_TIERS = [[], ['lean'], ['lean', 'leaner'], ['lean', 'leaner', 'leanest']]; // cómo se recorta el Resumen
@@ -418,6 +418,17 @@ function tick() {
 }
 // Los datos nuevos: si solo ha pasado el tiempo, no se vuelve a pintar nada. La vista, el punto
 // activo, la página y el foco se conservan.
+// El medidor del pie (solo se ve en el Resumen). Cambia con cada foto: va aparte de lo demás, para no
+// volver a pintar las filas por él.
+function drawMeter() {
+  const meter = meterText(data.meter);
+  const node = $('#ps-meter');
+  node.hidden = !meter;
+  node.replaceChildren(...(meter ? [el('span', 'ps-meter-long', meter.text), el('span', 'ps-meter-short', meter.short)] : []));
+  node.title = meter ? meter.title : '';
+  node.dataset.tone = meter ? meter.tone : '';
+  dialog().classList.toggle('metered', Boolean(meter));
+}
 function paint(next) {
   data = next;
   if (indexOf(current) < 0) current = (data.steps.find((s) => s.status === 'work') || data.steps.find((s) => s.status !== 'done') || data.steps[0]).id;
@@ -434,6 +445,7 @@ function paint(next) {
     if (same) same.focus(); else keepFocus();
   }
   tick();
+  drawMeter();
 }
 async function load() {
   const mine = ++asked;

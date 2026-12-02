@@ -60,6 +60,11 @@
 .ps-foot > :first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lo de todo el plan: archivos sin punto claro, o que no se puede ver todo. */
 .ps-notice { flex: 0 1 auto; max-width: 62%; color: var(--warn); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Lo que cuesta actualizar el plan: solo en el Resumen; en ámbar si es lento. */
+.ps-meter { flex: 0 1 auto; max-width: 46%; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
+.ps-meter[data-tone="warn"] { color: var(--warn); }
+#dlg-plan.det .ps-meter { display: none; }
+.ps-meter-short { display: none; }
 .ps-pager { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ps-page { display: grid; place-items: center; width: 24px; height: 22px; border: 1px solid var(--line2); border-radius: 6px; background: var(--bg2); color: var(--txt); font-size: 13px; line-height: 1; }
 .ps-page:hover { border-color: var(--focus); }
@@ -202,8 +207,8 @@
   .ps-stage { margin: 8px 0; }
 }
 @media (max-height: 640px) {
-  #dlg-plan:not(.paged):not(.noted) .ps-foot, #dlg-plan.det .ps-foot { display: none; } /* las tarjetas necesitan el sitio */
-  #dlg-plan.noted #ps-foot { display: none; } /* con poco alto, el aviso antes que la ayuda */
+  #dlg-plan:not(.paged):not(.noted):not(.metered) .ps-foot, #dlg-plan.det .ps-foot { display: none; } /* las tarjetas necesitan el sitio */
+  #dlg-plan:is(.noted, .metered) #ps-foot { display: none; } /* con poco alto, el aviso y el medidor antes que la ayuda */
   .ps-notice { max-width: none; flex: 1; }
   .ps-grid { gap: calc(7px * var(--q)) calc(22px * var(--q)); }
   .ps-top { margin-bottom: calc(8px * var(--q)); }
@@ -211,6 +216,8 @@
   .ps-note, .ps-partial { margin-top: calc(6px * var(--q)); }
 }
 @container (max-width: 700px) {
+  .ps-meter-long { display: none; }
+  .ps-meter-short { display: inline; }
   .ps-seg svg { display: none; }
   .ps-seg button { padding: 6px 10px; }
   .ps-card { width: 84%; }

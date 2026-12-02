@@ -102,3 +102,25 @@ test('con muchos puntos: columnas, páginas y pestañas, sin dejar nada fuera', 
   assert.equal(largest(0.74, 1.15, (k) => k <= 0.93), 0.93);
   assert.equal(largest(0.74, 1.15, () => false), null);
 });
+
+test('el medidor del Resumen: lo que tarda actualizar el plan y lo que ha esperado Claude', async () => {
+  const { meterText, msText } = await load();
+  assert.deepEqual([msText(45.4), msText(999), msText(1200), msText(15000)], ['45 ms', '999 ms', '1,2 s', '15 s']);
+  assert.equal(meterText(null), null);
+  assert.equal(meterText({ looks: 0 }), null);
+  const fast = meterText({ looks: 23, avg: 45, max: 120, last: 41, waits: 9, waited: 380, timeouts: 0 });
+  assert.equal(fast.text, 'Actualizar el plan: 45 ms de media · Claude ha esperado 380 ms');
+  assert.equal(fast.short, 'Actualizar el plan: 45 ms · espera 380 ms');
+  assert.equal(fast.tone, '');
+  assert.match(fast.title, /La ha mirado 23 veces: 45 ms de media, la más lenta 120 ms y la última 41 ms\./);
+  assert.match(fast.title, /Claude ha esperado 380 ms en total, en 9 órdenes\./);
+  assert.doesNotMatch(fast.title, /se agotó/);
+  // Sin esperas todavía, solo la media.
+  const first = meterText({ looks: 1, avg: 70, max: 70, last: 70, waits: 0, waited: 0, timeouts: 0 });
+  assert.deepEqual([first.text, first.short], ['Actualizar el plan: 70 ms de media', 'Actualizar el plan: 70 ms']);
+  // Lento o con la espera agotada: en ámbar, y se dice.
+  assert.equal(meterText({ looks: 4, avg: 650, max: 900, last: 600, waits: 3, waited: 2100, timeouts: 0 }).tone, 'warn');
+  const tired = meterText({ looks: 4, avg: 120, max: 3100, last: 90, waits: 3, waited: 3200, timeouts: 1 });
+  assert.equal(tired.tone, 'warn');
+  assert.match(tired.title, /1 vez se agotó la espera de 1,5 s/);
+});

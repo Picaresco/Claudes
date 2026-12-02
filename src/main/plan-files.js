@@ -58,6 +58,9 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     dirty: false, seq: 0, done: 0, at: 0, fails: 0, timer: null, waiters: [],
     rev: 0, // cuántos cambios se han visto (para saber si unas pruebas son anteriores)
     holes: 0, // veces que ha dejado de verse todo (se deja de mirar, o hay algo dentro que no se mira)
+    // Lo que cuesta (medidor de la ficha): fotos hechas, sus ms (en total, la más lenta y la última),
+    // y las veces que Claude ha esperado antes de una orden, cuánto en total y cuántas se agotó la espera.
+    stats: { looks: 0, total: 0, max: 0, last: 0, waits: 0, waited: 0, timeouts: 0 },
     revs: new Map(), // archivo → { name, rev, edit, doc }: cuándo se vio cambiar por última vez
   });
 
@@ -116,7 +119,10 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     w.edits = new Map();
     let result = null;
     let failure = null;
+    const began = performance.now();
     try { result = await look(w.root, w.last); } catch (err) { failure = err.why || 'fail'; }
+    const took = performance.now() - began;
+    Object.assign(w.stats, { looks: w.stats.looks + 1, total: w.stats.total + took, max: Math.max(w.stats.max, took), last: took });
     w.span = null;
     if (!watches.has(keyOf(w.root)) || watches.get(keyOf(w.root)) !== w) return; // ya no se vigila
     if (failure) {
@@ -310,9 +316,15 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     const target = w.span ? w.seq + (w.dirty ? 1 : 0) : w.seq + (w.dirty || !w.last ? 1 : 0);
     if (w.done >= target && w.state === 'on') return Promise.resolve(true);
     pump(w);
+    const began = performance.now();
+    const waited = (gaveUp) => {
+      w.stats.waits += 1;
+      w.stats.waited += performance.now() - began;
+      if (gaveUp) w.stats.timeouts += 1;
+    };
     return new Promise((resolve) => {
-      const waiter = { target, resolve: () => { clearTimeout(timer); resolve(w.state === 'on' && w.done >= target); } };
-      const timer = setTimeout(() => { w.waiters = w.waiters.filter((x) => x !== waiter); resolve(false); }, limit);
+      const waiter = { target, resolve: () => { clearTimeout(timer); waited(false); resolve(w.state === 'on' && w.done >= target); } };
+      const timer = setTimeout(() => { w.waiters = w.waiters.filter((x) => x !== waiter); waited(true); resolve(false); }, limit);
       w.waiters.push(waiter);
     });
   }

@@ -138,3 +138,26 @@ export function largest(low, high, fits) {
   }
   return a / 100;
 }
+
+// ── Lo que cuesta actualizar el plan (medidor al pie del Resumen) ──
+const SLOW_MS = 300; // de media, a partir de aquí se avisa en ámbar
+const WAIT_LIMIT = '1,5 s'; // lo que espera Claude como mucho antes de cada orden (plan-files.js)
+// «45 ms», «1,2 s».
+export const msText = (n) => (n < 1000 ? `${Math.round(n)} ms` : `${(n / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 })} s`);
+// meter: el de plan-detail.js (o null). Devuelve { text, short (para una ficha estrecha), title, tone }
+// o null si aún no hay nada.
+export function meterText(meter) {
+  if (!meter || !meter.looks) return null;
+  const waited = meter.waits ? ` · Claude ha esperado ${msText(meter.waited)}` : '';
+  return {
+    text: `Actualizar el plan: ${msText(meter.avg)} de media${waited}`,
+    short: `Actualizar el plan: ${msText(meter.avg)}${meter.waits ? ` · espera ${msText(meter.waited)}` : ''}`,
+    title: [
+      `Para saber qué archivos cambia cada punto, ClaudHome mira la carpeta del proyecto, y antes de cada orden de Claude espera a haberla mirado (${WAIT_LIMIT} como mucho).`,
+      `La ha mirado ${plural(meter.looks, 'vez', 'veces')}: ${msText(meter.avg)} de media, la más lenta ${msText(meter.max)} y la última ${msText(meter.last)}.`,
+      `Claude ha esperado ${msText(meter.waited)} en total, en ${plural(meter.waits, 'orden', 'órdenes')}.`,
+      ...(meter.timeouts ? [`${plural(meter.timeouts, 'vez', 'veces')} se agotó la espera de ${WAIT_LIMIT} y Claude siguió sin esperar más.`] : []),
+    ].join('\n'),
+    tone: meter.avg >= SLOW_MS || meter.timeouts > 0 ? 'warn' : '',
+  };
+}
