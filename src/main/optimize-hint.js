@@ -112,6 +112,7 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
   const nameOf = (key) => { for (const [, tab] of tabs.map) if (tab.folder && norm(tab.folder) === key && tab.name) return tab.name; return path.basename(key); };
   const offers = new Map(); // proyecto → oferta lista (optimize-prep.js)
   const preparing = new Set(); // proyectos con una preparación o comprobación en marcha
+  const halted = new Set(); // y los que el usuario ha parado («Parar»)
   const work = new Set(); // promesas en marcha (para las pruebas: settled)
   const track = (p) => { work.add(p); p.finally(() => work.delete(p)); return p; };
 
@@ -177,8 +178,11 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     if (rec0.need && now() - rec0.need.at < NEED_WAIT) return;
     if (rec0.blocked && now() - rec0.blocked.at < BLOCKED_WAIT) return;
     preparing.add(key);
+    halted.delete(key);
     push(key);
-    const allowed = () => record(key).consent === 'si'; // se puede retirar mientras tanto
+    // El permiso se puede retirar mientras tanto, y el usuario puede pulsar «Parar».
+    const allowed = () => record(key).consent === 'si' && !halted.has(key);
+    let behind = false; // el proyecto ha avanzado mientras se preparaba
     track((async () => {
       try {
         // ¿Se puede preparar tal cual, o antes hay que guardar el estado (eso, con un clic)?
@@ -194,13 +198,20 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
         const result = await preparer.prepare({ key, project: { ...info, name: nameOf(key) }, hypothesis });
         if (result.busy) return;
         if (!allowed()) { if (result.offer) preparer.forget(result.folder); return; }
-        if (result.offer) offers.set(key, result);
-        else if (result.reason !== 'parada') attempted(key, result.reason || 'sin mejora');
+        if (result.offer) {
+          offers.set(key, result);
+          // Si mientras tanto se ha confirmado algo en esa rama, se vuelve a comprobar ya sobre lo
+          // nuevo, antes de enseñarla: así «Aplicar» no se encuentra con otro proyecto (visto en
+          // la prueba real: la oferta salía y al pulsar decía que el proyecto había cambiado).
+          const latest = await project(folder).catch(() => null);
+          behind = Boolean(latest && latest.ok && latest.branch === result.branch && latest.sha !== result.baseSha);
+        } else if (result.reason !== 'parada') attempted(key, result.reason || 'sin mejora');
       } catch (err) {
         attempted(key, `error (${err.message})`);
       } finally {
         preparing.delete(key);
-        push(key, offers.has(key) ? { first: true } : {});
+        if (behind && offers.has(key)) recheck(key); // avisa ella (y, si no puede empezar, se ofrece tal cual)
+        if (!preparing.has(key)) push(key, offers.has(key) ? { first: true } : {});
       }
     })());
   }
@@ -457,10 +468,16 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     return push(key);
   }
 
-  // «Parar» la preparación en marcha de este proyecto.
+  // «Parar» la preparación en marcha de este proyecto (también si aún está empezando). Cuenta
+  // como intento: no vuelve a empezar con el siguiente cambio, sino pasados unos días y cambios,
+  // como cuando una mejora no sale. Cerrar la app, en cambio, no cuenta: se retoma al volver.
   function stop(tabId) {
     const key = keyOf(tabId);
-    if (key && preparer) preparer.stop(key);
+    if (!key || !preparing.has(key)) return hint(tabId);
+    halted.add(key);
+    if (preparer) preparer.stop(key);
+    attempted(key, 'parada por el usuario');
+    log(`Optimiza: ${label(tabId)} para la preparación de la mejora`);
     return hint(tabId);
   }
 

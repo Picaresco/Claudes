@@ -10,6 +10,7 @@ const { runGit } = require('./git');
 const { testCounts } = require('./hooks');
 const { commandProblem, MEASURE_DIR } = require('./optimize-guard');
 const { measureRepo, compareStructure } = require('./structure');
+const { removeTree } = require('./fs-tree');
 
 const ROUNDS = 6; // rondas de medida (par: la mitad empieza cada versión)
 const MAX_NOISE = 0.05; // ruido máximo de una medida (desviación absoluta mediana / mediana)
@@ -291,7 +292,7 @@ async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env
   const vnueva = path.join(work, 'vnueva');
   const no = (reason, extra = {}) => ({ offer: false, reason, rows: [], tests: null, review: null, ...extra });
   try {
-    for (const dir of [vbase, vnueva]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const dir of [vbase, vnueva]) removeTree(dir);
     for (const [spec, dest] of [[base, vbase], [nueva, vnueva]]) {
       const copy = await cloneAt({ from: spec.from, sha: spec.sha, dest, deps, files, git });
       if (!copy.ok) return no(copy.error);

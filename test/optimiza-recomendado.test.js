@@ -237,11 +237,86 @@ test('descartar, quitar el permiso y parar', async (t) => {
   await s.hints.settled();
   assert.equal(s.hints.discard('t1').ready, false);
   assert.match(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt.reason, /descartada/);
-  s.hints.stop('t1');
-  assert.deepEqual(s.prepared.find(([k]) => k === 'stop')[1], Object.keys(s.data.optimizeHints)[0]);
+  s.hints.stop('t1'); // sin nada en marcha, «Parar» no hace nada
+  assert.equal(s.prepared.filter(([k]) => k === 'stop').length, 0);
   const off = s.hints.setAllowed('t1', false);
   assert.equal(off.allowed, 'no');
   assert.equal(s.hints.setAllowed('t1', true).allowed, 'si');
+});
+
+// Visto en la prueba real (2026-12-02): tras «Parar», el siguiente cambio de Claude la volvía a
+// poner en marcha (o pedía otra vez guardar el estado).
+test('«Parar» cuenta como intento: el siguiente cambio no la vuelve a poner en marcha', async (t) => {
+  let finish = null;
+  let calls = 0;
+  const s = setup(t, { prep: () => { calls += 1; return calls === 1 ? new Promise((r) => { finish = r; }) : { offer: false, reason: 'sin mejora' }; } });
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  await s.hints.consent('t1', 'si');
+  while (!finish) await new Promise((r) => { setImmediate(r); });
+  assert.equal(s.hints.hint('t1').preparing, true);
+  s.hints.stop('t1');
+  finish({ offer: false, reason: 'parada' });
+  await s.hints.settled();
+  const key = Object.keys(s.data.optimizeHints)[0];
+  assert.deepEqual(s.prepared.filter(([k]) => k === 'stop').map(([, k]) => k), [key]);
+  assert.match(s.data.optimizeHints[key].attempt.reason, /parada por el usuario/);
+  assert.match(s.logs.join('\n'), /para la preparación/);
+  await s.edits('a.js', 5);
+  assert.equal(calls, 1); // no vuelve a empezar
+  assert.equal(s.hints.hint('t1').ask, null); // ni pide guardar el estado
+  // Pasados unos días y cambios, se vuelve a mirar, como tras una mejora que no sale.
+  s.tick(RECHECK_DAYS * DAY);
+  await s.edits('a.js', RECHECK_EDITS);
+  assert.equal(s.asked.length, 2);
+  assert.equal(calls, 2);
+});
+
+// Visto en la prueba real (2026-12-02): con un commit a mitad de la preparación, la oferta salía y
+// al pulsar «Aplicar» decía que el proyecto había cambiado.
+test('si se confirma algo mientras se prepara, se vuelve a comprobar antes de ofrecerla', async (t) => {
+  const s = setup(t, { prep: (req) => { s.move(); return { offer: true, tipo: 'rendimiento', reason: 'x 50 % mejor', folder: req.project.folder, taller: 'T', baseSha: req.project.sha, newSha: 'b'.repeat(40), branch: 'main', rows: [], at: 0 }; } });
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  await s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  assert.deepEqual(s.prepared.filter(([k]) => k !== 'stop').map(([k]) => k), ['prepare', 'reverify']);
+  assert.equal(s.prepared.find(([k]) => k === 'reverify')[1].project.sha, 'c'.repeat(40)); // sobre lo nuevo
+  const h = s.hints.hint('t1');
+  assert.deepEqual([h.ready, h.preparing], [true, false]);
+  // El aviso de «mejora lista» sale una sola vez, ya con la comprobada sobre lo nuevo.
+  const ready = s.sent.filter(([, id, x]) => id === 't1' && x.ready && x.first);
+  assert.equal(ready.length, 1);
+  assert.equal(s.sent.filter(([, id, x]) => id === 't1' && x.ready).length, 1);
+});
+
+test('«Parar» mientras aún mira el proyecto: no llega a preparar nada', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  let release;
+  s.hold = new Promise((r) => { release = r; });
+  await s.hints.consent('t1', 'si');
+  assert.equal(s.hints.hint('t1').preparing, true);
+  s.hints.stop('t1'); // mientras project() no ha contestado (el preparador aún no ha empezado)
+  release();
+  await s.hints.settled();
+  assert.equal(s.prepared.filter(([k]) => k === 'prepare').length, 0);
+  assert.match(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt.reason, /parada por el usuario/);
+  assert.equal(s.hints.hint('t1').preparing, false);
+});
+
+test('cerrar la app a mitad no cuenta como intento: se retoma con el siguiente aviso', async (t) => {
+  let calls = 0;
+  const s = setup(t, { prep: () => { calls += 1; return calls === 1 ? { offer: false, reason: 'parada' } : { offer: false, reason: 'sin mejora' }; } });
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  await s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  assert.equal(calls, 1);
+  assert.equal(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt, null);
+  await s.edits('a.js', 1);
+  assert.equal(calls, 2);
 });
 
 test('con otra preparación en marcha en la app, se espera al siguiente aviso', async (t) => {

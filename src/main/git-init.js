@@ -26,6 +26,7 @@ const { execFile } = require('child_process');
 const { findGit, runGit } = require('./git');
 const { scanText, decodeText } = require('./secrets');
 const { repoRoot } = require('./review');
+const { removeTree } = require('./fs-tree');
 
 const MAX_FILES = 5000;
 const MAX_TOTAL = 200 * 1024 * 1024;
@@ -227,7 +228,7 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
       log(`git local de ${label} en ${dir}: no se ha hecho la foto (${reason}), pero ya hay un commit de otro programa y no se toca`);
       return { state: 'exists' };
     }
-    try { if (fs.existsSync(path.join(gitDir, MARK))) fs.rmSync(gitDir, { recursive: true, force: true }); } catch (err) { log(`git local de ${label} en ${dir}: no se ha podido quitar el .git a medias (${err.message})`); }
+    try { if (fs.existsSync(path.join(gitDir, MARK))) removeTree(gitDir); } catch (err) { log(`git local de ${label} en ${dir}: no se ha podido quitar el .git a medias (${err.message})`); }
     return { state: 'failed', reason };
   };
   const skip = async (reason) => {

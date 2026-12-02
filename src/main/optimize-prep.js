@@ -20,6 +20,7 @@ const { detectTests } = require('./testcheck');
 const { MEASURE_DIR, checkManifest, guardSettings } = require('./optimize-guard');
 const { cloneAt, depsSize, runCommand, stats, readNumber, verify, killTree, MAX_DEPS, MAX_NOISE } = require('./optimize-verify');
 const { measureRepo, structureText } = require('./structure');
+const { removeTree } = require('./fs-tree');
 
 const STEP_A_MS = 10 * 60 * 1000;
 const STEP_B_MS = 40 * 60 * 1000;
@@ -233,13 +234,13 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
     const saveState = (state) => fs.writeFileSync(path.join(work, STATE), JSON.stringify({ ...state, key, project, hypothesis, at: Date.now() }, null, 2));
     const end = (result) => {
       if (!result.offer) {
-        try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* se limpia al arrancar */ }
+        try { removeTree(work); } catch { /* se limpia al arrancar */ }
       }
       log(`Optimiza: preparación de «${project.name}» ${result.offer ? 'lista' : `descartada (${result.reason})`}`);
       return result;
     };
     try {
-      fs.rmSync(work, { recursive: true, force: true });
+      removeTree(work);
       fs.mkdirSync(work, { recursive: true });
       saveState({ phase: 'preparando' });
       // 1. El taller, con sus dependencias, y sus pruebas en verde.
@@ -283,7 +284,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
         if (!(s.noise <= MAX_NOISE)) return end({ offer: false, reason: `la medida «${m.nombre}» no es estable` });
       }
       // El taller vuelve al commit de partida, sin los guiones de medida.
-      fs.rmSync(path.join(real, MEASURE_DIR), { recursive: true, force: true });
+      removeTree(path.join(real, MEASURE_DIR));
       await git(['reset', '--hard', '--quiet', project.sha], { cwd: real });
       await git(['clean', '-fdq'], { cwd: real });
       if (signal.aborted) return end({ offer: false, reason: 'parada' });
@@ -340,13 +341,13 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
     const work = keyDir(root(), project.folder);
     const fresh = path.join(work, 'taller-nuevo');
     const fail = (reason) => {
-      try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* se limpia al arrancar */ }
+      try { removeTree(work); } catch { /* se limpia al arrancar */ }
       log(`Optimiza: la mejora de «${project.name}» no se mantiene sobre los últimos cambios (${reason})`);
       return { offer: false, reason };
     };
     try {
       if (project.branch !== old.branch) return fail(`el proyecto está en otra rama («${project.branch}»)`);
-      fs.rmSync(fresh, { recursive: true, force: true });
+      removeTree(fresh);
       const copy = await cloneAt({ from: project.folder, sha: project.sha, dest: fresh, deps: project.folder, git });
       if (!copy.ok) return fail(copy.error);
       const real = fs.realpathSync.native(fresh);
@@ -369,7 +370,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       if (!(await git(['branch', '-f', BRANCH, newSha], { cwd: real })).ok) return fail('no se ha podido guardar la mejora');
       // El taller nuevo sustituye al anterior.
       const taller = path.join(work, 'taller');
-      fs.rmSync(taller, { recursive: true, force: true });
+      removeTree(taller);
       fs.renameSync(fresh, taller);
       const offer = {
         ...old, offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
@@ -406,7 +407,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       try { state = JSON.parse(fs.readFileSync(path.join(dir, STATE), 'utf8')); } catch { /* sin estado */ }
       if (state && state.phase === 'lista' && state.offer && fs.existsSync(state.offer.taller)) ready.push({ key: state.key, offer: state.offer });
       else {
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* en uso */ }
+        try { removeTree(dir); } catch { /* en uso */ }
       }
     }
     return ready;
@@ -414,7 +415,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
 
   // Borra lo de un proyecto (al aplicar o descartar).
   function forget(folder) {
-    try { fs.rmSync(keyDir(root(), folder), { recursive: true, force: true }); } catch { /* en uso: al arrancar */ }
+    try { removeTree(keyDir(root(), folder)); } catch { /* en uso: al arrancar */ }
   }
 
   const running = () => (current ? current.key : null);
