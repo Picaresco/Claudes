@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.40.0 — 2026-12-02
+- Al pie del Resumen de la ficha del plan, un medidor dice lo que tarda actualizar el plan (mirar la carpeta del proyecto) y lo que ha esperado Claude por ello, por ejemplo «Actualizar el plan: 11 ms de media · Claude ha esperado 57 ms». Al pasar el ratón, cuántas veces se ha mirado, la más lenta y si alguna vez se agotó la espera de 1,5 s. Sale en ámbar si de media pasa de 300 ms o se ha agotado la espera: en una carpeta grande o de red se nota enseguida.
+- Por dentro, limpieza sin cambios en lo que hace la app: código que no se usaba, funciones repetidas en un solo sitio y colores con su variable.
+
 ## 0.39.0 — 2026-12-02
 - El plan tiene ficha: el botón azul «Ver detalle» de la cabecera del plan la abre, crece desde él y ocupa el 80 % de la ventana. En «Resumen», una fila por punto con su estado, su tiempo, sus archivos, para qué es, qué hace y cómo se comprueba; al pulsarla, se abre en «Detallado», una tarjeta por punto que pasas con las flechas, las teclas, las pestañas numeradas o deslizando. Se actualiza sola, nunca tiene barra de desplazamiento y, con muchos puntos, usa varias columnas o páginas. Se cierra con la X, con Esc o pulsando fuera.
 - Los textos de cada punto los escribe Claude: ClaudHome le pide que en cada tarea diga para qué es, qué hace, cómo se comprobará y, si lo hay, un riesgo, y al terminarla, el resultado. Los tiempos, los archivos, las pruebas y las capturas son lo que ha visto ClaudHome. Lo que no se sabe sale con «—»: nunca se inventa.
