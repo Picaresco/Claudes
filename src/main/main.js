@@ -127,7 +127,10 @@ const send = (channel, ...args) => { if (wm) wm.send(channel, ...args); };
 const ptys = createPtys({
   pty,
   send: (channel, ...args) => {
-    if (channel === 'pty:exit' && narrator && typeof args[0] === 'string' && !args[0].includes(':')) narrator.exited(args[0]);
+    if (channel === 'pty:exit' && narrator && typeof args[0] === 'string' && !args[0].includes(':')) {
+      narrator.exited(args[0]);
+      planTracker.exited(args[0]); // y el tiempo de su punto deja de correr
+    }
     send(channel, ...args);
   },
   log: appLog,
@@ -473,7 +476,7 @@ if (!app.requestSingleInstanceLock()) {
       workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'),
       enabled: store.get('activityEnabled', true) !== false,
     });
-    planTracker = createPlanTracker({ send });
+    planTracker = createPlanTracker({ send, folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null, log: appLog });
     hookServer = new HookServer(path.join(app.getPath('userData'), 'hooks'), (tabId, event) => {
       if (DEV && process.env.CLAUDES_LOG_HOOKS) console.log('[hook]', event.event, event.prompt ? `«${event.prompt}»` : '');
       appLog(`hook de ${tabLabel(tabId)}: ${event.event}${event.toolName ? ` ${event.toolName}` : ''}${event.notificationType ? ` ${event.notificationType}` : ''}`);
@@ -511,8 +514,9 @@ if (!app.requestSingleInstanceLock()) {
       // Conversación resumida: con el siguiente mensaje se le recuerda cuándo pedir a Codex.
       if (event.event === 'PostCompact') { review.compacted(tabId); superpowers.compacted(tabId); }
       if (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') {
-        testcheck.toolUsed(tabId, event.toolName, event.toolInput, {
-          cwd: event.cwd, failed: event.event === 'PostToolUseFailure', background: event.background, shell: event.shell, toolUseId: event.toolUseId,
+        event.testRuns = testcheck.toolUsed(tabId, event.toolName, event.toolInput, {
+          // También la que Claude Code pasa sola a segundo plano: aún no ha terminado (no hay resultado).
+          cwd: event.cwd, failed: event.event === 'PostToolUseFailure', background: event.background || Boolean(event.narr && event.narr.leftRunning), shell: event.shell, toolUseId: event.toolUseId,
         });
         // La misma orden fallando una y otra vez: al tercer fallo seguido, que pare (se le dice al contestar).
         // (Solo un cambio de código vuelve a contar: una nota o el README entre intentos, no.)
@@ -574,6 +578,7 @@ if (!app.requestSingleInstanceLock()) {
       if (planTracker) planTracker.event(tabId, forActivity); // el plan, al pie del panel
 
       delete event.narr; // solo para el panel «Actividad»
+      delete event.testRuns; // solo para la ficha del plan
       send('hook', tabId, event);
     });
     // El usuario ha parado a Claude: no hay aviso de Claude Code, así que se le da uno a todo.
@@ -583,6 +588,7 @@ if (!app.requestSingleInstanceLock()) {
         appLog(`el usuario ha parado a Claude en ${tabLabel(tabId)}`);
         review.interrupted(tabId);
         narrator.event(tabId, { event: 'Interrupted' });
+        planTracker.event(tabId, { event: 'Interrupted' });
         send('hook', tabId, { event: 'Interrupted' });
       },
     });
@@ -658,6 +664,12 @@ if (!app.requestSingleInstanceLock()) {
     growth = new Growth({ store, log: appLog });
     secrets = new Secrets({ store, log: appLog });
     hookServer.respond = async (tabId, eventName, event, signal) => {
+      // Antes de cada herramienta que puede cambiar algo, el plan mira lo que cambió la anterior
+      // (plan-files.js): como mucho 1,5 s, y casi siempre ya está mirado.
+      if (eventName === 'PreToolUse') {
+        if (planTracker) await planTracker.ready(tabId, event);
+        return null;
+      }
       // Al pararse Claude: la revisión de Codex, si toca.
       if (eventName === 'Stop') {
         if (isClosing(tabId)) return null;
@@ -731,6 +743,7 @@ if (!app.requestSingleInstanceLock()) {
           return capture.take(tabId, args, { roots, base, signal }).then((shot) => {
             superpowers.captured(tabId, shot.images); // la pasada final sabe que ha mirado la pantalla
             if (narrator) narrator.captured(tabId, shot.files); // y el panel «Actividad», sus miniaturas
+            if (planTracker && Array.isArray(shot.files)) planTracker.captured(tabId, shot.files.length); // y el punto del plan
             logCdn(tabId, shot);
             return shot;
           });

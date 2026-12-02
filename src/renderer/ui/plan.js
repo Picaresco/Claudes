@@ -2,7 +2,9 @@
 // Los pasos que Claude apunta en su lista de tareas (src/main/plan.js), con su estado:
 // Terminado, Trabajando o Pendiente. Ocupa el cuarto de abajo de la columna; el paso en curso
 // siempre a la vista. Con todo terminado se pliega a su cabecera (pulsándola se despliega).
+// «Ver detalle» abre la ficha con todo lo de cada punto (plan-sheet.js).
 import { api, $, el } from './dom.js';
+import { openPlanSheet, closePlanSheet, planSheetTab, wirePlanSheet } from './plan-sheet.js';
 
 const plans = new Map(); // id de pestaña → { steps, done, total } o null
 const asked = new Set(); // pestañas cuyo plan ya se ha pedido al proceso principal
@@ -12,6 +14,9 @@ let onChange = () => {};
 
 const LABEL = { done: 'Terminado', work: 'Trabajando', todo: 'Pendiente' };
 const CHECK = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M5.3 8.2l1.9 1.9 3.6-3.8"/></svg>';
+// Hasta que se abre la ficha por primera vez, un aro señala su botón.
+const SEEN = 'planDetailSeen';
+const wasSeen = () => { try { return localStorage.getItem(SEEN) === '1'; } catch { return true; } };
 const finished = (plan) => Boolean(plan && plan.total && plan.done === plan.total);
 
 function step(s, n) {
@@ -39,6 +44,7 @@ export function renderPlan(tabId) {
   const plan = tabId ? plans.get(tabId) : null;
   const changedTab = shown !== tabId;
   shown = tabId;
+  if (planSheetTab() && planSheetTab() !== tabId) closePlanSheet({ now: true }); // se ve otra pestaña
   box.hidden = !plan;
   if (!plan) return;
   const done = finished(plan);
@@ -47,7 +53,9 @@ export function renderPlan(tabId) {
   box.classList.toggle('finished', done);
   $('#plan-head').setAttribute('aria-expanded', String(!fold));
   $('#plan-head').title = fold ? 'Ver los pasos del plan' : 'Plegar el plan';
-  $('#plan-count').textContent = done ? `Terminado · ${plan.total} de ${plan.total}` : `${plan.done} de ${plan.total} terminados`;
+  // Corto, para que quepa al lado de «Ver detalle»; entero, al pasar el ratón.
+  $('#plan-count').textContent = `${done ? 'Terminado · ' : ''}${plan.done} de ${plan.total}`;
+  $('#plan-count').title = `${plan.done} de ${plan.total} terminados`;
   $('#plan-fill').style.width = `${Math.round((plan.done / plan.total) * 100)}%`;
   const list = $('#plan-list');
   list.replaceChildren(...plan.steps.map(step));
@@ -67,10 +75,12 @@ export function setPlan(tabId, plan) {
   // Al empezar o terminar un plan, vuelve a lo de siempre: desplegado mientras se trabaja,
   // plegado al terminar.
   if (finished(before) !== finished(plans.get(tabId)) || !before) folded.delete(tabId);
+  if (!plans.get(tabId) && planSheetTab() === tabId) closePlanSheet({ now: true }); // ya no hay plan
   onChange(tabId);
 }
 
 export function forgetPlan(tabId) {
+  if (planSheetTab() === tabId) closePlanSheet({ now: true });
   plans.delete(tabId);
   asked.delete(tabId);
   folded.delete(tabId);
@@ -80,6 +90,15 @@ export function forgetPlan(tabId) {
 export function wirePlan(changed) {
   onChange = changed;
   api.onPlan(setPlan);
+  wirePlanSheet();
+  const more = $('#plan-more');
+  more.classList.toggle('hint', !wasSeen());
+  more.addEventListener('click', (e) => {
+    more.classList.remove('hint');
+    try { localStorage.setItem(SEEN, '1'); } catch { /* el aro volverá a salir */ }
+    const tabId = shown;
+    openPlanSheet(tabId, { keyboard: e.detail === 0, visible: () => shown === tabId });
+  });
   $('#plan-head').addEventListener('click', () => {
     if (!shown || !plans.get(shown)) return;
     const now = $('#act-plan').classList.contains('folded');

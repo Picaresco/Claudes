@@ -94,7 +94,7 @@ function narrInput(tool, input) {
     // La lista entera (el plan del panel «Actividad», plan.js), hasta 60 pasos.
     case 'TodoWrite': return { todos: Array.isArray(input.todos) ? input.todos.slice(0, 60).map((t) => ({ content: s(t && (t.content || t.activeForm), 120), status: s(t && t.status, 20) })) : [] };
     case 'TaskCreate': return { subject: s(input.subject || input.description, 150) };
-    case 'TaskUpdate': return { status: s(input.status, 20), subject: s(input.subject, 150) };
+    case 'TaskUpdate': return { id: s(input.taskId, 40), status: s(input.status, 20), subject: s(input.subject, 150) };
     case 'Skill': return { skill: s(input.skill || input.command || input.name, 80) };
     case 'AskUserQuestion': return { question: s(Array.isArray(input.questions) && input.questions[0] ? input.questions[0].question : input.question, 200) };
     default: break;
@@ -106,22 +106,28 @@ function narrInput(tool, input) {
 }
 
 // Una tarea de la lista de Claude ya apuntada o cambiada (el plan del panel «Actividad»,
-// plan.js): su número (en TaskCreate, el que devuelve Claude Code), el texto y el estado.
+// plan.js): su número (en TaskCreate, el que devuelve Claude Code), el texto y el estado. Si
+// vienen, también la descripción y el resultado que escribe Claude (ficha «Ver detalle»).
 function taskInfo(eventName, payload) {
   if (eventName !== 'PostToolUse') return null;
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const response = payload.tool_response && typeof payload.tool_response === 'object' ? payload.tool_response : {};
   const id = (v) => (typeof v === 'string' || typeof v === 'number') && /^[\w-]{1,40}$/.test(String(v)) ? String(v) : null;
   const text = (v) => (typeof v === 'string' ? v.slice(0, 200) : '');
+  const meta = input.metadata && typeof input.metadata === 'object' ? input.metadata.resultado : undefined;
+  const said = {
+    ...(typeof input.description === 'string' ? { description: input.description.slice(0, 1600) } : {}),
+    ...(typeof meta === 'string' ? { result: meta.slice(0, 500) } : meta === null ? { result: '' } : {}), // null lo borra
+  };
   if (payload.tool_name === 'TaskCreate') {
     const task = response.task && typeof response.task === 'object' ? response.task : {};
     const taskId = id(task.id);
-    return taskId ? { id: taskId, subject: text(task.subject || input.subject || input.description), status: 'pending' } : null;
+    return taskId ? { id: taskId, subject: text(task.subject || input.subject || input.description), status: 'pending', ...said } : null;
   }
   if (payload.tool_name === 'TaskUpdate') {
     if (response.success === false) return null; // no se ha cambiado
     const taskId = id(input.taskId);
-    return taskId ? { id: taskId, subject: text(input.subject), status: text(input.status).slice(0, 20) } : null;
+    return taskId ? { id: taskId, subject: text(input.subject), status: text(input.status).slice(0, 20), ...said } : null;
   }
   return null;
 }
@@ -205,6 +211,11 @@ function narration(eventName, payload) {
     last: s(payload.last_assistant_message, 6000),
     error: eventName === 'PostToolUseFailure' ? s(payload.error, 400) : null,
     interrupted: payload.is_interrupt === true,
+    // Lo que sigue en segundo plano (plan-files.js): la orden que se queda trabajando y, al
+    // pararse Claude, el número de todo lo que sigue en marcha.
+    leftRunning: eventName === 'PostToolUse' && payload.tool_response && typeof payload.tool_response === 'object' ? s(payload.tool_response.backgroundTaskId, 100) : null,
+    running: eventName === 'Stop' && Array.isArray(payload.background_tasks)
+      ? payload.background_tasks.map((t) => (t && typeof t.id === 'string' ? t.id.slice(0, 100) : null)).filter(Boolean).slice(0, 200) : null,
   };
 }
 

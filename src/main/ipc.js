@@ -168,6 +168,8 @@ function registerIpc({
   });
   // El plan de la pestaña (plan.js), al pie del panel: lo que haya al abrirlo o cambiar de pestaña.
   ipcMain.handle('plan:get', (_e, tabId) => (typeof tabId === 'string' ? planTracker.get(tabId) : null));
+  // Y todo lo de cada punto, para la ficha «Ver detalle» (plan-detail.js).
+  ipcMain.handle('plan:detail', (_e, tabId) => (typeof tabId === 'string' ? planTracker.detail(tabId) : null));
   // Tarjeta del proyecto: la dirección del proyecto en GitHub, para compartirla (project-card.js).
   // La carpeta de la sesión de la pestaña o, si aún no ha arrancado, la que dice la interfaz
   // (solo si es una carpeta que existe).

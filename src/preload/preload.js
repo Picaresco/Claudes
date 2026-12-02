@@ -99,6 +99,9 @@ contextBridge.exposeInMainWorld('api', {
   // El plan de cada pestaña, al pie del panel: { steps: [{ id, text, status }], done, total } o null.
   planGet: (tabId) => ipcRenderer.invoke('plan:get', String(tabId)),
   onPlan: on('plan:update'), // (tabId, plan)
+  // Todo lo de cada punto (ficha «Ver detalle»): { request, at, steps } o null. onPlanChanged avisa de que ha cambiado.
+  planDetail: (tabId) => ipcRenderer.invoke('plan:detail', String(tabId)),
+  onPlanChanged: on('plan:changed'), // (tabId)
 
   // Actualización desde GitHub: estado, generar la versión nueva y reiniciar para instalarla.
   updateGet: () => ipcRenderer.invoke('update:get'),

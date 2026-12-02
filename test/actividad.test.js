@@ -390,9 +390,13 @@ test('el aviso trae lo del panel: el agente, el registro, la respuesta final y e
     transcript_path: 'C:\\x\\conv.jsonl', error: 'Exit code 1', is_interrupt: false,
   });
   assert.deepEqual(n, {
-    diff: null, tests: null, input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, error: 'Exit code 1', interrupted: false,
+    diff: null, tests: null, input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, error: 'Exit code 1', interrupted: false, leftRunning: null, running: null,
   });
   assert.equal(narration('Stop', { last_assistant_message: 'Hecho.' }).last, 'Hecho.');
+  // Lo que sigue en segundo plano, tal como lo manda Claude Code 2.1.334 (visto en sesiones reales).
+  assert.equal(narration('PostToolUse', { tool_name: 'Bash', tool_response: { stdout: '', backgroundTaskId: 'bdr9qkuet' } }).leftRunning, 'bdr9qkuet');
+  assert.deepEqual(narration('Stop', { background_tasks: [{ id: 'bqw0l1alp', type: 'shell', status: 'running', command: 'ping -n 12 127.0.0.1' }, { id: 5 }] }).running, ['bqw0l1alp']);
+  assert.equal(narration('Stop', {}).running, null); // sin la lista (versiones anteriores), no se sabe
   assert.equal(narration('PostToolUse', { error: 'x' }).error, null);
   const dir = tempDir(t);
   const server = new HookServer(dir, () => {});

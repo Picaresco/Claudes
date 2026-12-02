@@ -200,4 +200,4 @@ async function material(folder, { kind = 'full', only = null } = {}) {
   return { text: parts.join('\n\n'), used, masked, size, partial, total };
 }
 
-module.exports = { listFiles, fingerprint, diff, material, excerpt, wanted, rank, MAX_LIST };
+module.exports = { listFiles, fingerprint, diff, material, excerpt, wanted, rank, mapFew, MAX_LIST, SKIP_DIRS, SECRET_FILE };

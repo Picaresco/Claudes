@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="../../node_modules/@fontsource/ibm-plex-mono/600.css">
 <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="plan-sheet.css">
 </head>
 <body>
 
@@ -206,12 +207,19 @@
   </div>
   <!-- El plan de la tarea (ui/plan.js): los pasos de la lista de Claude y su estado. Solo si hay. -->
   <section id="act-plan" class="act-plan" aria-label="Plan de la tarea" hidden>
+    <div class="plan-top">
     <button id="plan-head" class="plan-head" type="button" aria-expanded="true" aria-controls="plan-list">
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>
       <span class="plan-title">Plan</span>
       <span id="plan-count" class="plan-count"></span>
       <svg class="plan-chev" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5 5 3.5l3 3"/></svg>
     </button>
+    <!-- Abre la ficha con todo lo de cada punto (ui/plan-sheet.js, #dlg-plan). -->
+    <button id="plan-more" class="plan-more" type="button" aria-haspopup="dialog" title="Ver el plan en detalle">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>
+      <span>Ver detalle</span>
+    </button>
+    </div>
     <div class="plan-bar" aria-hidden="true"><i id="plan-fill"></i></div>
     <ol id="plan-list" class="plan-list"></ol>
   </section>
@@ -317,6 +325,33 @@
 </dialog>
 
 <!-- «Workflow» (ui/workflow.js): cómo funciona el proyecto, en un mapa con zoom por niveles. -->
+<!-- El plan en detalle (ui/plan-sheet.js): crece desde el botón «Ver detalle». -->
+<dialog id="dlg-plan" aria-labelledby="ps-title">
+  <div class="ps-head">
+    <div class="ps-heading">
+      <h1 id="ps-title"></h1>
+      <p id="ps-request" hidden></p>
+    </div>
+    <div class="ps-seg" role="group" aria-label="Vista">
+      <button id="ps-to-sum" type="button" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>Resumen</button>
+      <button id="ps-to-det" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="2.5" width="7" height="11" rx="1.5"/><path d="M2 5v6M14 5v6"/></svg>Detallado</button>
+    </div>
+    <button id="ps-close" class="ps-close" type="button" aria-label="Cerrar" title="Cerrar (Esc)"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2 2 12"/></svg></button>
+  </div>
+  <div id="ps-bar" class="ps-bar" aria-hidden="true"></div>
+  <div class="ps-views">
+    <div id="ps-sum" class="ps-view"><ol id="ps-rows" class="ps-rows"></ol></div>
+    <div id="ps-det" class="ps-view" hidden>
+      <div id="ps-tabs" class="ps-tabs" role="tablist" aria-label="Puntos del plan"></div>
+      <div id="ps-stage" class="ps-stage">
+        <button id="ps-prev" class="ps-nav" type="button" aria-label="Punto anterior"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+        <button id="ps-next" class="ps-nav" type="button" aria-label="Punto siguiente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button>
+      </div>
+    </div>
+  </div>
+  <div class="ps-foot"><span id="ps-foot"></span><span id="ps-notice" class="ps-notice" hidden></span><span id="ps-pager" class="ps-pager" hidden></span></div>
+</dialog>
+
 <dialog id="dlg-workflow" aria-labelledby="wf-title">
   <div class="wf">
     <div class="wf-head">

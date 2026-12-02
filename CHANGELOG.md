@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.39.0 — 2026-12-02
+- El plan tiene ficha: el botón azul «Ver detalle» de la cabecera del plan la abre, crece desde él y ocupa el 80 % de la ventana. En «Resumen», una fila por punto con su estado, su tiempo, sus archivos, para qué es, qué hace y cómo se comprueba; al pulsarla, se abre en «Detallado», una tarjeta por punto que pasas con las flechas, las teclas, las pestañas numeradas o deslizando. Se actualiza sola, nunca tiene barra de desplazamiento y, con muchos puntos, usa varias columnas o páginas. Se cierra con la X, con Esc o pulsando fuera.
+- Los textos de cada punto los escribe Claude: ClaudHome le pide que en cada tarea diga para qué es, qué hace, cómo se comprobará y, si lo hay, un riesgo, y al terminarla, el resultado. Los tiempos, los archivos, las pruebas y las capturas son lo que ha visto ClaudHome. Lo que no se sabe sale con «—»: nunca se inventa.
+- La ficha ve también lo que Claude cambia con órdenes o guiones, no solo con sus herramientas de edición: compara la carpeta del proyecto antes y después de cada orden. De cada archivo dice las líneas que añade y quita, si es nuevo, si se ha borrado o si ha vuelto a quedar como estaba, y de qué punto es. Si a la vez trabajaba otro punto, otro agente u otro programa, no se lo asigna a ninguno: sale al pie como «Sin punto claro». No guarda el contenido de tus archivos, solo una huella, y no sale de la carpeta.
+- Las pruebas de un punto solo salen en verde si han pasado y no ha cambiado nada desde que empezaron. Si después cambia algo, lo dice («pasaron, pero después ha cambiado iva.js»); si no se puede comprobar, también («no se sabe si después cambió algo»).
+- La ficha señala los cambios del propio plan con el trabajo ya empezado: puntos añadidos, cambiados (con lo que decían antes), reabiertos y quitados.
+
 ## 0.38.0 — 2026-12-01
 - Si Claude dice que las pruebas pasan y la última vez que las pasó fallaron, ClaudHome no le deja terminar así: le pide que lo compruebe o que cuente bien qué falla. Si no cuadra de otra forma (no se le han visto pasar, las lanzó en segundo plano o cambió algo después), el panel «Actividad» te avisa con un «Ojo».
 - Si la misma orden falla tres veces seguidas sin cambiar nada entre medias, ClaudHome le pide a Claude que pare, piense qué puede fallar y pruebe otra cosa, pida una segunda opinión a Codex o te lo cuente, en vez de seguir repitiéndola. El panel «Actividad» lo dice.

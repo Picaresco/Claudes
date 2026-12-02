@@ -15,6 +15,7 @@ const { repoUrl } = require('../src/main/project-card');
 const { Secrets, reviewInput } = require('../src/main/secrets');
 const { claudeCommand, shellCommand, childEnv } = require('../src/main/shells');
 const { reviewEnv } = require('../src/main/codex');
+const { look } = require('../src/main/project-look');
 
 const git = findGit();
 const noGit = git ? false : 'sin git en este equipo';
@@ -49,6 +50,7 @@ const LOOKS = {
   Optimiza: (dir) => checkProject(dir),
   'la dirección en GitHub': (dir) => repoUrl(dir),
   'lo que vería Codex': (dir) => reviewInput(dir),
+  'lo que cambia mientras hay un plan': (dir) => look(dir),
   'el aviso de un .env': async (dir) => {
     const secrets = new Secrets({ store: { get: (_key, value) => value, set: () => {} }, log: () => {} });
     assert.match(await secrets.edited(dir, '.env'), /git no lo deja fuera/); // ha preguntado a git

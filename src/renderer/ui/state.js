@@ -36,7 +36,7 @@ export const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 export const fontSizeFor = (zoom) => Math.max(8, Math.round(BASE_FONT * (zoom || 1)));
 export const visibleIds = () => (S.split ? [S.split.left, S.split.right] : S.activeId ? [S.activeId] : []);
 export const isWatched = (view) => winFocused && visibleIds().includes(view.tab.id);
-export const dialogOpen = () => $('#dlg-new').open || $('#dlg-update').open || $('#dlg-log').open;
+export const dialogOpen = () => $('#dlg-new').open || $('#dlg-update').open || $('#dlg-log').open || $('#dlg-plan').open;
 
 export function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();

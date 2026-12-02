@@ -315,17 +315,20 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
   // Tras cada herramienta. cwd: la carpeta de trabajo de ese momento; failed: si la
   // herramienta ha fallado (una edición que falla no cambia nada; una orden de pruebas que
   // falla, sí dice algo); background: si se ha dejado en segundo plano; shell: de una orden,
-  // { command (entera), output (el final de lo que ha escrito), interrupted }.
+  // { command (entera), output (el final de lo que ha escrito), interrupted }. Devuelve las pruebas
+  // de esa orden, para la ficha del plan (plan-detail.js): [{ command, result (null: no se puede
+  // decir), clear (el código de salida es el suyo) }].
   function toolUsed(tabId, toolName, input, { cwd = null, failed = false, background = false, shell = null, toolUseId = null } = {}) {
     const tab = tabs.ensure(tabId);
     ready(tab);
     const launched = toolUseId ? tab.testsLaunch.get(toolUseId) : undefined;
     if (toolUseId) tab.testsLaunch.delete(toolUseId);
     const base = cwd || tab.folder;
-    if (!base || !input) return;
+    const seen = [];
+    if (!base || !input) return seen;
     if (EDIT_TOOLS.has(toolName)) {
       const file = input.file;
-      if (failed || typeof file !== 'string' || !file) return;
+      if (failed || typeof file !== 'string' || !file) return seen;
       const full = path.resolve(base, file);
       if (AFFECTS_TESTS.test(baseName(full))) {
         // Puede haber cambiado qué pruebas hay: se olvida lo sabido y se vuelve a mirar lo ya apuntado.
@@ -344,8 +347,11 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
           failed, background, output: shell ? shell.output : '', interrupted: Boolean(shell && shell.interrupted), partial: Boolean(shell && shell.partial),
         });
         if (result) note(tab, { kind: 'test', result, scope: run.scope, select: run.select, dir: path.resolve(base, run.dir || '.'), covers, command: run.text });
+        // La orden entera, como la escribió, y la carpeta donde corren (la ficha mira si es la del proyecto).
+        seen.push({ command, result, clear: run.exit === 'own' || run.exit === 'and', dir: path.resolve(base, run.dir || '.') });
       }
     }
+    return seen;
   }
 
   // Cómo está el turno: { unsure, run, bad }. run: proyectos con cambios y sin pruebas
