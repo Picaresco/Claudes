@@ -60,7 +60,7 @@ function prompt({ signals, text, structure = null, tests = null }) {
     '',
     '¿Hay una mejora concreta que merezca la pena preparar y comprobar, sin cambiar lo que hace el proyecto? Puede ser de dos tipos:',
     '- «rendimiento»: una operación concreta que tarda de más (bucles anidados, trabajo repetido, lecturas de disco de más…). Tiene que poder medirse.',
-    '- «estructura»: código repetido, funciones o archivos demasiado largos, anidamiento profundo o nombres poco claros: lo que hace difícil leerlo y mantenerlo a una persona o a un agente.',
+    '- «estructura»: código repetido, funciones o archivos demasiado largos, anidamiento profundo, archivos que dependen unos de otros en círculo o nombres poco claros: lo que hace difícil leerlo, mantenerlo y hacerlo crecer a una persona o a un agente. Solo si las pruebas del proyecto pasan por ese código: una mejora de estructura en código que no prueba nada no se ofrece.',
     'Propón solo una, la de más impacto y menos riesgo, y solo si ves un problema claro en lo que se te enseña. Si el código está razonablemente bien, no propongas nada aunque haya muchos cambios o muchas líneas.',
     '',
     'Responde solo con este JSON: {"investigar": true o false, "tipo": "rendimiento" o "estructura", "objetivo": "la operación o la parte del código, con su archivo", "causa": "por qué", "como_medir": "qué operación medir (vacío si es de estructura)", "motivo": "una sola frase en español, de 25 palabras como mucho, para el usuario y sin tecnicismos, que nombre el archivo y el problema principal"}',

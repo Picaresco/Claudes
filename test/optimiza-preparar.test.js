@@ -89,6 +89,8 @@ test('prepara, mide y comprueba: se ofrece la mejora con lo ganado, y el taller 
   assert.equal(result.baseSha, p.sha);
   assert.notEqual(result.newSha, p.sha);
   assert.match(result.reason, /«Tamaño de pasos\(\)» \d+ % mejor/);
+  // Las pruebas del proyecto (node --test) pasan por todo lo cambiado en calc.js.
+  assert.deepEqual([result.cobertura.medida, result.cobertura.parte, result.cobertura.sinEjecutar], [true, 1, []], JSON.stringify(result.cobertura));
   assert.equal(result.resumen, 'pasos() calcula el resultado directamente.');
   assert.deepEqual(Object.keys(result.files), ['medir.js']);
   assert.ok(fs.existsSync(path.join(result.taller, '.git')));
@@ -128,6 +130,19 @@ test('sin pruebas en verde de partida no se gasta nada en el modelo', { skip: !g
   assert.match(result.reason, /pruebas de partida no pasan/);
   assert.match(result.reason, /: .*suma|: \S/); // y dice cuál falla
   assert.deepEqual(claude.calls, []);
+});
+
+test('una mejora de estructura, si no se puede medir qué ejecutan las pruebas, ni se empieza', { skip: !gitBash && 'sin Git Bash' }, async (t) => {
+  const p = await project(t);
+  // Unas pruebas que pasan sin cargar el proyecto con Node (como las de otro lenguaje).
+  fs.writeFileSync(path.join(p.folder, 'package.json'), JSON.stringify({ name: 'p', scripts: { test: 'node -e "process.exit(0)"' } }));
+  await runGit(['-c', 'user.name=P', '-c', 'user.email=p@e.invalid', 'commit', '-qam', 'otras pruebas'], { cwd: p.folder });
+  const other = { ...p, sha: (await runGit(['rev-parse', 'HEAD'], { cwd: p.folder })).stdout.trim() };
+  const claude = fakeClaude();
+  const s = await setup(t, claude);
+  const result = await s.prep.prepare({ key: 'k', project: other, hypothesis: { ...hypothesis, tipo: 'estructura' } });
+  assert.match(result.reason, /no se puede comprobar qué ejecutan las pruebas/);
+  assert.deepEqual(claude.calls, []); // no se gasta nada del plan
 });
 
 test('por qué no pasan las pruebas en la copia: la primera que falla, o que usan git para copiar repositorios', () => {

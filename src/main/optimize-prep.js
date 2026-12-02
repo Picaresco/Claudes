@@ -20,6 +20,7 @@ const { detectTests } = require('./testcheck');
 const { MEASURE_DIR, checkManifest, guardSettings } = require('./optimize-guard');
 const { cloneAt, depsSize, runCommand, stats, readNumber, verify, killTree, MAX_DEPS, MAX_NOISE } = require('./optimize-verify');
 const { measureRepo, structureText } = require('./structure');
+const { projectLoaded, MIN_COVERED } = require('./optimize-coverage');
 const { removeTree } = require('./fs-tree');
 
 const STEP_A_MS = 10 * 60 * 1000;
@@ -73,7 +74,7 @@ function promptA({ name, hypothesis, tests, structure }) {
   ].join('\n');
 }
 
-function promptB({ name, hypothesis, tests, manifest, structure }) {
+function promptB({ name, hypothesis, tests, manifest, structure, coverable = false }) {
   const watched = manifest.medidas.map((m) => `«${m.operacion}» (${m.mejor === 'mas' ? 'más' : 'menos'} es mejor)`).join(', ');
   return [
     `ClaudHome · preparar una mejora de «${name}», paso 2 de 2: hacerla.`,
@@ -81,7 +82,7 @@ function promptB({ name, hypothesis, tests, manifest, structure }) {
     '',
     `Objetivo: ${describe(hypothesis)}.`,
     watched ? `Se medirá: ${watched}.` : '',
-    hypothesis.tipo === 'estructura' ? `${structureText(structure)}\nSe comparará este medidor antes y después: tiene que bajar alguna de sus cifras y no subir ninguna. Mejora la claridad para cualquier persona o agente que lea el código: funciones con un solo propósito, sin repetir código, sin anidamientos profundos y con nombres claros.` : '',
+    hypothesis.tipo === 'estructura' ? `${structureText(structure)}\nSe comparará este medidor antes y después: tiene que bajar alguna de sus cifras y no subir ninguna. Mejora la claridad para cualquier persona o agente que lea el código: funciones con un solo propósito, sin repetir código, sin anidamientos profundos, sin dependencias circulares entre archivos y con nombres claros.` : '',
     '',
     'Reglas:',
     '- No cambies lo que hace el proyecto ni su interfaz pública: mismos resultados, mismas salidas, mismos errores.',
@@ -89,6 +90,7 @@ function promptB({ name, hypothesis, tests, manifest, structure }) {
     '- Para crear o cambiar archivos usa siempre las herramientas Write y Edit; Bash, solo para ejecutar órdenes (nada de cat > archivo ni heredocs: la guardia lee su contenido como parte de la orden y puede rechazarlas).',
     `- Pasos pequeños: un commit por mejora (git add y git commit). Tras cada uno, pasa las pruebas («${tests}»). Si algo falla y no lo arreglas a la primera, deshaz ese commit (git reset --hard HEAD~1) y sigue con otra cosa.`,
     '- Solo cuenta lo que quede confirmado con commit.',
+    coverable ? `- ClaudHome mirará qué líneas de lo que cambies ejecutan las pruebas y la comprobación: si no pasan por al menos el ${Math.round(MIN_COVERED * 100)} %, la mejora no se ofrece. No toques código que las pruebas no ejecutan; si hace falta, añade pruebas que comprueben resultados (no solo que el código se ejecute).` : '',
     '- Si no encuentras una mejora clara, no cambies nada: es mejor no ofrecer nada que ofrecer algo dudoso.',
     '',
     'Termina con SOLO este JSON en tu último mensaje: {"cambios": número de commits, "resumen": "una o dos frases para el usuario, en lenguaje sencillo, de lo que has mejorado"}',
@@ -263,11 +265,18 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       const found = await detectTests(real);
       if (!found || !found.command) return end({ offer: false, reason: 'el proyecto no tiene pruebas que ClaudHome sepa lanzar' });
       const tests = found.command;
-      const first = await runCommand(tests, { cwd: real, bash, env: env(), signal });
+      // Con la cobertura de V8: así se sabe ya si se podrá medir qué ejecutan las pruebas.
+      const startCoverage = path.join(work, 'cobertura-partida');
+      const first = await runCommand(tests, { cwd: real, bash, env: { ...env(), NODE_V8_COVERAGE: startCoverage }, signal });
+      const coverable = first.code === 0 && projectLoaded(startCoverage, real);
+      try { removeTree(startCoverage); } catch { /* se borra con el resto */ }
       if (first.code !== 0) {
         const why = first.problem ? null : testFailure(first.out);
         return end({ offer: false, reason: first.problem ? `las pruebas no se pueden lanzar aquí (${first.problem})` : `las pruebas de partida no pasan en la copia${why ? `: ${why}` : ''}` });
       }
+      // Una mejora solo de estructura no se ofrece sin saber que las pruebas pasan por lo cambiado:
+      // si aquí no se puede medir, no se gasta nada en prepararla.
+      if (hypothesis.tipo === 'estructura' && !coverable) return end({ offer: false, reason: 'en este proyecto no se puede comprobar qué ejecutan las pruebas (solo se mide en JavaScript con Node), y una mejora de estructura no se ofrece sin eso' });
       const structure = await measureRepo(real, { git });
       if (signal.aborted) return end({ offer: false, reason: 'parada' });
 
@@ -307,7 +316,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       guard.step(id, 'mejora');
       netlog({ detail: `Optimiza: Sonnet prepara una mejora de «${project.name}» en una copia`, dest: 'Anthropic' });
       if (signal.aborted) return end({ offer: false, reason: 'parada' });
-      const b = await claude(promptB({ name: project.name, hypothesis, tests, manifest, structure }), { cwd: real, settings, turns: TURNS_B, timeout: STEP_B_MS, signal, logFile: stepLog(project.name, 'mejora') });
+      const b = await claude(promptB({ name: project.name, hypothesis, tests, manifest, structure, coverable }), { cwd: real, settings, turns: TURNS_B, timeout: STEP_B_MS, signal, logFile: stepLog(project.name, 'mejora') });
       guard.close(id);
       if (signal.aborted) return end({ offer: false, reason: 'parada' });
       const head = await git(['rev-parse', 'HEAD'], { cwd: real });
@@ -331,7 +340,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
         offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
         manifest, files, baseSha: project.sha, newSha, branch: project.branch, folder: project.folder, taller: real,
         resumen: summary && typeof summary.resumen === 'string' ? summary.resumen.slice(0, 400) : '',
-        tipo: manifest.tipo, at: Date.now(),
+        tipo: manifest.tipo, cobertura: verdict.cobertura || null, at: Date.now(),
       };
       saveState({ phase: 'lista', offer });
       return end(offer);
@@ -388,7 +397,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       fs.renameSync(fresh, taller);
       const offer = {
         ...old, offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
-        baseSha: project.sha, newSha, branch: project.branch, taller: fs.realpathSync.native(taller), at: Date.now(),
+        cobertura: verdict.cobertura || null, baseSha: project.sha, newSha, branch: project.branch, taller: fs.realpathSync.native(taller), at: Date.now(),
       };
       fs.writeFileSync(path.join(work, STATE), JSON.stringify({ phase: 'lista', key, project, offer, at: Date.now() }, null, 2));
       log(`Optimiza: la mejora de «${project.name}» se ha vuelto a comprobar sobre los últimos cambios (${verdict.reason})`);

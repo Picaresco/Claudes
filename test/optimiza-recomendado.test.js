@@ -55,11 +55,14 @@ test('lo que se le enseña a la interfaz de una oferta: sin rutas, guiones ni ma
   const offer = { offer: true, tipo: 'rendimiento', reason: '«Sumar» 30 % mejor', resumen: 'Más rápido.', at: T0, folder: 'C:\\p', taller: 'C:\\t', files: { 'medir.js': 'x' }, manifest: {},
     rows: [{ nombre: 'Sumar', operacion: 'sumar()', unidad: 'ms', mejor: 'menos', antes: 100, despues: 70, ganancia: 0.3, ruido: 0.01 }],
     estructura: { nota: { antes: 90, despues: 90 }, rows: [{ medida: 'repetidas', nombre: 'Líneas repetidas', antes: 10, despues: 10, ganancia: 0 }], better: [], worse: [] },
-    tests: { antes: { pass: 10, fail: 0 }, despues: { pass: 10, fail: 0 } }, review: { ok: true, who: 'Codex', reason: 'igual' } };
+    tests: { antes: { pass: 10, fail: 0 }, despues: { pass: 10, fail: 0 } }, review: { ok: true, who: 'Codex', reason: 'igual' },
+    cobertura: { medida: true, motivo: null, parte: 0.95, lineas: 40, ejecutadas: 38, sinEjecutar: [], sinMedir: ['src/tipos/a.ts'] } };
   const ui = offerForUi(offer);
-  assert.deepEqual(Object.keys(ui).sort(), ['at', 'branch', 'estructura', 'id', 'reason', 'resumen', 'review', 'rows', 'tests', 'tipo']);
+  assert.deepEqual(Object.keys(ui).sort(), ['at', 'branch', 'cobertura', 'estructura', 'id', 'reason', 'resumen', 'review', 'rows', 'tests', 'tipo']);
   assert.ok(!JSON.stringify(ui).includes('C:\\\\'));
   assert.deepEqual(ui.rows[0], { nombre: 'Sumar', operacion: 'sumar()', unidad: 'ms', mejor: 'menos', antes: 100, despues: 70, ganancia: 0.3 });
+  assert.deepEqual(ui.cobertura, { medida: true, motivo: null, parte: 0.95, lineas: 40, sinMedir: ['a.ts'] }); // sin rutas
+  assert.equal(offerForUi({ ...offer, cobertura: undefined }).cobertura, null);
   assert.equal(offerForUi(null), null);
 });
 

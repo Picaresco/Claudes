@@ -92,6 +92,11 @@ function offerForUi(offer) {
     rows: (offer.rows || []).map(({ nombre, operacion, unidad, mejor, antes, despues, ganancia }) => ({ nombre, operacion, unidad, mejor, antes, despues, ganancia })),
     estructura: offer.estructura ? { nota: offer.estructura.nota, rows: offer.estructura.rows.map(({ nombre, antes, despues, ganancia }) => ({ nombre, antes, despues, ganancia })) } : null,
     tests: offer.tests || null,
+    // Qué parte de lo cambiado ejecutan las pruebas (optimize-coverage.js), sin rutas completas.
+    cobertura: offer.cobertura ? {
+      medida: Boolean(offer.cobertura.medida), motivo: offer.cobertura.motivo || null, parte: offer.cobertura.parte,
+      lineas: offer.cobertura.lineas, sinMedir: (offer.cobertura.sinMedir || []).map((n) => path.basename(n)).slice(0, 5),
+    } : null,
     review: offer.review ? { who: offer.review.who || null, reason: offer.review.reason || '' } : null,
   };
 }

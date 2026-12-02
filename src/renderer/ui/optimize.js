@@ -104,7 +104,12 @@ export function offerText(offer) {
   const tests = offer.tests;
   if (tests && tests.despues && Number.isFinite(tests.despues.pass)) parts.push(`Pruebas: ${nf(tests.despues.pass)} pasan con la mejora${tests.antes && Number.isFinite(tests.antes.pass) ? ` (${nf(tests.antes.pass)} antes)` : ''}.`);
   else parts.push('Pruebas: en verde antes y después.');
-  if (offer.review && offer.review.who) parts.push(`Revisada por ${offer.review.who}: ${offer.review.reason || 'no cambia lo que hace el proyecto'}.`);
+  const cov = offer.cobertura;
+  if (cov && cov.medida) {
+    const others = cov.sinMedir && cov.sinMedir.length ? ` (sin medir: ${cov.sinMedir.join(', ')})` : '';
+    parts.push(`Lo cambiado: las pruebas y la comprobación pasan por el ${Math.floor(cov.parte * 100)} % (${nf(cov.lineas)} líneas)${others}.`);
+  } else if (cov) parts.push(`Lo cambiado: no se ha podido medir qué parte ejecutan las pruebas (${cov.motivo || 'solo se mide en JavaScript con Node'}); la propia operación medida pasa por el cambio.`);
+  if (offer.review && offer.review.who) parts.push(`Revisada por ${offer.review.who}: ${(offer.review.reason || 'no cambia lo que hace el proyecto').replace(/[\s.]+$/, '')}.`);
   parts.push('«Aplicar» la une a tu rama sin tocar nada más (se puede deshacer con git). Antes comprueba que no haya cambios sin confirmar ni Claude trabajando.');
   return parts.join('\n\n');
 }

@@ -11,6 +11,7 @@ const { testCounts } = require('./hooks');
 const { commandProblem, MEASURE_DIR } = require('./optimize-guard');
 const { measureRepo, compareStructure } = require('./structure');
 const { removeTree } = require('./fs-tree');
+const { coverageOfChanges, MIN_COVERED } = require('./optimize-coverage');
 
 const ROUNDS = 6; // rondas de medida (par: la mitad empieza cada versión)
 const MAX_NOISE = 0.05; // ruido máximo de una medida (desviación absoluta mediana / mediana)
@@ -77,7 +78,11 @@ const pick = (values, firsts, which) => values.filter((_, r) => firsts[r] === wh
 // o de estructura, siempre que nada empeore. Devuelve { offer, reason, rows, estructura }: rows,
 // una por medida de rendimiento, con antes, después, ganancia (positiva = mejor, en tanto por
 // uno) y ruido.
-function judge(manifest, base, nueva, structure = null) {
+// cobertura: coverageOfChanges de optimize-coverage.js (o null si no se ha mirado). Si se ha
+// medido, las pruebas y la comprobación tienen que ejecutar al menos MIN_COVERED de lo cambiado.
+// Si no se ha podido medir, solo se ofrece con una ganancia de rendimiento (la propia operación
+// medida pasa por el cambio); una mejora solo de estructura, no.
+function judge(manifest, base, nueva, structure = null, cobertura = null) {
   const rows = manifest.medidas.map((m, i) => {
     const a = stats((base.values || [])[i] || []);
     const b = stats((nueva.values || [])[i] || []);
@@ -93,7 +98,7 @@ function judge(manifest, base, nueva, structure = null) {
       antes: a.median, despues: b.median, ganancia: gainOf(a.median, b.median, m.mejor), mitades, ruido: Math.max(a.noise, b.noise),
     };
   });
-  const no = (reason) => ({ offer: false, reason, rows, estructura: structure });
+  const no = (reason) => ({ offer: false, reason, rows, estructura: structure, cobertura });
   if (!base.tests || !base.tests.ok) return no('las pruebas de partida no pasan');
   if (!nueva.tests || !nueva.tests.ok) return no('las pruebas no pasan con la mejora');
   const before = base.tests.counts;
@@ -101,23 +106,35 @@ function judge(manifest, base, nueva, structure = null) {
   if (before && after && Number.isFinite(before.pass) && Number.isFinite(after.pass) && after.pass < before.pass) return no('con la mejora pasan menos pruebas');
   if (before && Number.isFinite(before.pass) && !(after && Number.isFinite(after.pass))) return no('con la mejora no se puede saber cuántas pruebas pasan');
   if (!base.check || !base.check.ok || !nueva.check || !nueva.check.ok) return no('la comprobación de que funciona igual falla');
+  if (cobertura && cobertura.medida && cobertura.parte < MIN_COVERED) return no(coverageShort(cobertura));
   const missing = rows.find((r) => r.ganancia === null);
   if (missing) return no(`«${missing.nombre}» no da un número válido`);
   const noisy = rows.find((r) => !(r.ruido <= MAX_NOISE));
   if (noisy) return no(`demasiado ruido al medir «${noisy.nombre}»`);
   const worse = rows.find((r) => r.ganancia < -Math.max(WORSE_MIN, WORSE_TIMES * r.ruido));
   if (worse) return no(`empeora «${worse.nombre}»`);
-  if (structure && structure.worse.length) return no(`empeora la estructura: «${structure.worse[0].nombre}»`);
+  if (structure && structure.worse.length) {
+    const w = structure.worse[0];
+    return no(`empeora la estructura: «${w.nombre}»${w.nuevas && w.nuevas.length ? ` (${w.nuevas[0]})` : ''}`);
+  }
   // Que gane en conjunto, por encima del ruido, y también en las dos mitades (si se sabe el orden).
   const steady = (r) => r.mitades.every((g) => g === null) || r.mitades.every((g) => g !== null && g > 0);
   const better = rows.filter((r) => r.ganancia >= MIN_GAIN && r.ganancia > NOISE_TIMES * r.ruido && steady(r));
   const tidier = structure ? structure.better : [];
   if (!better.length && !tidier.length) return no('ninguna medida mejora lo bastante');
+  if (!better.length && cobertura && !cobertura.medida) return no(`no se ha podido comprobar qué parte del cambio ejecutan las pruebas (${cobertura.motivo}), y una mejora solo de estructura no se ofrece sin eso`);
   const said = [
     ...better.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % mejor`),
     ...tidier.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % menos`),
   ];
-  return { offer: true, reason: said.join(', '), rows, estructura: structure };
+  return { offer: true, reason: said.join(', '), rows, estructura: structure, cobertura };
+}
+
+// Por qué no basta lo que ejecutan las pruebas, en una frase.
+function coverageShort(c) {
+  const pct = Math.floor(c.parte * 100);
+  const never = c.sinEjecutar.length ? `; de ${c.sinEjecutar.slice(0, 3).map((n) => path.posix.basename(n)).join(', ')} no se ejecuta nada` : '';
+  return `las pruebas solo ejecutan el ${pct} % de lo cambiado (hace falta el ${Math.round(MIN_COVERED * 100)} %)${never}`;
 }
 
 // Mata un proceso con sus hijos (las pruebas lanzan otros).
@@ -290,27 +307,40 @@ async function measureBoth(manifest, baseDir, newDir, opts) {
 async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env, signal = null, log = () => {}, review = null, git = runGit, run = null, rounds = ROUNDS }) {
   const vbase = path.join(work, 'vbase');
   const vnueva = path.join(work, 'vnueva');
+  const covDir = path.join(work, 'cobertura'); // fuera de las copias: no se mezcla con el proyecto
   const no = (reason, extra = {}) => ({ offer: false, reason, rows: [], tests: null, review: null, ...extra });
   try {
-    for (const dir of [vbase, vnueva]) removeTree(dir);
+    for (const dir of [vbase, vnueva, covDir]) removeTree(dir);
     for (const [spec, dest] of [[base, vbase], [nueva, vnueva]]) {
       const copy = await cloneAt({ from: spec.from, sha: spec.sha, dest, deps, files, git });
       if (!copy.ok) return no(copy.error);
       if (signal && signal.aborted) return no('parada');
     }
-    // La estructura, en las dos copias tal cual salen de git (sin dependencias ni guiones).
+    // La estructura, en las dos copias tal cual salen de git (sin dependencias ni guiones), con
+    // los archivos renombrados (para no tomarlos por nuevos en los ciclos).
     const [sb, sn] = [await measureRepo(vbase, { git }), await measureRepo(vnueva, { git })];
-    const structure = sb.error || sn.error ? null : compareStructure(sb, sn);
+    const renames = await renamed(git, vnueva, base.sha, nueva.sha);
+    const structure = sb.error || sn.error ? null : compareStructure(sb, sn, { renames });
     const opts = { bash, env, signal, run };
     const b = await testCopy(manifest, vbase, opts);
     if (signal && signal.aborted) return no('parada');
-    const n = await testCopy(manifest, vnueva, opts);
+    // La versión nueva, con la cobertura de V8: qué ejecutan de lo cambiado las pruebas y la comprobación.
+    fs.mkdirSync(covDir, { recursive: true });
+    const n = await testCopy(manifest, vnueva, { ...opts, env: { ...env, NODE_V8_COVERAGE: covDir } });
     if (signal && signal.aborted) return no('parada');
+    const changes = await git(['-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', `${base.sha}..${nueva.sha}`], { cwd: vnueva, maxBuffer: 64 * 1024 * 1024 });
+    const cobertura = changes.ok ? coverageOfChanges({ dir: vnueva, coverageDir: covDir, diff: changes.stdout })
+      : { medida: false, motivo: 'no se ha podido sacar el cambio', lineas: 0, ejecutadas: 0, parte: null, sinEjecutar: [], sinMedir: [] };
+    try { removeTree(covDir); } catch { /* en uso: se borra con el resto */ }
+    const tests = { antes: b.tests.counts, despues: n.tests.counts };
+    // Si las pruebas no pasan por lo cambiado, no hace falta medir nada.
+    if (b.tests.ok && n.tests.ok && cobertura.medida && cobertura.parte < MIN_COVERED) {
+      return { ...judge(manifest, b, n, structure, cobertura), tests, review: null };
+    }
     let values = [[], [], []];
     if (b.tests.ok && n.tests.ok && b.check.ok && n.check.ok && manifest.medidas.length) values = await measureBoth(manifest, vbase, vnueva, { ...opts, rounds });
     if (signal && signal.aborted) return no('parada');
-    const verdict = judge(manifest, { ...b, values: values[0], firsts: values[2] }, { ...n, values: values[1] }, structure);
-    const tests = { antes: b.tests.counts, despues: n.tests.counts };
+    const verdict = judge(manifest, { ...b, values: values[0], firsts: values[2] }, { ...n, values: values[1] }, structure, cobertura);
     if (!verdict.offer) return { ...verdict, tests, review: null };
     let opinion = null;
     if (review) {
@@ -322,10 +352,22 @@ async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env
     log(`Optimiza: comprobada (${verdict.reason})`);
     return { ...verdict, tests, review: opinion };
   } finally {
-    for (const dir of [vbase, vnueva]) {
+    for (const dir of [vbase, vnueva, covDir]) {
       try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch { /* en uso: se limpia al arrancar */ }
     }
   }
+}
+
+// Los archivos renombrados entre dos commits: { antes → después }.
+async function renamed(git, cwd, from, to) {
+  const r = await git(['-c', 'core.quotePath=false', 'diff', '-M', '--name-status', '-z', `${from}..${to}`], { cwd, maxBuffer: 16 * 1024 * 1024 });
+  const out = {};
+  if (!r.ok) return out;
+  const parts = r.stdout.split('\0');
+  for (let i = 0; i < parts.length && parts[i];) {
+    if (/^[RC]/.test(parts[i])) { out[parts[i + 1]] = parts[i + 2]; i += 3; } else i += 2;
+  }
+  return out;
 }
 
 module.exports = {
