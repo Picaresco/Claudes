@@ -112,7 +112,11 @@ function runCommand(command, { cwd, bash, env, timeout = TEST_MS, signal = null 
     let out = '';
     let timedOut = false;
     let settled = false;
-    const child = spawn(bash, ['-c', command], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Sin NODE_TEST_CONTEXT: si ClaudHome corre dentro de `node --test` (sus propias pruebas), un
+    // `node --test` del proyecto se creería un subproceso suyo y terminaría siempre bien.
+    const own = { ...env };
+    delete own.NODE_TEST_CONTEXT;
+    const child = spawn(bash, ['-c', command], { cwd, env: own, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const keep = (d) => { out += d; if (out.length > KEEP_OUTPUT * 2) out = out.slice(-KEEP_OUTPUT); };
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
@@ -216,7 +220,8 @@ async function measureBoth(manifest, baseDir, newDir, opts) {
 
 // La comprobación completa. base y nueva: { from (repositorio del que copiar), sha }. work: carpeta
 // donde hacer las copias (se borran al acabar). deps: carpeta del proyecto con sus dependencias.
-// review({ diff, baseSha, newSha }) → { ok, reason } (revisión independiente del cambio).
+// review({ diff, baseSha, newSha, cwd }) → { ok, reason } (revisión independiente del cambio;
+// cwd es la copia con la versión mejorada).
 // → { offer, reason, rows, tests: { antes, despues }, review }
 async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env, signal = null, log = () => {}, review = null, git = runGit, run = null, rounds = ROUNDS }) {
   const vbase = path.join(work, 'vbase');
@@ -247,7 +252,7 @@ async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env
     if (review) {
       const diff = await git(['diff', '--no-color', '--no-ext-diff', `${base.sha}..${nueva.sha}`], { cwd: vnueva, maxBuffer: 32 * 1024 * 1024 });
       if (!diff.ok) return { ...verdict, offer: false, reason: 'no se ha podido sacar el cambio para revisarlo', tests, review: null };
-      opinion = await review({ diff: diff.stdout, baseSha: base.sha, newSha: nueva.sha });
+      opinion = await review({ diff: diff.stdout, baseSha: base.sha, newSha: nueva.sha, cwd: vnueva });
       if (!opinion || !opinion.ok) return { ...verdict, offer: false, reason: `la revisión no la da por buena${opinion && opinion.reason ? `: ${opinion.reason}` : ''}`, tests, review: opinion };
     }
     log(`Optimiza: comprobada (${verdict.reason})`);

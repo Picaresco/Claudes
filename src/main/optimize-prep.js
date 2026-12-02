@@ -1,0 +1,314 @@
+// La preparación en segundo plano de «Optimiza» (con permiso del usuario para ese proyecto).
+// Con una hipótesis de Haiku (optimize-check.js), ClaudHome:
+//   1. hace un taller: una copia desechable del proyecto en su último commit, con sus propias
+//      dependencias, y comprueba que sus pruebas pasan;
+//   2. paso «medida»: Sonnet fija cómo medir (manifiesto) sin tocar el código; ClaudHome lo
+//      valida, comprueba que la medida es estable y se lo guarda fuera de la copia;
+//   3. paso «mejora»: Sonnet hace la mejora en el taller, un commit por cambio;
+//   4. ClaudHome la comprueba en copias limpias (optimize-verify.js), con la revisión
+//      independiente del cambio (Codex o, si no está, Sonnet sin herramientas).
+// Claude Code va con -p, sin MCP ni ajustes del usuario o del proyecto, y con la guardia
+// (optimize-guard.js) como único permiso. Solo una preparación a la vez en toda la app.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { runGit } = require('./git');
+const { command, jsonIn, resultText, createRunner } = require('./haiku');
+const { scanText } = require('./secrets');
+const { detectTests } = require('./testcheck');
+const { MEASURE_DIR, checkManifest, guardSettings } = require('./optimize-guard');
+const { cloneAt, depsSize, runCommand, stats, readNumber, verify, MAX_DEPS, MAX_NOISE } = require('./optimize-verify');
+const { measureRepo, structureText } = require('./structure');
+
+const STEP_A_MS = 10 * 60 * 1000;
+const STEP_B_MS = 40 * 60 * 1000;
+const REVIEW_MS = 12 * 60 * 1000;
+const TURNS_A = 60;
+const TURNS_B = 250;
+const BASELINE_RUNS = 4;
+const MAX_MEASURE_FILES = 20;
+const MAX_MEASURE_BYTES = 200 * 1024;
+const MAX_DIFF = 150000;
+const STATE = 'estado.json';
+const WHO = ['user.name=ClaudHome', 'user.email=claudhome@localhost'];
+
+// Carpeta de trabajo de un proyecto dentro de la de las mejoras.
+const keyDir = (root, folder) => path.join(root, crypto.createHash('sha1').update(path.resolve(folder).toLowerCase()).digest('hex').slice(0, 10));
+
+// Argumentos de Claude Code para un paso. settings: archivo con la guardia.
+function stepArgs({ settings, turns, model = 'sonnet' }) {
+  return ['-p', '--model', model, '--permission-mode', 'default', '--strict-mcp-config', '--setting-sources', '', '--no-session-persistence',
+    '--disable-slash-commands', '--output-format', 'json', '--disallowedTools', 'WebFetch', 'WebSearch', '--max-turns', String(turns), '--settings', settings];
+}
+
+const describe = (h) => [
+  `tipo: ${h.tipo === 'estructura' ? 'estructura (orden y claridad del código)' : 'rendimiento'}`,
+  h.objetivo && `objetivo: ${h.objetivo}`,
+  h.causa && `causa probable: ${h.causa}`,
+  h.como_medir && `cómo medirlo: ${h.como_medir}`,
+].filter(Boolean).join('; ');
+
+function promptA({ name, hypothesis, tests, structure }) {
+  return [
+    `ClaudHome · preparar una mejora de «${name}», paso 1 de 2: cómo medirla.`,
+    `Trabajas en una copia desechable del proyecto (la carpeta actual). En este paso no cambies el código del proyecto: solo puedes escribir dentro de ${MEASURE_DIR}/ (queda fuera de git), para los guiones con los que se medirá.`,
+    '',
+    `Posible mejora que hay que comprobar: ${describe(hypothesis)}.`,
+    `Las pruebas del proyecto se lanzan con «${tests}» y ahora pasan.`,
+    structure ? `\n${structureText(structure)}` : '',
+    '',
+    'Prepara:',
+    `1. Medidas de rendimiento de esa operación: de 1 a 3 si el tipo es «rendimiento»; de 0 a 3 si es «estructura» (entonces solo sirven para vigilar que nada vaya más lento; la estructura la mide ClaudHome). Cada medida es una orden que imprime en su última línea un número, en la unidad que digas, y tarda menos de un minuto. Si hace falta un guion, escríbelo en ${MEASURE_DIR}/ y que use el código del proyecto con rutas relativas. Pruébala varias veces: el número tiene que ser estable (menos de un 5 % de diferencia entre ejecuciones; si hace falta, repite la operación dentro del guion y da la mediana).`,
+    '2. La comprobación funcional: una orden que termine con código 0 solo si el proyecto hace lo mismo que ahora (las pruebas u otro guion que compare resultados con unos datos fijos). Si la medida es de escala (muchos datos), la comprobación tiene que confirmar también que el resultado es el mismo: no vale ganar tiempo perdiendo cobertura.',
+    'Reglas: sin red, sin instalar nada y sin rutas fuera de la copia. Las órdenes se ejecutarán con Git Bash desde la raíz de la copia.',
+    'Si no se puede medir de forma fiable, dilo con "medible": false.',
+    '',
+    'Termina con SOLO este JSON en tu último mensaje, sin texto alrededor:',
+    `{"medible": true, "motivo": "", "tipo": "${hypothesis.tipo === 'estructura' ? 'estructura' : 'rendimiento'}", "pruebas": "${tests}", "comprobacion": "orden", "medidas": [{"nombre": "nombre corto para el usuario", "operacion": "qué se mide, en lenguaje sencillo", "orden": "orden", "unidad": "ms", "mejor": "menos"}]}`,
+  ].join('\n');
+}
+
+function promptB({ name, hypothesis, tests, manifest, structure }) {
+  const watched = manifest.medidas.map((m) => `«${m.operacion}» (${m.mejor === 'mas' ? 'más' : 'menos'} es mejor)`).join(', ');
+  return [
+    `ClaudHome · preparar una mejora de «${name}», paso 2 de 2: hacerla.`,
+    'Trabajas solo en una copia desechable del proyecto (la carpeta actual), en su último commit. Nadie te va a contestar: trabaja de forma autónoma.',
+    '',
+    `Objetivo: ${describe(hypothesis)}.`,
+    watched ? `Se medirá: ${watched}.` : '',
+    hypothesis.tipo === 'estructura' ? `${structureText(structure)}\nSe comparará este medidor antes y después: tiene que bajar alguna de sus cifras y no subir ninguna. Mejora la claridad para cualquier persona o agente que lea el código: funciones con un solo propósito, sin repetir código, sin anidamientos profundos y con nombres claros.` : '',
+    '',
+    'Reglas:',
+    '- No cambies lo que hace el proyecto ni su interfaz pública: mismos resultados, mismas salidas, mismos errores.',
+    `- Sin dependencias nuevas, sin red, sin instalar nada y sin rutas fuera de la copia. No toques ${MEASURE_DIR}/ ni .git.`,
+    `- Pasos pequeños: un commit por mejora (git add y git commit). Tras cada uno, pasa las pruebas («${tests}»). Si algo falla y no lo arreglas a la primera, deshaz ese commit (git reset --hard HEAD~1) y sigue con otra cosa.`,
+    '- Solo cuenta lo que quede confirmado con commit.',
+    '- Si no encuentras una mejora clara, no cambies nada: es mejor no ofrecer nada que ofrecer algo dudoso.',
+    '',
+    'Termina con SOLO este JSON en tu último mensaje: {"cambios": número de commits, "resumen": "una o dos frases para el usuario, en lenguaje sencillo, de lo que has mejorado"}',
+  ].filter((l) => l !== '').join('\n');
+}
+
+function reviewPrompt(diff) {
+  return [
+    'Revisa este cambio de un proyecto. Se ha hecho para mejorar su rendimiento o su estructura SIN cambiar lo que hace.',
+    '¿Cambia el comportamiento observable (resultados, salidas, mensajes de error, interfaz pública, archivos que escribe)? ¿Introduce algún fallo o empeora la claridad?',
+    '',
+    '```diff',
+    diff,
+    '```',
+    '',
+    'Termina con SOLO este JSON en tu último mensaje: {"igual": true o false, "motivo": "una frase en español"}',
+  ].join('\n');
+}
+
+// Los guiones de medida que ha dejado el paso «medida»: { nombre: contenido }, o null si son demasiados.
+function measureFiles(taller) {
+  const base = path.join(taller, MEASURE_DIR);
+  const out = {};
+  let size = 0;
+  let count = 0;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) { walk(full); continue; }
+      count += 1;
+      size += fs.statSync(full).size;
+      if (count > MAX_MEASURE_FILES || size > MAX_MEASURE_BYTES) throw new Error('demasiados guiones de medida');
+      out[path.relative(base, full).split(path.sep).join('/')] = fs.readFileSync(full, 'utf8');
+    }
+  };
+  if (!fs.existsSync(base)) return out;
+  try { walk(base); } catch { return null; }
+  return out;
+}
+
+// findClaude(): ruta de claude · env(): entorno para Claude Code y las órdenes (sin claves de
+// API y con git protegido) · guard: createGuardServer() ya arrancado · root(): carpeta de las
+// mejoras · bash: Git Bash · reviewWith({ cwd, prompt, signal }) → texto (Codex) o null si no hay
+// Codex · netlog(detalle): apunta lo que sale del equipo · log(texto).
+function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null, netlog = () => {}, log = () => {}, git = runGit, runClaude = null }) {
+  let current = null; // { key, controller, runners }
+
+  async function claude(prompt, { cwd, settings, turns, timeout, model, signal }) {
+    if (runClaude) return runClaude({ prompt, cwd, settings, turns, model, signal });
+    const exe = findClaude();
+    if (!exe) return { code: null, text: null };
+    const runner = createRunner({ env, workDir: () => cwd, timeout });
+    current.runners.add(runner);
+    const stop = () => runner.stop();
+    if (signal) signal.addEventListener('abort', stop, { once: true });
+    try {
+      const { code, stdout } = await runner.run(command(exe, stepArgs({ settings, turns, model })), prompt);
+      return { code, text: resultText(stdout) };
+    } finally {
+      if (signal) signal.removeEventListener('abort', stop);
+      current.runners.delete(runner);
+    }
+  }
+
+  // La revisión independiente del cambio: Codex si está; si no, Sonnet sin herramientas.
+  async function review({ diff, cwd, signal }) {
+    if (scanText(diff).length) return { ok: false, reason: 'el cambio lleva algo que parece una clave: no se envía a revisar' };
+    if (diff.length > MAX_DIFF) return { ok: false, reason: 'el cambio es demasiado grande para revisarlo' };
+    const prompt = reviewPrompt(diff);
+    let text = null;
+    let who = 'Codex';
+    if (reviewWith) text = await reviewWith({ cwd, prompt, signal });
+    if (text === null) {
+      who = 'Sonnet';
+      const exe = findClaude();
+      if (runClaude) text = (await runClaude({ prompt, cwd, review: true, signal })).text;
+      else if (exe) {
+        const runner = createRunner({ env, workDir: () => cwd, timeout: REVIEW_MS });
+        current.runners.add(runner);
+        const args = ['-p', '--model', 'sonnet', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands', '--setting-sources', '', '--output-format', 'json'];
+        try { text = resultText((await runner.run(command(exe, args), prompt)).stdout); } finally { current.runners.delete(runner); }
+      }
+    }
+    netlog({ detail: `Optimiza: ${who} revisa el cambio preparado`, dest: who === 'Codex' ? 'OpenAI' : 'Anthropic', size: diff.length });
+    const answer = jsonIn(text || '');
+    if (!answer || typeof answer.igual !== 'boolean') return { ok: false, reason: `${who} no ha dado un veredicto`, who };
+    return { ok: answer.igual, reason: String(answer.motivo || '').slice(0, 300), who };
+  }
+
+  // Prepara una mejora. project: { folder, name, branch, sha } (el último commit de su rama).
+  // hypothesis: { tipo, objetivo, causa, como_medir, motivo }. → resultado:
+  // { offer, reason, ... } con offer true: lista para aplicar (el taller se conserva).
+  async function prepare({ key, project, hypothesis }) {
+    if (current) return { offer: false, reason: 'ya hay otra preparación en marcha', busy: true };
+    const controller = new AbortController();
+    const { signal } = controller;
+    current = { key, controller, runners: new Set() };
+    const work = keyDir(root(), project.folder);
+    const taller = path.join(work, 'taller');
+    const id = `mejora-${crypto.randomBytes(6).toString('hex')}`;
+    const saveState = (state) => fs.writeFileSync(path.join(work, STATE), JSON.stringify({ ...state, key, project, hypothesis, at: Date.now() }, null, 2));
+    const end = (result) => {
+      if (!result.offer) {
+        try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* se limpia al arrancar */ }
+      }
+      log(`Optimiza: preparación de «${project.name}» ${result.offer ? 'lista' : `descartada (${result.reason})`}`);
+      return result;
+    };
+    try {
+      fs.rmSync(work, { recursive: true, force: true });
+      fs.mkdirSync(work, { recursive: true });
+      saveState({ phase: 'preparando' });
+      // 1. El taller, con sus dependencias, y sus pruebas en verde.
+      if ((await depsSize(project.folder, MAX_DEPS)) === Infinity) return end({ offer: false, reason: 'las dependencias ocupan demasiado' });
+      const copy = await cloneAt({ from: project.folder, sha: project.sha, dest: taller, deps: project.folder, git });
+      if (!copy.ok) return end({ offer: false, reason: copy.error });
+      const real = fs.realpathSync.native(taller);
+      for (const option of WHO) await git(['config', ...option.split('=')], { cwd: real });
+      const found = await detectTests(real);
+      if (!found || !found.command) return end({ offer: false, reason: 'el proyecto no tiene pruebas que ClaudHome sepa lanzar' });
+      const tests = found.command;
+      const first = await runCommand(tests, { cwd: real, bash, env: env(), signal });
+      if (first.code !== 0) return end({ offer: false, reason: first.problem ? `las pruebas no se pueden lanzar aquí (${first.problem})` : 'las pruebas de partida no pasan en la copia' });
+      const structure = await measureRepo(real, { git });
+      if (signal.aborted) return end({ offer: false, reason: 'parada' });
+
+      // 2. Paso «medida».
+      const settings = path.join(work, 'guardia.json');
+      fs.writeFileSync(settings, JSON.stringify(guardSettings(guard.open(id, { root: real, step: 'medida' }))));
+      netlog({ detail: `Optimiza: Sonnet prepara cómo medir una mejora de «${project.name}»`, dest: 'Anthropic' });
+      const a = await claude(promptA({ name: project.name, hypothesis, tests, structure }), { cwd: real, settings, turns: TURNS_A, timeout: STEP_A_MS, signal });
+      if (signal.aborted) return end({ offer: false, reason: 'parada' });
+      const raw = jsonIn(a.text || '');
+      if (!raw) return end({ offer: false, reason: 'el paso de la medida no ha terminado bien' });
+      if (raw.medible === false) return end({ offer: false, reason: `no se puede medir: ${String(raw.motivo || '').slice(0, 200)}` });
+      const checked = checkManifest({ ...raw, pruebas: raw.pruebas || tests }, { root: real });
+      if (!checked.ok) return end({ offer: false, reason: `manifiesto no válido (${checked.errors[0]})` });
+      const manifest = checked.manifest;
+      const files = measureFiles(real);
+      if (!files) return end({ offer: false, reason: 'demasiados guiones de medida' });
+      // La medida tiene que ser estable ya en la versión de partida.
+      for (const m of manifest.medidas) {
+        const values = [];
+        for (let i = 0; i < BASELINE_RUNS; i += 1) {
+          const r = await runCommand(m.orden, { cwd: real, bash, env: env(), signal, timeout: 2 * 60 * 1000 });
+          values.push(r.code === 0 ? readNumber(r.out) : null);
+        }
+        const s = stats(values.slice(1)); // la primera calienta
+        if (!(s.noise <= MAX_NOISE)) return end({ offer: false, reason: `la medida «${m.nombre}» no es estable` });
+      }
+      // El taller vuelve al commit de partida, sin los guiones de medida.
+      fs.rmSync(path.join(real, MEASURE_DIR), { recursive: true, force: true });
+      await git(['reset', '--hard', '--quiet', project.sha], { cwd: real });
+      await git(['clean', '-fdq'], { cwd: real });
+      if (signal.aborted) return end({ offer: false, reason: 'parada' });
+
+      // 3. Paso «mejora».
+      guard.step(id, 'mejora');
+      netlog({ detail: `Optimiza: Sonnet prepara una mejora de «${project.name}» en una copia`, dest: 'Anthropic' });
+      const b = await claude(promptB({ name: project.name, hypothesis, tests, manifest, structure }), { cwd: real, settings, turns: TURNS_B, timeout: STEP_B_MS, signal });
+      guard.close(id);
+      if (signal.aborted) return end({ offer: false, reason: 'parada' });
+      const head = await git(['rev-parse', 'HEAD'], { cwd: real });
+      const newSha = head.ok ? head.stdout.trim() : null;
+      if (!newSha || newSha === project.sha) return end({ offer: false, reason: 'no ha encontrado ninguna mejora clara' });
+      const ancestor = await git(['merge-base', '--is-ancestor', project.sha, newSha], { cwd: real });
+      if (!ancestor.ok) return end({ offer: false, reason: 'la mejora no parte del commit de partida' });
+      const summary = jsonIn(b.text || '');
+
+      // 4. La comprobación, en copias limpias.
+      const verdict = await verify({
+        manifest, files, base: { from: project.folder, sha: project.sha }, nueva: { from: real, sha: newSha },
+        work, deps: project.folder, bash, env: env(), signal, log, git,
+        review: ({ diff, cwd }) => review({ diff, cwd, signal }),
+      });
+      if (!verdict.offer) return end({ ...verdict, offer: false });
+      const offer = {
+        offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
+        manifest, files, baseSha: project.sha, newSha, branch: project.branch, folder: project.folder, taller: real,
+        resumen: summary && typeof summary.resumen === 'string' ? summary.resumen.slice(0, 400) : '',
+        tipo: manifest.tipo, at: Date.now(),
+      };
+      saveState({ phase: 'lista', offer });
+      return end(offer);
+    } catch (err) {
+      return end({ offer: false, reason: `error (${err.message})` });
+    } finally {
+      guard.close(id);
+      current = null;
+    }
+  }
+
+  // Para lo que esté en marcha (al cerrar la app, al retirar el permiso o con «Parar»).
+  function stop(key = null) {
+    if (!current || (key && current.key !== key)) return false;
+    current.controller.abort();
+    for (const runner of current.runners) runner.stop();
+    return true;
+  }
+
+  // Al arrancar: las preparaciones interrumpidas se borran; las ofertas listas se conservan.
+  // → [{ key, offer }] de las listas.
+  function restore() {
+    const ready = [];
+    let dirs;
+    try { dirs = fs.readdirSync(root(), { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return ready; }
+    for (const d of dirs) {
+      const dir = path.join(root(), d.name);
+      let state = null;
+      try { state = JSON.parse(fs.readFileSync(path.join(dir, STATE), 'utf8')); } catch { /* sin estado */ }
+      if (state && state.phase === 'lista' && state.offer && fs.existsSync(state.offer.taller)) ready.push({ key: state.key, offer: state.offer });
+      else {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* en uso */ }
+      }
+    }
+    return ready;
+  }
+
+  // Borra lo de un proyecto (al aplicar o descartar).
+  function forget(folder) {
+    try { fs.rmSync(keyDir(root(), folder), { recursive: true, force: true }); } catch { /* en uso: al arrancar */ }
+  }
+
+  const running = () => (current ? current.key : null);
+  return { prepare, stop, restore, forget, running };
+}
+
+module.exports = { createPreparer, stepArgs, promptA, promptB, reviewPrompt, measureFiles, keyDir };

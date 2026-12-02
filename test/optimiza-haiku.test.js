@@ -24,14 +24,21 @@ test('a Haiku se le enseñan los archivos que más han cambiado, recortados y si
   assert.ok(shown.size <= 60000);
   const text = prompt({ signals: ['150 cambios de código'], text: shown.text });
   assert.match(text, /señales en el proyecto: 150 cambios de código\./);
-  assert.match(text, /no la recomiendes aunque haya muchos cambios/);
-  assert.match(text, /"recomendar": true o false/);
+  assert.match(text, /no propongas nada aunque haya muchos cambios/);
+  assert.match(text, /«rendimiento»[\s\S]*«estructura»/);
+  assert.match(text, /"investigar": true o false/);
+  assert.match(text, /No se han encontrado pruebas/);
+  const structure = { nota: 90, lineas: 100, repetidas: 12, archivos: 0, funciones: 5, anidadas: 0, peores: [{ name: 'a.js', repetidas: 12, archivos: 0, funciones: 5, anidadas: 0 }] };
+  assert.match(prompt({ signals: ['x'], text: '', tests: 'npm test', structure }), /nota 90\/100[\s\S]*- a\.js: 12 repetidas[\s\S]*«npm test»/);
 });
 
 test('entiende la respuesta de Claude Code y descarta lo que no sea un veredicto claro', () => {
   const wrap = (result, extra = {}) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result, ...extra });
-  assert.deepEqual(verdict(wrap('{"recomendar": true, "motivo": "calc.js repite\\nel IVA `x`"}')), { recommend: true, reason: 'calc.js repite el IVA x' });
-  assert.deepEqual(verdict(wrap('Aquí va:\n```json\n{"recomendar": false, "motivo": "limpio"}\n```')), { recommend: false, reason: 'limpio' });
+  const yes = verdict(wrap('{"investigar": true, "tipo": "estructura", "objetivo": "calc.js", "causa": "IVA repetido", "como_medir": "", "motivo": "calc.js repite\\nel IVA `x`"}'));
+  assert.deepEqual(yes, { recommend: true, reason: 'calc.js repite el IVA x', hypothesis: { tipo: 'estructura', objetivo: 'calc.js', causa: 'IVA repetido', como_medir: '', motivo: 'calc.js repite el IVA x' } });
+  assert.equal(verdict(wrap('{"investigar": true, "tipo": "otro", "motivo": "m"}')).hypothesis.tipo, 'rendimiento');
+  assert.equal(verdict(wrap('{"recomendar": true, "motivo": "antiguo"}')).recommend, true); // la forma anterior también vale
+  assert.deepEqual(verdict(wrap('Aquí va:\n```json\n{"investigar": false, "motivo": "limpio"}\n```')), { recommend: false, reason: 'limpio', hypothesis: null });
   assert.equal(verdict(wrap('{"recomendar": "sí"}')), null);
   assert.equal(verdict(wrap('no sé')), null);
   assert.equal(verdict(wrap('{"recomendar": true}', { is_error: true })), null);
@@ -79,7 +86,7 @@ test('pregunta, y si no hay Claude, se corta o no entiende la respuesta, no deci
   const ok = await checker.check({ folder: dir, files: [{ name: 'a.js', edits: 3, lines: 1 }], signals: ['150 cambios'] });
   assert.deepEqual([ok.recommend, ok.reason, ok.files], [true, 'a.js tiene código repetido', ['a.js']]);
   assert.match(input, /=== a\.js/);
-  assert.match(logs.join('\n'), /Haiku lo recomienda \(1 archivos/);
+  assert.match(logs.join('\n'), /Haiku propone una mejora de rendimiento \(1 archivos/);
   // Sin Claude, sin archivos legibles, cortado o con una respuesta que no se entiende: error.
   assert.match((await createChecker({ findClaude: () => null, workDir: () => dir }).check({ folder: dir, files: [], signals: [] })).error, /no se encuentra claude/);
   assert.match((await checker.check({ folder: dir, files: [{ name: 'no-existe.js', edits: 1 }], signals: [] })).error, /no hay archivos/);

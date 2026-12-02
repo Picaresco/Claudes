@@ -213,4 +213,10 @@ function compareStructure(before, after) {
   return { gain: better.length > 0, better, worse, rows, nota: { antes: before.nota, despues: after.nota } };
 }
 
-module.exports = { measureTexts, measureRepo, compareStructure, significant, nested, longFunctions, KINDS, NAMES, MIN_DROP, WINDOW, LONG_FILE, LONG_FUNCTION, DEEP };
+// El estado estructural en texto, para darle contexto a un modelo (Haiku, Sonnet).
+const structureText = (s) => (s && !s.error
+  ? [`Estado estructural (medidor de ClaudHome, nota ${s.nota}/100, ${s.lineas} líneas de código): ${s.repetidas} líneas repetidas, ${s.archivos} líneas de más en archivos largos, ${s.funciones} líneas de más en funciones largas, ${s.anidadas} líneas muy anidadas.`,
+    ...(s.peores || []).slice(0, 6).map((p) => `- ${p.name}: ${p.repetidas} repetidas, ${p.archivos} de más en el archivo, ${p.funciones} de más en funciones, ${p.anidadas} muy anidadas`)].join('\n')
+  : '');
+
+module.exports = { structureText, measureTexts, measureRepo, compareStructure, significant, nested, longFunctions, KINDS, NAMES, MIN_DROP, WINDOW, LONG_FILE, LONG_FUNCTION, DEEP };

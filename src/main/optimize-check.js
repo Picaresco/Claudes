@@ -1,6 +1,8 @@
-// La segunda mirada antes de recomendar «Optimiza»: cuando las señales gratuitas de
+// La segunda mirada antes de preparar una mejora con «Optimiza»: cuando las señales gratuitas de
 // optimize-hint.js (muchos cambios, archivos grandes, tiempo) pasan su umbral, Haiku lee los
-// archivos que más han cambiado y dice si de verdad conviene una limpieza, y por qué.
+// archivos que más han cambiado y el estado estructural (structure.js) y propone, si la ve, una
+// mejora concreta: de rendimiento (una operación que se pueda medir) o de estructura (lo que hace
+// difícil leer y mantener el código). Esa hipótesis es la que prepara y comprueba optimize-prep.js.
 //
 // Se lanza Claude Code en modo no interactivo (`claude -p --model haiku`) sin herramientas, sin
 // servidores MCP, sin la configuración del usuario y sin guardar la sesión, en una carpeta
@@ -10,13 +12,15 @@ const fs = require('fs');
 const path = require('path');
 const { scanText } = require('./secrets');
 const { haikuArgs, command, resultText, jsonIn, createRunner } = require('./haiku');
+const { structureText } = require('./structure');
 
 const MAX_FILES = 8; // archivos que se le enseñan
 const MAX_FILE_CHARS = 12000; // de cada uno, como mucho (el principio)
 const MAX_TOTAL = 60000; // en total
 const TIMEOUT = 120 * 1000;
 const MAX_REASON = 200; // caracteres del motivo que se enseña
-const SYSTEM = 'Eres un revisor de código prudente. Decides si a un proyecto le conviene ahora una pasada de limpieza y optimización que no cambie su comportamiento. Respondes solo con JSON válido, sin texto alrededor.';
+const SYSTEM = 'Eres un revisor de código prudente. Decides si a un proyecto le conviene ahora preparar una mejora concreta, de rendimiento o de estructura, que no cambie su comportamiento. Respondes solo con JSON válido, sin texto alrededor.';
+const cut = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // Lo que se le enseña a Haiku: los archivos que más han cambiado, recortados. Los que llevan
 // algo que parece una clave no se envían. files: [{ name, edits, lines }], ya ordenados.
@@ -44,25 +48,37 @@ function material(folder, files) {
   return { text: parts.join('\n\n'), used, skipped, size: total };
 }
 
-function prompt({ signals, text }) {
+function prompt({ signals, text, structure = null, tests = null }) {
   return [
     `ClaudHome ha detectado estas señales en el proyecto: ${signals.join('; ')}.`,
+    structure && !structure.error ? structureText(structure) : '',
+    tests ? `Las pruebas del proyecto se lanzan con «${tests}».` : 'No se han encontrado pruebas que ClaudHome sepa lanzar.',
     '',
     'Estos son los archivos que más han cambiado últimamente (pueden estar recortados):',
     '',
     text || '(no se ha podido leer ninguno)',
     '',
-    '¿Conviene ahora una limpieza y optimización que no cambie lo que hace? Recomiéndala solo si ves problemas claros que la justifiquen: código repetido, funciones o archivos demasiado largos o que hacen varias cosas, código sin uso, valores o estilos repetidos a mano. Si el código está razonablemente limpio, no la recomiendes aunque haya muchos cambios o muchas líneas.',
+    '¿Hay una mejora concreta que merezca la pena preparar y comprobar, sin cambiar lo que hace el proyecto? Puede ser de dos tipos:',
+    '- «rendimiento»: una operación concreta que tarda de más (bucles anidados, trabajo repetido, lecturas de disco de más…). Tiene que poder medirse.',
+    '- «estructura»: código repetido, funciones o archivos demasiado largos, anidamiento profundo o nombres poco claros: lo que hace difícil leerlo y mantenerlo a una persona o a un agente.',
+    'Propón solo una, la de más impacto y menos riesgo, y solo si ves un problema claro en lo que se te enseña. Si el código está razonablemente bien, no propongas nada aunque haya muchos cambios o muchas líneas.',
     '',
-    'Responde solo con este JSON: {"recomendar": true o false, "motivo": "una sola frase en español, de 25 palabras como mucho, para el usuario y sin tecnicismos, que nombre el archivo y el problema principal"}',
-  ].join('\n');
+    'Responde solo con este JSON: {"investigar": true o false, "tipo": "rendimiento" o "estructura", "objetivo": "la operación o la parte del código, con su archivo", "causa": "por qué", "como_medir": "qué operación medir (vacío si es de estructura)", "motivo": "una sola frase en español, de 25 palabras como mucho, para el usuario y sin tecnicismos, que nombre el archivo y el problema principal"}',
+  ].filter((l, i, all) => l !== '' || all[i - 1] !== '').join('\n');
 }
 
-// Lo que contesta Claude Code (--output-format json): { recommend, reason } o null si no se entiende.
+// Lo que contesta Claude Code (--output-format json): { recommend, reason, hypothesis } o null
+// si no se entiende. hypothesis: { tipo, objetivo, causa, como_medir, motivo }.
 function verdict(stdout) {
   const answer = jsonIn(resultText(stdout));
-  if (!answer || typeof answer.recomendar !== 'boolean') return null;
-  return { recommend: answer.recomendar, reason: shortReason(answer.motivo) };
+  const yes = answer && (typeof answer.investigar === 'boolean' ? answer.investigar : answer.recomendar);
+  if (!answer || typeof yes !== 'boolean') return null;
+  const reason = shortReason(answer.motivo);
+  const hypothesis = yes ? {
+    tipo: answer.tipo === 'estructura' ? 'estructura' : 'rendimiento',
+    objetivo: cut(answer.objetivo, 200), causa: cut(answer.causa, 300), como_medir: cut(answer.como_medir, 300), motivo: reason,
+  } : null;
+  return { recommend: yes, reason, hypothesis };
 }
 
 // El motivo, para enseñarlo: una línea, la primera frase y, si aun así es larga, recortado
@@ -84,21 +100,21 @@ function createChecker({ findClaude, env = () => process.env, workDir, log = () 
   const runner = createRunner({ env, workDir, timeout });
   const exec = run || runner.run;
 
-  // { recommend, reason, files } o { error } si no ha podido decidir.
-  async function check({ folder, files, signals }) {
+  // { recommend, reason, hypothesis, files } o { error } si no ha podido decidir.
+  async function check({ folder, files, signals, structure = null, tests = null }) {
     const exe = findClaude();
     if (!exe) return { error: 'no se encuentra claude' };
     const shown = material(folder, files);
     if (!shown.used.length) return { error: shown.skipped.length ? 'los archivos llevan claves' : 'no hay archivos que leer' };
     const started = Date.now();
-    const { code, stdout } = await exec(command(exe, args), prompt({ signals, text: shown.text }));
+    const { code, stdout } = await exec(command(exe, args), prompt({ signals, text: shown.text, structure, tests }));
     const answer = code === 0 ? verdict(stdout) : null;
     const seconds = Math.round((Date.now() - started) / 1000);
     if (!answer) {
       log(`Optimiza: Haiku no ha podido decidir (${code === null ? 'cortado o sin arrancar' : `salida ${code}`}, ${seconds} s)`);
       return { error: 'sin respuesta', files: shown.used, size: shown.size };
     }
-    log(`Optimiza: Haiku ${answer.recommend ? 'lo recomienda' : 'no lo ve necesario'} (${shown.used.length} archivos, ${seconds} s)${answer.reason ? `: ${answer.reason}` : ''}`);
+    log(`Optimiza: Haiku ${answer.recommend ? `propone una mejora de ${answer.hypothesis.tipo}` : 'no ve ninguna mejora clara'} (${shown.used.length} archivos, ${seconds} s)${answer.reason ? `: ${answer.reason}` : ''}`);
     return { ...answer, files: shown.used, size: shown.size };
   }
   return { check, stop: runner.stop }; // al cerrar la app, lo que esté en marcha se corta
