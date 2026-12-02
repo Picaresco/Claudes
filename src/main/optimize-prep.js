@@ -109,6 +109,17 @@ function reviewPrompt(diff) {
   ].join('\n');
 }
 
+// Por qué no pasan las pruebas en la copia, en una frase para el registro (o null): la primera
+// que falla. Si usan git para copiar repositorios, eso: en la copia git no puede traer nada
+// (GIT_ALLOW_PROTOCOL=none, para que nada de la copia llegue al repositorio del usuario). Lo
+// destapó la prueba real con ClaudHome (2026-12-02): el motivo no quedaba en ninguna parte.
+function testFailure(out) {
+  const text = String(out || '');
+  if (/transport '[\w+-]+' not allowed/.test(text)) return 'usan git para copiar repositorios, y en la copia git no puede traer nada';
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => /^(✖|not ok\b|FAIL\b|×)/.test(l) && !/failing tests/i.test(l));
+  return line ? line.replace(/\s*\(\d+(?:\.\d+)?m?s\)\s*$/, '').slice(0, 160) : null;
+}
+
 // Los guiones de medida que ha dejado el paso «medida»: { nombre: contenido }, o null si son demasiados.
 function measureFiles(taller) {
   const base = path.join(taller, MEASURE_DIR);
@@ -253,7 +264,10 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       if (!found || !found.command) return end({ offer: false, reason: 'el proyecto no tiene pruebas que ClaudHome sepa lanzar' });
       const tests = found.command;
       const first = await runCommand(tests, { cwd: real, bash, env: env(), signal });
-      if (first.code !== 0) return end({ offer: false, reason: first.problem ? `las pruebas no se pueden lanzar aquí (${first.problem})` : 'las pruebas de partida no pasan en la copia' });
+      if (first.code !== 0) {
+        const why = first.problem ? null : testFailure(first.out);
+        return end({ offer: false, reason: first.problem ? `las pruebas no se pueden lanzar aquí (${first.problem})` : `las pruebas de partida no pasan en la copia${why ? `: ${why}` : ''}` });
+      }
       const structure = await measureRepo(real, { git });
       if (signal.aborted) return end({ offer: false, reason: 'parada' });
 
@@ -422,4 +436,4 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
   return { prepare, reverify, stop, restore, forget, running };
 }
 
-module.exports = { createPreparer, stepArgs, promptA, promptB, reviewPrompt, measureFiles, keyDir, BRANCH };
+module.exports = { createPreparer, stepArgs, promptA, promptB, reviewPrompt, measureFiles, keyDir, testFailure, BRANCH };

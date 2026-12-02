@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { createPreparer, stepArgs, promptA, promptB, reviewPrompt } = require('../src/main/optimize-prep');
+const { createPreparer, stepArgs, promptA, promptB, reviewPrompt, testFailure } = require('../src/main/optimize-prep');
 const { createGuardServer, MEASURE_DIR } = require('../src/main/optimize-guard');
 const { runGit } = require('../src/main/git');
 const { gitBash } = require('../src/main/shells');
@@ -126,5 +126,16 @@ test('sin pruebas en verde de partida no se gasta nada en el modelo', { skip: !g
   const s = await setup(t, claude);
   const result = await s.prep.prepare({ key: 'k', project: broken, hypothesis });
   assert.match(result.reason, /pruebas de partida no pasan/);
+  assert.match(result.reason, /: .*suma|: \S/); // y dice cuál falla
   assert.deepEqual(claude.calls, []);
+});
+
+test('por qué no pasan las pruebas en la copia: la primera que falla, o que usan git para copiar repositorios', () => {
+  const nodeTest = '✔ suma (1.2ms)\n✖ las copias de un submódulo también se encuentran (1270.8786ms)\nℹ fail 1\n✖ failing tests:\n';
+  assert.equal(testFailure(nodeTest), '✖ las copias de un submódulo también se encuentran');
+  assert.equal(testFailure(`${nodeTest}  fatal: transport 'file' not allowed\n`), 'usan git para copiar repositorios, y en la copia git no puede traer nada');
+  assert.equal(testFailure('not ok 3 - divide por cero\n'), 'not ok 3 - divide por cero');
+  assert.equal(testFailure(' FAIL  src/calc.test.js\n'), 'FAIL  src/calc.test.js');
+  assert.equal(testFailure('npm ERR! missing script: test'), null);
+  assert.equal(testFailure(''), null);
 });
