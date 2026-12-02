@@ -801,10 +801,25 @@ body.dragging #workspace * { pointer-events: none; }
 }
 
 /* ── Contexto del proyecto: botón, panel lateral y elección al soltar archivos ── */
-/* «Optimiza» recomendado: el botón en verde, con la etiqueta. */
-#btn-optimize[data-recommended="true"] { border-color: var(--ok); color: var(--txt); }
-#btn-optimize[data-recommended="true"] svg { color: var(--ok); }
+/* «Optimiza» con una mejora lista: el botón en verde, con la etiqueta (ui/optimize.js). */
+#btn-optimize[data-ready="true"] { border-color: var(--ok); color: var(--txt); }
+#btn-optimize[data-ready="true"] svg { color: var(--ok); }
 .opt-badge { padding: 1px 6px; border-radius: 8px; background: rgba(127, 212, 160, 0.16); color: var(--ok); font-size: 11px; font-weight: 600; }
+/* Mientras se prepara una mejora: discreto, con × para parar. */
+.opt-prep { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 4px 0 10px; border: 1px dashed var(--line2); border-radius: 999px; color: var(--mute); font-size: 12px; white-space: nowrap; }
+.opt-prep[hidden] { display: none; }
+.opt-spin { width: 10px; height: 10px; border: 2px solid var(--line2); border-top-color: var(--ok); border-radius: 50%; animation: opt-spin 1s linear infinite; }
+@keyframes opt-spin { to { transform: rotate(360deg); } }
+.opt-prep-x { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--mute); }
+.opt-prep-x:hover, .opt-prep-x:focus-visible { background: var(--bg2); color: var(--txt); }
+/* La tarjeta del permiso: la de las ideas, en el verde de «Optimiza». */
+.idea-card.opt-card { background: linear-gradient(135deg, rgba(127, 212, 160, 0.12), rgba(106, 165, 248, 0.06) 60%) padding-box,
+  linear-gradient(var(--bg1), var(--bg1)) padding-box, linear-gradient(120deg, var(--ok), rgba(106, 165, 248, 0.8)) border-box;
+  box-shadow: 0 10px 30px rgba(127, 212, 160, 0.12); }
+.idea-spark.opt-icon { color: #0E1014; background: var(--ok); box-shadow: 0 0 14px rgba(127, 212, 160, 0.45); }
+.idea-kicker.opt-kicker { color: var(--ok); }
+.idea-go.opt-go { color: #0E1014; background: var(--ok); }
+@media (prefers-reduced-motion: reduce) { .opt-spin { animation: none; } }
 .opt-open .opt-go { flex: none; color: var(--mute); }
 .btn .count, .ctx-btn .count, .opt-row .count {
   display: inline-flex;

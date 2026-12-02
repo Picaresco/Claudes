@@ -69,10 +69,14 @@ contextBridge.exposeInMainWorld('api', {
   // Codex: detección de la suscripción e interruptor de «imágenes con Codex».
   codexStatus: (refresh) => ipcRenderer.invoke('codex:status', Boolean(refresh)),
   codexSetEnabled: (on) => ipcRenderer.invoke('codex:setEnabled', Boolean(on)),
-  optimizeCheck: (tabId) => ipcRenderer.invoke('optimize:check', String(tabId)),
-  optimizeArm: (tabId) => ipcRenderer.invoke('optimize:arm', String(tabId)),
-  optimizeSnooze: (tabId) => ipcRenderer.invoke('optimize:snooze', String(tabId)),
-  onOptimizeHint: on('optimize:hint'), // (tabId, { recommended, reasons, snoozed, first })
+  // «Optimiza» con mejora comprobada (src/main/optimize-hint.js).
+  optimizeHint: (tabId) => ipcRenderer.invoke('optimize:hint', String(tabId)),
+  optimizeConsent: (tabId, answer) => ipcRenderer.invoke('optimize:consent', String(tabId), String(answer)),
+  optimizeAllow: (tabId, on) => ipcRenderer.invoke('optimize:allow', String(tabId), Boolean(on)),
+  optimizeApply: (tabId) => ipcRenderer.invoke('optimize:apply', String(tabId)),
+  optimizeDiscard: (tabId) => ipcRenderer.invoke('optimize:discard', String(tabId)),
+  optimizeStop: (tabId) => ipcRenderer.invoke('optimize:stop', String(tabId)),
+  onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, first })
   // SuperPowers: ideas para el proyecto (src/main/ideas.js).
   ideasGet: (tabId) => ipcRenderer.invoke('ideas:get', String(tabId)),
   ideasAct: (tabId, id, action) => ipcRenderer.invoke('ideas:act', String(tabId), String(id), String(action)),

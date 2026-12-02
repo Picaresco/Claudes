@@ -1,22 +1,12 @@
-// Botón «Optimiza»: Claude revisa todo el proyecto y lo mejora sin cambiar lo que hace
-// (limpieza, orden, eficiencia y coherencia visual), de forma autónoma y con red de
-// seguridad: en una rama aparte de git, midiendo antes y después, con las pruebas tras
-// cada cambio y una revisión independiente al final. El usuario solo confirma al empezar
-// y, al terminar, decide si une la rama.
-//
-// La interfaz escribe en la sesión una petición corta (OPTIMIZE_START…) y la app añade las
-// instrucciones completas con el hook UserPromptSubmit: así el usuario ve una línea y Claude
-// recibe el método entero. Solo si se ha confirmado con el botón hace poco (arm → consume).
+// «Optimiza»: cómo está el proyecto (git, rama y cambios sin confirmar). Lo usan la preparación
+// de una mejora (el último commit de su rama, main.js) y «Aplicar» (optimize-apply.js), que
+// solo une la mejora si nada ha cambiado. El resto de «Optimiza» está en optimize-hint.js.
 const fs = require('fs');
 const { findGit, gitNearBash, runGit, projectPrograms } = require('./git');
-const { localStamp } = require('./applog');
 
-// Principio de la petición que escribe la interfaz (OPTIMIZE_PROMPT en ui/constants.js).
-const OPTIMIZE_START = 'Optimiza este proyecto';
-const ARM_MS = 2 * 60 * 1000; // la confirmación vale para la siguiente petición de esa pestaña, si llega a tiempo
 const GIT_MS = 8000;
 
-// Cómo está el proyecto antes de empezar: { ok, git, dirty, branch } o { ok: false, error }.
+// Cómo está el proyecto: { ok, git, dirty, branch } o { ok: false, error }.
 async function checkProject(folder, { gitBash = null } = {}) {
   let isDir = false;
   try { isDir = Boolean(folder) && fs.statSync(folder).isDirectory(); } catch { /* no existe */ }
@@ -24,12 +14,10 @@ async function checkProject(folder, { gitBash = null } = {}) {
   // Junto a su bash o en el PATH; nunca un «git» que haya en la carpeta del proyecto (git.js).
   const options = { cwd: folder, exe: gitNearBash(gitBash) || findGit(), timeout: GIT_MS };
   const inside = await runGit(['rev-parse', '--is-inside-work-tree'], options);
-  if (inside.missing) {
-    return { ok: false, error: 'Optimiza necesita git para trabajar en una rama aparte y que puedas deshacerlo todo. Instala Git for Windows (git-scm.com) y vuelve a pulsarlo.' };
-  }
+  if (inside.missing) return { ok: false, error: 'Optimiza necesita git. Instala Git for Windows (git-scm.com).' };
   if (!inside.ok || inside.stdout.trim() !== 'true') return { ok: true, git: false, dirty: false, branch: null };
   // Si el proyecto define programas que git ejecutaría al comparar, no se mira si hay cambios: se
-  // da por hecho que los hay (Claude los guarda en un primer commit, así que no se pierde nada).
+  // da por hecho que los hay (y entonces no se aplica nada).
   const own = await projectPrograms(folder, { exe: options.exe, timeout: GIT_MS });
   const [status, head] = await Promise.all([
     own.ok && !own.found.length ? runGit(['status', '--porcelain'], options) : { ok: false },
@@ -39,63 +27,16 @@ async function checkProject(folder, { gitBash = null } = {}) {
   return { ok: true, git: true, dirty: status.ok ? status.stdout.trim() !== '' : true, branch: branch && branch !== 'HEAD' ? branch : null };
 }
 
-// Las instrucciones para Claude. git/dirty/branch: cómo estaba el proyecto al confirmar.
-function instructions({ git = true, dirty = false, branch = null, stamp = localStamp() } = {}) {
-  const name = `optimiza-${stamp}`;
-  const from = branch ? `la rama «${branch}»` : 'la rama en la que estás';
-  const start = !git
-    ? [
-      '- Este proyecto no usa git. Antes de nada, actívalo: `git init`, un `.gitignore` razonable si no lo hay (sin dependencias, compilados, registros ni archivos con claves como `.env`) y un commit con el estado actual, «Estado antes de optimizar».',
-      `- Después crea la rama \`${name}\` y trabaja en ella.`,
-    ]
-    : [
-      `- Crea la rama \`${name}\` desde ${from} y trabaja solo en ella. No toques la rama original, no hagas push ni publiques nada.`,
-      ...(dirty ? ['- Hay cambios sin confirmar del usuario: llévalos a la rama nueva y guárdalos tal cual en un primer commit, «Punto de partida: cambios sin confirmar». No los modifiques.'] : []),
-    ];
-  return [
-    'ClaudHome · botón «Optimiza»: el usuario te pide que revises todo este proyecto y lo mejores sin cambiar lo que hace (limpieza, orden, eficiencia y coherencia visual). Trabaja de forma autónoma: no le preguntes nada hasta el informe final, salvo un permiso. Sigue este método:',
-    '',
-    '0. Red de seguridad',
-    ...start,
-    '- Mide y apunta el punto de partida: pruebas que pasan, lint, build, tamaño del paquete o de la descarga, tiempo de arranque si aplica y líneas por archivo.',
-    '- Si lo que vas a tocar no tiene pruebas, escríbelas antes para fijar cómo funciona hoy. Sin red de seguridad, no se toca.',
-    '',
-    '1. Mide y elige',
-    '- Busca código y estilos sin uso, funciones repetidas, archivos grandes o que hacen varias cosas, dependencias sin usar, lentitudes, tamaño del paquete e incoherencias visuales (colores y tamaños escritos a mano).',
-    '- Elige lo de más impacto y menos riesgo. Si hay mucho, prioriza y deja el resto anotado en el informe.',
-    '',
-    '2. Pasos pequeños',
-    '- Un commit por mejora. Tras cada uno: pruebas, lint y build. Si algo falla y no lo arreglas a la primera, deshaz ese paso y sigue con otro.',
-    '- Prohibido: cambiar el comportamiento o la interfaz pública, añadir dependencias, borrar datos o configuración, tocar claves, ejecutar nada contra sistemas reales (producción, red, dispositivos).',
-    '',
-    '3. Demuestra la mejora',
-    '- Repite las mediciones del paso 0: solo se queda lo que mejora algo sin empeorar nada.',
-    '- Si es una aplicación, ejecuta la versión anterior y la nueva y compara lo que hacen.',
-    '- Pide una revisión independiente del diff completo: con la herramienta `segunda_opinion` (Codex, ámbito código) si la tienes y responde; si no, con un subagente revisor. Corrige lo que sea un fallo real.',
-    '',
-    '4. Informe para el usuario (en lenguaje sencillo)',
-    '- Una tabla antes/después con las mediciones, qué has cambiado, qué has descartado y por qué, y los riesgos que queden.',
-    `- Deja el proyecto en la rama \`${name}\` y explícale cómo probarla, cómo unirla y cómo volver atrás (\`git switch ${branch || '<rama anterior>'}\`). No la unas tú.`,
-  ].join('\n');
+// El proyecto para preparar una mejora: su rama y su último commit.
+// → { ok, folder, branch, sha } o { ok: false, error }.
+async function projectHead(folder, { gitBash = null } = {}) {
+  const project = await checkProject(folder, { gitBash });
+  if (!project.ok) return { ok: false, error: project.error };
+  if (!project.git) return { ok: false, error: 'el proyecto no usa git' };
+  const head = await runGit(['rev-parse', '--verify', '-q', 'HEAD'], { cwd: folder, exe: gitNearBash(gitBash) || findGit(), timeout: GIT_MS });
+  if (!head.ok) return { ok: false, error: 'el proyecto no tiene ningún commit' };
+  if (!project.branch) return { ok: false, error: 'el proyecto no está en ninguna rama' };
+  return { ok: true, folder, branch: project.branch, sha: head.stdout.trim() };
 }
 
-// Lo confirmado con el botón, por pestaña: se usa con la siguiente petición «Optimiza…».
-function createOptimizer({ tabs, log = () => {}, now = () => Date.now() }) {
-  function arm(tabId, project) {
-    tabs.ensure(tabId).optimize = { at: now(), project };
-  }
-  // Las instrucciones para añadir a esta petición, o null.
-  function consume(tabId, prompt) {
-    const tab = tabs.get(tabId);
-    const armed = tab && tab.optimize;
-    if (!armed || typeof prompt !== 'string' || !prompt.startsWith(OPTIMIZE_START)) return null;
-    tab.optimize = null;
-    if (now() - armed.at > ARM_MS) return null;
-    const { git, dirty, branch } = armed.project || {};
-    log(`Optimiza: ${tabs.label ? tabs.label(tabId) : tabId} empieza (git: ${git ? 'sí' : 'no, se activa'}${dirty ? ', con cambios sin confirmar' : ''})`);
-    return instructions({ git, dirty, branch });
-  }
-  return { arm, consume };
-}
-
-module.exports = { OPTIMIZE_START, checkProject, instructions, createOptimizer };
+module.exports = { checkProject, projectHead };

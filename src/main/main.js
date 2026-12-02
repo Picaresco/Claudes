@@ -22,16 +22,21 @@ const { createWeb } = require('./web-page');
 const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
 const { SystemUsage } = require('./system-usage');
-const { Growth, EDIT_TOOLS, isCode } = require('./growth');
+const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
 const { ensureRepo } = require('./git-init');
 const { Secrets } = require('./secrets');
-const { createTestReminder } = require('./testcheck');
+const { createTestReminder, detectTests } = require('./testcheck');
 const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
 const { registerIpc } = require('./ipc');
-const { createOptimizer } = require('./optimize');
+const { projectHead } = require('./optimize');
+const { guardedEnv } = require('./git');
+const { createPreparer } = require('./optimize-prep');
+const { createGuardServer } = require('./optimize-guard');
+const { applyOffer } = require('./optimize-apply');
+const { measureRepo } = require('./structure');
 const { createOptimizeHints } = require('./optimize-hint');
 const { createChecker } = require('./optimize-check');
 const { createNarrator } = require('./narrator');
@@ -96,8 +101,9 @@ function measureTurn(tabId) {
 }
 // Lo que dice la revisión de Codex cuando ya no hay nada más (si encuentra algo, Claude sigue).
 const REVIEW_FINAL = new Set(['clean', 'nothing', 'skipped', 'secret', 'error', 'aborted', 'blocked']);
-let optimizer = null; // botón «Optimiza» (optimize.js)
-let optimizeHints = null; // cuándo se recomienda (optimize-hint.js)
+let optimizePrep = null; // «Optimiza»: la preparación en segundo plano (optimize-prep.js)
+let optimizeGuard = null; // y su guardia (optimize-guard.js)
+let optimizeHints = null; // «Optimiza»: cuándo, con qué permiso y qué mejora hay lista (optimize-hint.js)
 let optimizeChecker = null; // la segunda mirada de Haiku (optimize-check.js)
 let narrator = null; // panel «Actividad»: lo que hace Claude, contado por Haiku (narrator.js)
 let workflow = null; // botón «Workflow»: el mapa del proyecto (workflow.js)
@@ -118,6 +124,9 @@ function logCdn(tabId, shot) {
 }
 
 const tabLabel = (id) => tabs.label(id);
+// Pestañas con un turno de Claude en marcha (de UserPromptSubmit a Stop): «Optimiza» no aplica una
+// mejora en una carpeta donde Claude está trabajando.
+const turnsOpen = new Set();
 
 // Avisa a la interfaz por un canal (cuando ya hay ventana).
 const send = (channel, ...args) => { if (wm) wm.send(channel, ...args); };
@@ -130,6 +139,7 @@ const ptys = createPtys({
     if (channel === 'pty:exit' && narrator && typeof args[0] === 'string' && !args[0].includes(':')) {
       narrator.exited(args[0]);
       planTracker.exited(args[0]); // y el tiempo de su punto deja de correr
+      turnsOpen.delete(args[0]); // ni trabaja ya (para «Optimiza»)
     }
     send(channel, ...args);
   },
@@ -450,23 +460,51 @@ if (!app.requestSingleInstanceLock()) {
         return shot.files[0] ? { file: shot.files[0], width: card.width } : null;
       },
     });
-    optimizer = createOptimizer({ tabs, log: appLog });
-    // Antes de recomendar «Optimiza», Haiku lee lo que más ha cambiado y dice si conviene
-    // (optimize-check.js). Lo que se le envía queda en el «Log».
+    // «Optimiza» con mejora comprobada (optimize-hint.js): cuando las señales lo piden, Haiku lee
+    // lo que más ha cambiado y el medidor estructural y propone una mejora (optimize-check.js); con
+    // el permiso del usuario para ese proyecto, ClaudHome la prepara y la comprueba en segundo plano
+    // (optimize-prep.js), con la guardia (optimize-guard.js) como único permiso, y solo la ofrece si
+    // gana de verdad. Lo que se envía queda en el «Log».
     optimizeChecker = createChecker({
       findClaude: sessions.findClaude,
       env: haikuEnv,
       workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'),
       log: appLog,
     });
+    optimizeGuard = createGuardServer({ log: appLog });
+    await optimizeGuard.start();
+    optimizePrep = createPreparer({
+      findClaude: sessions.findClaude,
+      // Con la cuenta del usuario y con el git de las órdenes protegido como el de la app.
+      env: () => guardedEnv(haikuEnv()),
+      guard: optimizeGuard,
+      bash: gitBash,
+      log: appLog,
+      // Fuera de OneDrive y con una ruta corta (node_modules); en pruebas, con los datos aparte.
+      root: () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'mejoras') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-mejoras')),
+      netlog: ({ detail, dest, size = 0 }) => { if (netlog) netlog.record({ kind: 'mejora', target: detail, detail, dest, external: dest === 'OpenAI', size }); },
+      // La revisión del cambio, con Codex si está disponible (si no, Sonnet sin herramientas).
+      reviewWith: async ({ cwd, prompt, signal }) => {
+        if (!codexState.advisorUsable() || !(await codex.chatgptLogin())) return null;
+        const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'revisión de una mejora', tabId: null }, () => codex.askCodex({
+          cwd, prompt, model: review.MODEL, effort: 'medium', signal, timeout: 12 * 60 * 1000,
+        }));
+        return result.ok ? result.text : null;
+      },
+    });
+    const busyIn = (key) => [...tabs.map].filter(([id, tab]) => tab.folder && normPath(tab.folder) === key && turnsOpen.has(id)).map(([id]) => tabLabel(id));
     optimizeHints = createOptimizeHints({
-      store, tabs, send, log: appLog,
+      store, tabs, send, log: appLog, preparer: optimizePrep,
+      project: (folder) => projectHead(folder, { gitBash }),
+      apply: (offer, key) => applyOffer({ offer, gitBash, busy: () => busyIn(key) }),
       check: async ({ folder, files, signals, tabId }) => {
-        const answer = await optimizeChecker.check({ folder, files, signals });
-        for (const file of answer.files || []) if (netlog) netlog.record({ tabId, kind: 'archivo', target: path.join(folder, file), detail: 'Haiku: ¿conviene optimizar?', dest: 'Anthropic' });
+        const [structure, tests] = await Promise.all([measureRepo(folder).catch(() => null), detectTests(folder).catch(() => null)]);
+        const answer = await optimizeChecker.check({ folder, files, signals, structure, tests: tests && tests.command });
+        for (const file of answer.files || []) if (netlog) netlog.record({ tabId, kind: 'archivo', target: path.join(folder, file), detail: 'Haiku: ¿qué mejora se podría preparar?', dest: 'Anthropic' });
         return answer;
       },
     });
+    optimizeHints.restore(); // las mejoras que quedaron listas antes de cerrar
     // Panel «Actividad»: activada en la rueda de opciones, Haiku cuenta lo que va haciendo Claude
     // (también con la columna oculta).
     narrator = createNarrator({
@@ -492,6 +530,8 @@ if (!app.requestSingleInstanceLock()) {
       if (known) trackSession(known, event);
       contexts.noticed(tabId, event); // si Claude sigue trabajando, ya sabe lo que se le contó del contexto
       const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
+      if (newTurn) turnsOpen.add(tabId);
+      if (event.event === 'Stop' || event.event === 'StopFailure') turnsOpen.delete(tabId);
       if (newTurn) {
         review.turnStarted(tabId, event.prompt, event.request);
         testcheck.turnStarted(tabId, event.prompt);
@@ -503,8 +543,7 @@ if (!app.requestSingleInstanceLock()) {
         review.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
         superpowers.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
       }
-      // ¿Conviene optimizar? Cada cambio de código cuenta (se cuenta después de contestar).
-      if (newTurn) optimizeHints.turnStarted(tabId);
+      // «Optimiza»: cada cambio de código cuenta (se cuenta después de contestar).
       if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file) {
         const file = event.toolInput.file;
         setImmediate(() => { optimizeHints.edited(tabId, file, event.cwd).catch(() => { /* se contará con el siguiente */ }); });
@@ -712,7 +751,6 @@ if (!app.requestSingleInstanceLock()) {
       const parts = [];
       const styleText = style.update(tabId);
       if (styleText) parts.push(styleText);
-      // Botón «Optimiza»: las instrucciones completas, si se acaba de confirmar.
       // «Codex asesora»: cuándo pedir la segunda opinión (o que se ha apagado), si la sesión no lo sabe.
       const advisor = event && event.agentReport ? null : review.advisorNote(tabId, event && event.prompt, event && event.sessionId);
       if (advisor) parts.push(advisor);
@@ -722,8 +760,6 @@ if (!app.requestSingleInstanceLock()) {
       // SuperPowers y una petición que parece un fallo: reproducirlo antes de arreglarlo.
       const bug = event && event.agentReport ? null : superpowers.bugHint(tabId);
       if (bug) parts.push(bug);
-      const optimize = optimizer.consume(tabId, event && event.prompt);
-      if (optimize) { parts.push(optimize); optimizeHints.optimized(tabId); }
       return parts.length ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } } : null;
     };
     hookServer.mcp = createMcp({
@@ -808,7 +844,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
     });
     limits.start();
     systemUsage.start();
@@ -822,6 +858,8 @@ if (!app.requestSingleInstanceLock()) {
     codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
     codexState.stop();
     if (optimizeChecker) optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar
+    if (optimizePrep) optimizePrep.stop(); // ni la preparación de una mejora (la oferta lista se conserva)
+    if (optimizeGuard) optimizeGuard.stop();
     if (ideas) ideas.stop(); // ni la de las ideas
     stopCards(); // ni las de las fichas del contexto
     if (narrator) narrator.stop();

@@ -2,7 +2,7 @@
 // La tarjeta de una idea que de verdad merece la pena (src/main/ideas.js), encima de la terminal
 // de la pestaña: la terminal se encoge para que nada quede tapado y no se le quita el foco. Solo
 // sale con Claude parado (si está trabajando, espera a que termine). Tres respuestas:
-// «Pruébalo en una rama aparte» (se le pide a Claude, como «Optimiza»), «Más tarde» (un día) y
+// «Pruébalo en una rama aparte» (se le pide a Claude), «Más tarde» (un día) y
 // «No me interesa» (no vuelve y no se propone nada parecido).
 import { api, el } from './dom.js';
 import { BUSY } from './model.js';
@@ -94,7 +94,7 @@ function build(view, card) {
     if (action === 'later') toast('De acuerdo: te la vuelve a enseñar mañana.');
     if (action === 'no') toast('Entendido: no volverá a salir ni nada parecido.');
     if (action === 'try' && res.prompt) {
-      // Como «Optimiza»: se vacía lo que hubiera a medio escribir y se le pide a Claude.
+      // Se vacía lo que hubiera a medio escribir y se le pide a Claude.
       api.ptyWrite(view.tab.id, String.fromCharCode(21));
       setTimeout(() => view.term.paste(res.prompt), 150);
       setTimeout(() => api.ptyWrite(view.tab.id, '\r'), 550);

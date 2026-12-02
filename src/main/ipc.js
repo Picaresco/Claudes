@@ -4,7 +4,6 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { checkProject } = require('./optimize');
 const { saveDefaultModel } = require('./claude-config');
 const { repoUrl } = require('./project-card');
 const { openAction, revealTarget, isFolder } = require('./open-file');
@@ -14,7 +13,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizer, optimizeHints, gitBash, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -85,18 +84,16 @@ function registerIpc({
   ipcMain.handle('codex:status', (_e, refresh) => codexState.status(refresh));
   ipcMain.handle('codex:setEnabled', (_e, on) => codexState.setEnabled(on));
 
-  // Botón «Optimiza» (optimize.js): cómo está el proyecto y, al confirmar, preparar las
-  // instrucciones para la siguiente petición de esa pestaña (se comprueba otra vez).
+  // «Optimiza» con mejora comprobada (optimize-hint.js): el estado de la pestaña, la respuesta al
+  // permiso, el interruptor de la rueda, aplicar o descartar la mejora lista y parar la preparación.
   const optimizeFolder = (tabId) => (tabs.get(tabId) || {}).folder || null;
-  ipcMain.handle('optimize:check', (_e, tabId) => checkProject(optimizeFolder(tabId), { gitBash }));
-  ipcMain.handle('optimize:arm', async (_e, tabId) => {
-    const project = await checkProject(optimizeFolder(tabId), { gitBash });
-    if (!project.ok) return false;
-    optimizer.arm(tabId, project);
-    return true;
-  });
-  // «Ahora no», cuando se recomienda optimizar (optimize-hint.js).
-  ipcMain.handle('optimize:snooze', (_e, tabId) => optimizeHints.snooze(tabId));
+  const CONSENT = new Set(['si', 'ahora-no', 'nunca']);
+  ipcMain.handle('optimize:hint', (_e, tabId) => optimizeHints.hint(String(tabId)));
+  ipcMain.handle('optimize:consent', (_e, tabId, answer) => (CONSENT.has(answer) ? optimizeHints.consent(String(tabId), answer) : optimizeHints.hint(String(tabId))));
+  ipcMain.handle('optimize:allow', (_e, tabId, on) => optimizeHints.setAllowed(String(tabId), Boolean(on)));
+  ipcMain.handle('optimize:apply', (_e, tabId) => optimizeHints.applyReady(String(tabId)));
+  ipcMain.handle('optimize:discard', (_e, tabId) => optimizeHints.discard(String(tabId)));
+  ipcMain.handle('optimize:stop', (_e, tabId) => optimizeHints.stop(String(tabId)));
 
   // SuperPowers: la idea para el proyecto que espera respuesta y lo que decide el usuario (ideas.js).
   ipcMain.handle('ideas:get', (_e, tabId) => ideas.get(String(tabId)));

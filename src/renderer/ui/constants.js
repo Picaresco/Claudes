@@ -70,9 +70,6 @@ export const STATUS = {
   sleeping: { icon: 'off', label: 'Dormida para ahorrar memoria: se retoma al abrirla' },
 };
 
-// La petición que escribe el botón «Optimiza». La app le añade las instrucciones completas
-// (src/main/optimize.js, que reconoce su principio: OPTIMIZE_START).
-export const OPTIMIZE_PROMPT = 'Optimiza este proyecto con el método de ClaudHome: limpieza, orden y eficiencia, sin cambiar lo que hace.';
 
 // Lo que se le escribe a Claude cuando se cierra una sesión que está trabajando.
 // Los estados en los que Claude trabaja o te espera.
