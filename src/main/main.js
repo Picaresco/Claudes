@@ -31,11 +31,11 @@ const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
 const { registerIpc } = require('./ipc');
-const { projectHead } = require('./optimize');
-const { guardedEnv } = require('./git');
+const { projectHead, prepState, saveState, startGit, gitExe } = require('./optimize');
+const { guardedEnv, runGit } = require('./git');
 const { createPreparer } = require('./optimize-prep');
 const { createGuardServer } = require('./optimize-guard');
-const { applyOffer } = require('./optimize-apply');
+const { applyOffer, undoApplied } = require('./optimize-apply');
 const { measureRepo } = require('./structure');
 const { createOptimizeHints } = require('./optimize-hint');
 const { createChecker } = require('./optimize-check');
@@ -493,10 +493,21 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     const busyIn = (key) => [...tabs.map].filter(([id, tab]) => tab.folder && normPath(tab.folder) === key && turnsOpen.has(id)).map(([id]) => tabLabel(id));
+    // Todo «Optimiza» con el mismo git: el de junto a su bash o el del PATH (nunca uno del proyecto).
+    const appGit = (args, options = {}) => runGit(args, { exe: gitExe(gitBash), ...options });
     optimizeHints = createOptimizeHints({
       store, tabs, send, log: appLog, preparer: optimizePrep,
       project: (folder) => projectHead(folder, { gitBash }),
-      apply: (offer, key) => applyOffer({ offer, gitBash, busy: () => busyIn(key) }),
+      apply: (offer, key) => applyOffer({ offer, gitBash, git: appGit, busy: () => busyIn(key) }),
+      undo: (applied, key) => undoApplied({ applied, gitBash, git: appGit, busy: () => busyIn(key) }),
+      // ¿Se puede preparar? Y, con el clic del usuario, guardar el estado o activar git (optimize.js),
+      // con Claude parado en esa carpeta y en la rama que decía la tarjeta.
+      readiness: (folder) => prepState(folder, { gitBash }),
+      keep: (folder, kind, { key = null, branch = null } = {}) => {
+        const working = key ? busyIn(key) : [];
+        if (working.length) return { ok: false, reason: `Claude está trabajando en «${working[0]}»: espera a que termine` };
+        return kind === 'git' ? startGit(folder, { gitBash, log: appLog }) : saveState(folder, { gitBash, log: appLog, branch });
+      },
       check: async ({ folder, files, signals, tabId }) => {
         const [structure, tests] = await Promise.all([measureRepo(folder).catch(() => null), detectTests(folder).catch(() => null)]);
         const answer = await optimizeChecker.check({ folder, files, signals, structure, tests: tests && tests.command });

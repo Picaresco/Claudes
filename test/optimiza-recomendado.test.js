@@ -78,6 +78,10 @@ function setup(t, { answer = { recommend: true, reason: 'a.js repite código', h
   let sha = 'a'.repeat(40);
   const s = { dir, data, tabs, sent, logs, asked, prepared, answer, applied };
   s.branch = 'main';
+  s.ready = { state: 'ready', branch: 'main' };
+  s.kept = [];
+  s.undone = [];
+  s.undoResult = { ok: true, reason: null };
   s.hold = null; // una promesa: el proyecto tarda en contestar
   const offerFor = (project) => ({ offer: true, tipo: 'estructura', reason: '«Líneas repetidas» 40 % menos', resumen: 'Menos repetición.', folder: project.folder, taller: 'T', baseSha: project.sha, newSha: 'b'.repeat(40), branch: 'main', rows: [], estructura: null, tests: null, review: null, at: clock });
   s.preparer = {
@@ -94,6 +98,9 @@ function setup(t, { answer = { recommend: true, reason: 'a.js repite código', h
     check: async (req) => { asked.push(req); return typeof s.answer === 'function' ? s.answer(req) : s.answer; },
     preparer: s.preparer, project: async (folder) => { if (s.hold) await s.hold; return { ok: true, folder, branch: s.branch, sha }; },
     apply: async () => (typeof s.applied === 'function' ? s.applied() : s.applied),
+    readiness: async () => { s.looked = (s.looked || 0) + 1; if (s.during) await s.during(); return s.ready; },
+    keep: async (folder, kind, opts) => { s.kept.push(kind); s.keptWith = opts; if (s.keepFails) return { ok: false, reason: s.keepFails }; s.ready = { state: 'ready', branch: 'main' }; return { ok: true }; },
+    undo: async (applied) => { s.undone.push(applied); return s.undoResult; },
   });
   s.write = (name, lines) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), 'x\n'.repeat(lines)); };
   s.tick = (ms) => { clock += ms; };
@@ -126,7 +133,7 @@ test('con permiso se prepara en segundo plano y, si gana, aparece la mejora list
   const s = setup(t);
   s.write('a.js', 10);
   await s.edits('a.js', EDITS);
-  const after = s.hints.consent('t1', 'si');
+  const after = await s.hints.consent('t1', 'si');
   assert.equal(after.allowed, 'si');
   await s.hints.settled();
   assert.equal(s.prepared[0][0], 'prepare');
@@ -144,10 +151,10 @@ test('«Ahora no» calla unos días; «Nunca aquí» no vuelve a preguntar ni a 
   const s = setup(t);
   s.write('a.js', 10);
   await s.edits('a.js', EDITS);
-  assert.equal(s.hints.consent('t1', 'ahora-no').ask, null);
+  assert.equal((await s.hints.consent('t1', 'ahora-no')).ask, null);
   s.tick((SNOOZE_DAYS + 1) * DAY);
   assert.ok(s.hints.hint('t1').ask);
-  assert.equal(s.hints.consent('t1', 'nunca').allowed, 'no');
+  assert.equal((await s.hints.consent('t1', 'nunca')).allowed, 'no');
   assert.equal(s.hints.hint('t1').ask, null);
   await s.edits('a.js', 5);
   assert.equal(s.prepared.length, 0);
@@ -157,7 +164,7 @@ test('si la preparación no gana, no aparece nada y no se insiste hasta pasados 
   const s = setup(t, { prep: { offer: false, reason: 'ninguna medida mejora lo bastante' } });
   s.write('a.js', 10);
   await s.edits('a.js', EDITS);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   assert.deepEqual([s.hints.hint('t1').ready, s.hints.hint('t1').ask], [false, null]);
   assert.match(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt.reason, /ninguna medida/);
@@ -186,7 +193,7 @@ test('aplicar: todo a cero y se dice lo ganado; si el proyecto avanzó, se vuelv
   const s = setup(t);
   s.write('a.js', BIG + 10);
   await s.edits('a.js', 1);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   assert.equal(s.hints.hint('t1').ready, true);
   // El proyecto ha avanzado: no se aplica y se vuelve a comprobar sobre lo nuevo.
@@ -213,7 +220,7 @@ test('al abrir la sesión, una oferta que se ha quedado atrás se vuelve a compr
   const s = setup(t);
   s.write('a.js', BIG + 10);
   await s.edits('a.js', 1);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   s.move();
   s.hints.refresh('t2');
@@ -226,7 +233,7 @@ test('descartar, quitar el permiso y parar', async (t) => {
   const s = setup(t);
   s.write('a.js', BIG + 10);
   await s.edits('a.js', 1);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   assert.equal(s.hints.discard('t1').ready, false);
   assert.match(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt.reason, /descartada/);
@@ -242,7 +249,7 @@ test('con otra preparación en marcha en la app, se espera al siguiente aviso', 
   s.preparer.busy = true;
   s.write('a.js', BIG + 10);
   await s.edits('a.js', 1);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   assert.equal(s.prepared.length, 0);
   s.preparer.busy = false;
@@ -256,7 +263,7 @@ test('quitar el permiso mientras se mira el proyecto: no se prepara nada (no se 
   await s.edits('a.js', 1);
   let release;
   s.hold = new Promise((r) => { release = r; });
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   s.hints.setAllowed('t1', false); // mientras project() no ha contestado
   release();
   await s.hints.settled();
@@ -273,7 +280,7 @@ test('«Aplicar» confirma la oferta que se ha visto, y una oferta no se lleva a
   const s = setup(t);
   s.write('a.js', BIG + 10);
   await s.edits('a.js', 1);
-  s.hints.consent('t1', 'si');
+  await s.hints.consent('t1', 'si');
   await s.hints.settled();
   const seen = s.hints.hint('t1').offer;
   assert.equal(seen.id, 'b'.repeat(40));
@@ -286,4 +293,138 @@ test('«Aplicar» confirma la oferta que se ha visto, y una oferta no se lleva a
   assert.equal(s.prepared.filter(([k]) => k === 'reverify').length, 0);
   assert.equal(s.hints.hint('t1').offer.branch, 'main');
   assert.equal((await s.hints.applyReady('t1', seen.id)).ok, true);
+});
+
+test('si el proyecto no se puede preparar, ni se pregunta a Haiku ni se gasta nada (y se mira mañana)', async (t) => {
+  const s = setup(t);
+  s.ready = { state: 'blocked', reason: 'la carpeta es una carpeta de red' };
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 3);
+  assert.equal(s.asked.length, 0);
+  assert.equal(s.looked, 1); // una vez, no en cada cambio
+  assert.match(s.logs.join('\n'), /no se puede preparar ahora \(la carpeta es una carpeta de red\)/);
+  s.tick(DAY);
+  s.ready = { state: 'ready', branch: 'main' };
+  await s.edits('a.js', 1);
+  assert.equal(s.asked.length, 1);
+});
+
+test('con cambios sin guardar, la tarjeta lo dice y solo con el clic se guardan y se prepara', async (t) => {
+  const s = setup(t);
+  s.ready = { state: 'save', branch: 'main', files: 4, first: false };
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  const ask = s.hints.hint('t1').ask;
+  assert.deepEqual(ask.save, { kind: 'cambios', files: 4, branch: 'main', first: false });
+  assert.equal(ask.first, true); // y es la primera vez: también pide el permiso
+  await s.hints.consent('t1', 'guardar', ask.save);
+  assert.deepEqual(s.keptWith, { key: s.keptWith.key, branch: 'main' }); // la rama que decía la tarjeta
+  await s.hints.settled();
+  assert.deepEqual(s.kept, ['save']);
+  assert.equal(s.prepared.filter(([k]) => k === 'prepare').length, 1);
+  assert.equal(s.hints.hint('t1').ready, true);
+});
+
+test('con permiso pero con cambios nuevos sin guardar: se pregunta otra vez; «Ahora no», hasta mañana', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  s.ready = { state: 'save', branch: 'main', files: 2 };
+  await s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  assert.equal(s.prepared.length, 0); // el permiso no basta para guardar
+  assert.equal(s.hints.hint('t1').ask.save.files, 2);
+  assert.equal((await s.hints.consent('t1', 'ahora-no')).ask, null);
+  s.tick(DAY + 1);
+  assert.ok(s.hints.hint('t1').ask);
+  assert.equal(s.hints.hint('t1').allowed, 'si');
+});
+
+test('sin git: la tarjeta ofrece activarlo; si no se puede guardar, no se prepara y se dice por qué', async (t) => {
+  const s = setup(t);
+  s.ready = { state: 'git' };
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  assert.equal(s.hints.hint('t1').ask.save.kind, 'git');
+  s.keepFails = 'config.js parece llevar una clave';
+  const out = await s.hints.consent('t1', 'guardar', s.hints.hint('t1').ask.save);
+  assert.match(out.error, /No se ha guardado nada: config.js parece llevar una clave/);
+  await s.hints.settled();
+  assert.equal(s.prepared.length, 0);
+  assert.deepEqual(s.kept, ['git']);
+});
+
+test('deshacer la última mejora aplicada: se olvida y no se propone otra enseguida', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  await s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  assert.equal((await s.hints.applyReady('t1')).ok, true);
+  assert.match(s.hints.hint('t1').undo.reason, /40 % menos/);
+  s.undoResult = { ok: false, reason: 'chocan' };
+  assert.equal((await s.hints.undoLast('t1')).ok, false);
+  assert.ok(s.hints.hint('t1').undo); // sigue ahí
+  s.undoResult = { ok: true, reason: null };
+  assert.equal((await s.hints.undoLast('t1')).ok, true);
+  assert.deepEqual([s.undone[1].baseSha, s.undone[1].newSha, s.undone[1].branch], ['a'.repeat(40), 'b'.repeat(40), 'main']);
+  assert.equal(s.hints.hint('t1').undo, null);
+  assert.match(s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt.reason, /deshecha/);
+  assert.match((await s.hints.undoLast('t1')).reason, /No hay ninguna mejora aplicada/);
+  // Deshecha, no se le pregunta a Haiku por otra enseguida: como con un «no».
+  const before = s.asked.length;
+  await s.edits('a.js', EDITS);
+  assert.equal(s.asked.length, before);
+  s.tick(RECHECK_DAYS * DAY + 1);
+  await s.edits('a.js', RECHECK_EDITS);
+  assert.equal(s.asked.length, before + 1);
+});
+
+test('«Guardar el estado» hace solo lo que decía la tarjeta: otra rama u otros cambios, nada', async (t) => {
+  const s = setup(t);
+  s.ready = { state: 'save', branch: 'main', files: 4, first: false };
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  const card = s.hints.hint('t1').ask.save;
+  // Sin la tarjeta, nada.
+  assert.match((await s.hints.consent('t1', 'guardar')).error, /ha cambiado mientras mirabas la tarjeta/);
+  // El usuario ha cambiado de rama con la tarjeta a la vista: no se guarda y se enseña la de ahora.
+  s.ready = { state: 'save', branch: 'otra', files: 4, first: false };
+  const out = await s.hints.consent('t1', 'guardar', card);
+  assert.match(out.error, /no se ha guardado nada/);
+  assert.deepEqual(s.kept, []);
+  assert.equal(out.ask.save.branch, 'otra');
+  // Y con más cambios de los que decía, tampoco.
+  const card2 = out.ask.save;
+  s.ready = { state: 'save', branch: 'otra', files: 5, first: false };
+  assert.match((await s.hints.consent('t1', 'guardar', card2)).error, /no se ha guardado nada/);
+  assert.deepEqual(s.kept, []);
+  // Con la de ahora, sí.
+  assert.equal((await s.hints.consent('t1', 'guardar', s.hints.hint('t1').ask.save)).error, undefined);
+  await s.hints.settled();
+  assert.deepEqual(s.kept, ['save']);
+});
+
+test('«Guardar el estado»: un clic a la vez, y nada si se retira el permiso mientras', async (t) => {
+  const s = setup(t);
+  s.ready = { state: 'save', branch: 'main', files: 2, first: false };
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  const card = s.hints.hint('t1').ask.save;
+  s.during = async () => { s.during = null; s.hints.setAllowed('t1', false); };
+  await s.hints.consent('t1', 'guardar', card);
+  assert.deepEqual(s.kept, []);
+  assert.equal(s.hints.hint('t1').allowed, 'no');
+  // Dos clics seguidos: solo cuenta el primero.
+  s.hints.setAllowed('t1', true);
+  await s.hints.settled();
+  let release;
+  s.during = () => new Promise((r) => { release = () => { s.during = null; r(); }; });
+  const first = s.hints.consent('t1', 'guardar', s.hints.hint('t1').ask.save);
+  const second = await s.hints.consent('t1', 'guardar', s.hints.hint('t1').ask.save);
+  assert.match(second.error, /Ya se está guardando/);
+  release();
+  await first;
+  await s.hints.settled();
+  assert.deepEqual(s.kept, ['save']);
 });

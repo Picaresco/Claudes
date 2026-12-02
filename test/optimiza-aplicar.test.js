@@ -76,7 +76,7 @@ test('se para antes de pisar un archivo ignorado del usuario', async (t) => {
   fs.writeFileSync(path.join(r.folder, 'gen', 'tabla.js'), 'mío\n');
   const result = await applyOffer({ offer: r.offer });
   assert.equal(result.ok, false);
-  assert.match(result.reason, /No se ha tocado nada/);
+  assert.match(result.reason, /se pisaría al aplicar la mejora: no se ha tocado nada/);
   assert.equal(await head(r.folder), r.offer.baseSha);
   assert.equal(fs.readFileSync(path.join(r.folder, 'gen', 'tabla.js'), 'utf8'), 'mío\n');
 });
@@ -110,4 +110,71 @@ test('volver a comprobar sobre lo nuevo: se lleva la mejora encima si encaja; si
   const gone = await prep.reverify({ key: 'k2', project: { folder: r2.folder, name: 'p2', branch: 'main', sha: clash }, offer: { ...r2.offer, manifest, files: {} } });
   assert.equal(gone.offer, false);
   assert.match(gone.reason, /ya no encaja/);
+});
+
+test('deshacer la mejora aplicada: git revert (también con commits después); si choca, no toca nada', async (t) => {
+  const { undoApplied } = require('../src/main/optimize-apply');
+  const r = await ready(t);
+  assert.equal((await applyOffer({ offer: r.offer })).ok, true);
+  // Un commit del usuario después, en otro archivo: se puede deshacer igual.
+  fs.writeFileSync(path.join(r.folder, 'otro.js'), 'exports.x = 5;\n');
+  await commitAll(r.folder, 'después');
+  const applied = { folder: r.folder, branch: 'main', baseSha: r.offer.baseSha, newSha: r.offer.newSha };
+  assert.match((await undoApplied({ applied, busy: () => ['Web'] })).reason, /Claude está trabajando/);
+  const done = await undoApplied({ applied });
+  assert.equal(done.ok, true, done.reason);
+  assert.match(fs.readFileSync(path.join(r.folder, 'calc.js'), 'utf8'), /for \(let i = 0/); // como antes de la mejora
+  assert.equal(fs.readFileSync(path.join(r.folder, 'otro.js'), 'utf8'), 'exports.x = 5;\n'); // lo de después, intacto
+  assert.match((await g(r.folder, 'log', '-1', '--format=%s')).stdout, /Deshacer la mejora de Optimiza/);
+  assert.equal((await g(r.folder, 'status', '--porcelain')).stdout, '');
+  assert.match((await undoApplied({ applied })).reason, /ya no están en el proyecto/); // ya deshecha
+  // Otra mejora y un cambio posterior en el mismo sitio: choca, y no se toca nada.
+  const r2 = await ready(t);
+  assert.equal((await applyOffer({ offer: r2.offer })).ok, true);
+  fs.writeFileSync(path.join(r2.folder, 'calc.js'), 'exports.pasos = (n) => n ** 2; // a mano\n');
+  const before = await commitAll(r2.folder, 'retoque');
+  const clash = await undoApplied({ applied: { folder: r2.folder, branch: 'main', baseSha: r2.offer.baseSha, newSha: r2.offer.newSha } });
+  assert.equal(clash.ok, false);
+  assert.match(clash.reason, /chocan con ella: no se ha tocado nada/);
+  assert.equal(await head(r2.folder), before);
+  assert.equal((await g(r2.folder, 'status', '--porcelain')).stdout, '');
+});
+
+test('deshacer no pisa un archivo ignorado del usuario ni toca una operación de git a medias', async (t) => {
+  const { undoApplied } = require('../src/main/optimize-apply');
+  // La mejora borra otro.js; el usuario vuelve a crear uno suyo y lo ignora.
+  const r = await ready(t, { extra: async (taller) => fs.rmSync(path.join(taller, 'otro.js')) });
+  assert.equal((await applyOffer({ offer: r.offer })).ok, true);
+  fs.writeFileSync(path.join(r.folder, 'otro.js'), 'mío\n');
+  fs.appendFileSync(path.join(r.folder, '.git', 'info', 'exclude'), '/otro.js\n');
+  assert.equal((await g(r.folder, 'status', '--porcelain')).stdout, '');
+  const applied = { folder: r.folder, branch: 'main', baseSha: r.offer.baseSha, newSha: r.offer.newSha };
+  const stopped = await undoApplied({ applied });
+  assert.equal(stopped.ok, false);
+  assert.match(stopped.reason, /se pisaría al deshacer la mejora: no se ha tocado nada/);
+  assert.equal(await head(r.folder), r.offer.newSha);
+  assert.equal(fs.readFileSync(path.join(r.folder, 'otro.js'), 'utf8'), 'mío\n');
+  // Un revert de varios commits en pausa (del usuario): ni se deshace ni se toca.
+  fs.rmSync(path.join(r.folder, 'otro.js'));
+  fs.mkdirSync(path.join(r.folder, '.git', 'sequencer'));
+  fs.writeFileSync(path.join(r.folder, '.git', 'sequencer', 'todo'), 'revert abc\n');
+  assert.match((await undoApplied({ applied })).reason, /operación de git a medias/);
+  assert.ok(fs.existsSync(path.join(r.folder, '.git', 'sequencer', 'todo')));
+  assert.equal(await head(r.folder), r.offer.newSha);
+  fs.rmSync(path.join(r.folder, '.git', 'sequencer'), { recursive: true });
+  // Con un programa propio para fusionar, tampoco: a mano.
+  await g(r.folder, 'config', 'merge.mio.driver', 'mio %O %A %B');
+  assert.match((await undoApplied({ applied })).reason, /programa propio para fusionar/);
+  await g(r.folder, 'config', '--unset', 'merge.mio.driver');
+  // Y ahora sí: vuelve otro.js tal como estaba antes de la mejora.
+  const done = await undoApplied({ applied });
+  assert.equal(done.ok, true, done.reason);
+  assert.equal(fs.readFileSync(path.join(r.folder, 'otro.js'), 'utf8').replace(/\r\n/g, '\n'), 'exports.x = 1;\n'); // con autocrlf, en CRLF
+});
+
+test('aplicar tampoco sigue con una operación de git a medias', async (t) => {
+  const r = await ready(t);
+  fs.mkdirSync(path.join(r.folder, '.git', 'sequencer'));
+  assert.match((await applyOffer({ offer: r.offer })).reason, /operación de git a medias/);
+  assert.equal(await head(r.folder), r.offer.baseSha);
 });

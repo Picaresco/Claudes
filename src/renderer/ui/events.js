@@ -8,7 +8,7 @@ import {
   renderRecents, openPlusMenu, closePlusMenu, reopenRecent, cleanFolder, setNameTouched, openNewDialog,
   suggestName, submitNew,
 } from './newtab.js';
-import { showOffer, stopPreparing, toggleAllowed } from './optimize.js';
+import { showOffer, stopPreparing, toggleAllowed, undoLast } from './optimize.js';
 import { hidePreview } from './preview.js';
 import { renderTabs } from './render.js';
 import { acknowledge } from './session-events.js';
@@ -165,6 +165,7 @@ export function wireChrome() {
   $('#btn-optimize').addEventListener('click', () => { showOffer().catch((err) => api.log(`Optimiza: ${err.message}`)); });
   $('#opt-prep-stop').addEventListener('click', () => { stopPreparing().catch((err) => api.log(`Optimiza: ${err.message}`)); });
   $('#optimize-allow-btn').addEventListener('click', () => { toggleAllowed().catch((err) => api.log(`Optimiza: ${err.message}`)); });
+  $('#optimize-undo-btn').addEventListener('click', () => { closeSettings(); undoLast().catch((err) => api.log(`Optimiza: ${err.message}`)); });
   $('#btn-split').addEventListener('click', toggleSplit);
   $('#btn-swap').addEventListener('click', swapSides);
   $('#btn-folder').addEventListener('click', () => { const tab = byId(S.activeId); if (tab) api.openPath(tab.cwd); });

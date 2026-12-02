@@ -50,6 +50,18 @@ function leftOut(rel) {
   return parts.some((dir) => OUT_DIRS.has(dir.toLowerCase())) || OUT_NAMES.some((re) => re.test(name));
 }
 
+// Lo que por su nombre suele llevar claves (de EXCLUDE): ni siquiera un archivo que git ya sigue
+// se guarda con ese nombre. Las plantillas (.env.example…) no las llevan.
+const SECRET_DIRS = new Set(['.ssh', '.aws']);
+const SECRET_NAMES = ['.env', '.env.*', '*.pem', '*.key', '*.pfx', '*.p12', '.npmrc', '.pypirc', '.netrc', 'credentials*.json', 'service-account*.json']
+  .map((p) => new RegExp(`^${p.replace(/[.+^$()|[\]{}\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
+const TEMPLATE = /^\.env\.(example|sample|template|dist)$/i;
+function secretName(rel) {
+  const parts = rel.split('/');
+  const name = parts.pop();
+  return parts.some((dir) => SECRET_DIRS.has(dir.toLowerCase())) || (!TEMPLATE.test(name) && SECRET_NAMES.some((re) => re.test(name)));
+}
+
 const win = process.platform === 'win32';
 const same = (a, b) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
 // ¿Está `child` dentro de `parent` (o es la misma)? Por componentes, sin distinguir mayúsculas en Windows.
@@ -108,9 +120,52 @@ async function inspect(full, rel) {
   } catch { return { state: 'unchecked', size: 0 }; }
 }
 
+// Revisa el contenido de esos blobs tal como los tiene git (no los archivos, que pueden haber
+// cambiado): ninguno con claves ni demasiado grande para revisarlo (los binarios, sí), y entre
+// todos no más de maxTotal. Se leen por tandas de MAX_BATCH. entries: [{ sha, rel }].
+// → null si está bien, o { problem: 'unreadable' | 'secret' | 'big' | 'total', rel }.
+async function scanBlobs(git, entries, { maxTotal = Infinity } = {}) {
+  if (!entries.length) return null;
+  const unreadable = { problem: 'unreadable', rel: null };
+  const sizes = await git(['cat-file', '--batch-check=%(objecttype) %(objectsize)'], { input: entries.map((e) => `${e.sha}\n`).join('') });
+  const lines = sizes.stdout.trim().split('\n').map((line) => line.split(' '));
+  if (!sizes.ok || lines.length !== entries.length || lines.some(([type, n]) => type !== 'blob' || !Number.isFinite(Number(n)))) return unreadable;
+  const lengths = lines.map(([, n]) => Number(n));
+  if (lengths.reduce((a, b) => a + b, 0) > maxTotal) return { problem: 'total', rel: null };
+  let batch = [];
+  let total = 0;
+  const review = async () => {
+    if (!batch.length) return null;
+    const out = await git(['cat-file', '--batch'], { input: batch.map((e) => `${e.sha}\n`).join(''), encoding: 'buffer', maxBuffer: MAX_BATCH * 2 });
+    if (!out.ok) return unreadable;
+    let at = 0;
+    for (const entry of batch) {
+      const start = out.stdout.indexOf(10, at) + 1; // «<sha> blob <tamaño>\n», el contenido y otro «\n»
+      if (!start || out.stdout.subarray(at, start - 1).toString() !== `${entry.sha} blob ${entry.length}`) return unreadable;
+      if (hasKey(out.stdout.subarray(start, start + entry.length), entry.rel)) return { problem: 'secret', rel: entry.rel };
+      at = start + entry.length + 1;
+    }
+    batch = [];
+    total = 0;
+    return null;
+  };
+  for (const [i, entry] of entries.entries()) {
+    const length = lengths[i];
+    if (length > MAX_SCAN) {
+      // Lo que git tiene dentro: se corta tras el principio, para saber si es binario.
+      const head = await git(['cat-file', 'blob', entry.sha], { encoding: 'buffer', maxBuffer: HEAD });
+      if (isBinary(head.stdout.subarray(0, HEAD))) continue;
+      return { problem: 'big', rel: entry.rel };
+    }
+    if (total + length > MAX_BATCH) { const wrong = await review(); if (wrong) return wrong; }
+    batch.push({ ...entry, length });
+    total += length + 100;
+  }
+  return review();
+}
+
 // Comprueba lo que hay dentro del árbol ya guardado: exactamente los archivos elegidos (chosen) y
-// ninguno con claves ni demasiado grande para revisarlo (los binarios, sí). Devuelve null si
-// está bien, o qué no cuadra.
+// su contenido revisado (scanBlobs). Devuelve null si está bien, o qué no cuadra.
 async function checkTree(git, tree, chosen) {
   const listed = await git(['ls-tree', '-r', '-z', tree]);
   if (!listed.ok) return 'git no ha podido listar lo preparado';
@@ -122,39 +177,11 @@ async function checkTree(git, tree, chosen) {
   if (entries.length !== chosen.size || entries.some((e) => e.type !== 'blob' || !chosen.has(e.rel))) {
     return 'lo preparado no coincide con los archivos elegidos';
   }
-  if (!entries.length) return null;
-  const sizes = await git(['cat-file', '--batch-check=%(objectsize)'], { input: entries.map((e) => `${e.sha}\n`).join('') });
-  const lengths = sizes.stdout.trim().split('\n').map(Number);
-  if (!sizes.ok || lengths.length !== entries.length || lengths.some((n) => !Number.isFinite(n))) return 'git no ha podido leer lo preparado';
-  let batch = [];
-  let total = 0;
-  const review = async () => {
-    const out = await git(['cat-file', '--batch'], { input: batch.map((e) => `${e.sha}\n`).join(''), encoding: 'buffer', maxBuffer: MAX_BATCH * 2 });
-    if (!out.ok) return 'git no ha podido leer lo preparado';
-    let at = 0;
-    for (const entry of batch) {
-      const start = out.stdout.indexOf(10, at) + 1; // «<sha> blob <tamaño>\n», el contenido y otro «\n»
-      if (!start || out.stdout.subarray(at, start - 1).toString() !== `${entry.sha} blob ${entry.length}`) return 'git no ha podido leer lo preparado';
-      if (hasKey(out.stdout.subarray(start, start + entry.length), entry.rel)) return `${entry.rel} ha cambiado mientras se preparaba y ahora parece llevar una clave`;
-      at = start + entry.length + 1;
-    }
-    batch = [];
-    total = 0;
-    return null;
-  };
-  for (const [i, entry] of entries.entries()) {
-    const length = lengths[i];
-    if (length > MAX_SCAN) {
-      // Lo que git tiene dentro, no el archivo que se miró antes: se corta tras el principio.
-      const head = await git(['cat-file', 'blob', entry.sha], { encoding: 'buffer', maxBuffer: HEAD });
-      if (isBinary(head.stdout.subarray(0, HEAD))) continue;
-      return `${entry.rel} ha cambiado mientras se preparaba y ahora es demasiado grande para revisarlo`;
-    }
-    if (total + length > MAX_BATCH) { const wrong = await review(); if (wrong) return wrong; }
-    batch.push({ ...entry, length });
-    total += length + 100;
-  }
-  return review();
+  const wrong = await scanBlobs(git, entries);
+  if (!wrong) return null;
+  if (wrong.problem === 'secret') return `${wrong.rel} ha cambiado mientras se preparaba y ahora parece llevar una clave`;
+  if (wrong.problem === 'big') return `${wrong.rel} ha cambiado mientras se preparaba y ahora es demasiado grande para revisarlo`;
+  return 'git no ha podido leer lo preparado';
 }
 
 const busy = new Map(); // una sola vez a la vez por carpeta
@@ -162,15 +189,16 @@ const busy = new Map(); // una sola vez a la vez por carpeta
 // Crea el repositorio si hace falta. Devuelve { state, reason?, files?, excluded?, unchecked? }:
 // 'exists' (ya lo era), 'created', 'skipped' (no se debe: reason) o 'failed' (reason). excluded:
 // los que parecen llevar una clave; unchecked: los que no se han podido revisar. run: runGit.
-function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL } = {}) {
+// message y label: el mensaje del commit y quién lo pide en el registro (por defecto, SuperPowers).
+function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL, message = MESSAGE, label = 'SuperPowers' } = {}) {
   const key = win ? String(folder).toLowerCase() : String(folder);
   const prev = busy.get(key) || Promise.resolve();
-  const next = prev.then(() => create(folder, { run, log, env, home, git, drives, maxFiles, maxTotal }));
+  const next = prev.then(() => create(folder, { run, log, env, home, git, drives, maxFiles, maxTotal, message, label }));
   busy.set(key, next.catch(() => {}));
   return next;
 }
 
-async function create(folder, { run: launch, log, env, home, git, drives, maxFiles, maxTotal }) {
+async function create(folder, { run: launch, log, env, home, git, drives, maxFiles, maxTotal, message = MESSAGE, label = 'SuperPowers' }) {
   if (typeof folder !== 'string' || !folder) return { state: 'failed', reason: 'la carpeta no es válida' };
   if (repoRoot(folder)) return { state: 'exists' };
   if (!git) return { state: 'skipped', reason: 'git no está instalado en este equipo' };
@@ -196,10 +224,10 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   // guarda al final), alguien lo está usando y no se toca.
   const undo = async (reason) => {
     if ((await run(['rev-parse', '--verify', '--quiet', 'HEAD'])).ok) {
-      log(`git local de SuperPowers en ${dir}: no se ha hecho la foto (${reason}), pero ya hay un commit de otro programa y no se toca`);
+      log(`git local de ${label} en ${dir}: no se ha hecho la foto (${reason}), pero ya hay un commit de otro programa y no se toca`);
       return { state: 'exists' };
     }
-    try { if (fs.existsSync(path.join(gitDir, MARK))) fs.rmSync(gitDir, { recursive: true, force: true }); } catch (err) { log(`git local de SuperPowers en ${dir}: no se ha podido quitar el .git a medias (${err.message})`); }
+    try { if (fs.existsSync(path.join(gitDir, MARK))) fs.rmSync(gitDir, { recursive: true, force: true }); } catch (err) { log(`git local de ${label} en ${dir}: no se ha podido quitar el .git a medias (${err.message})`); }
     return { state: 'failed', reason };
   };
   const skip = async (reason) => {
@@ -248,15 +276,15 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   const wrong = await checkTree(run, tree.stdout.trim(), chosen);
   if (wrong) return undo(wrong);
   const who = ['user.name=ClaudHome', 'user.email=claudhome@localhost', 'core.quotepath=off'];
-  const commit = await run(['commit-tree', tree.stdout.trim(), '-m', MESSAGE], { config: who });
+  const commit = await run(['commit-tree', tree.stdout.trim(), '-m', message], { config: who });
   if (!commit.ok) return fail('git commit-tree', commit);
   // Solo si la rama sigue sin ningún commit (los ceros): no se pisa uno hecho mientras tanto.
   const sha = commit.stdout.trim();
   const update = await run(['update-ref', 'HEAD', sha, '0'.repeat(sha.length)], { config: who });
   if (!update.ok) return fail('git update-ref', update);
   const left = [excluded.length ? `${excluded.length} fuera por parecer llevar una clave` : '', unchecked.length ? `${unchecked.length} fuera por no poder revisarse` : ''].filter(Boolean);
-  log(`git local de SuperPowers creado en ${dir}: ${chosen.size} archivo${chosen.size === 1 ? '' : 's'} en la foto${left.length ? `, ${left.join(' y ')}` : ''}`);
+  log(`git local de ${label} creado en ${dir}: ${chosen.size} archivo${chosen.size === 1 ? '' : 's'} en la foto${left.length ? `, ${left.join(' y ')}` : ''}`);
   return { state: 'created', files: chosen.size, excluded, unchecked };
 }
 
-module.exports = { ensureRepo, unsuitable, inside, literal, leftOut, MARK };
+module.exports = { ensureRepo, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };

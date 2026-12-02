@@ -64,9 +64,14 @@ function evaluate(rec, now = Date.now()) {
   const snoozed = Boolean(rec && rec.snoozed && now < rec.snoozed);
   const base = { recommended: false, reasons: [], hypothesis: null, snoozed, signals: sig, needsCheck: false };
   if (!sig.length) return base;
-  const ai = rec.ai && rec.ai.at >= (rec.last || 0) ? rec.ai : null; // la de esta ronda
-  if (!ai) return { ...base, needsCheck: !snoozed }; // aún no ha mirado Haiku
   const later = (since, edits) => now - since >= RECHECK_DAYS * DAY && rec.edits >= (edits || 0) + RECHECK_EDITS;
+  const ai = rec.ai && rec.ai.at >= (rec.last || 0) ? rec.ai : null; // la de esta ronda
+  if (!ai) {
+    // Aún no ha mirado Haiku. Pero si el usuario acaba de deshacer la mejora aplicada (un intento
+    // sin propuesta en esta ronda), se espera como con un «no» antes de proponer otra.
+    const undone = rec.attempt && rec.attempt.at >= (rec.last || 0) ? rec.attempt : null;
+    return { ...base, needsCheck: !snoozed && (!undone || later(undone.at, undone.edits)) };
+  }
   // Ya se intentó preparar lo que propuso (no salió, o se descartó): se espera como con un «no».
   const attempt = rec.attempt && rec.attempt.at >= ai.at ? rec.attempt : null;
   if (attempt) return { ...base, needsCheck: later(attempt.at, attempt.edits) && !snoozed };
@@ -94,8 +99,12 @@ function offerForUi(offer) {
 // store: store.js · tabs: tabs.js · send(canal, …): a la interfaz · check({ folder, files,
 // signals, tabId }): Haiku (optimize-check.js) → { recommend, reason, hypothesis } o { error } ·
 // preparer: optimize-prep.js · project(folder) → { ok, folder, branch, sha, error } (el último
-// commit) · apply(offer, key) → { ok, reason, moved } (optimize-apply.js).
-function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now = () => Date.now(), check = null, preparer = null, project = null, apply = null }) {
+// commit) · apply(offer, key) → { ok, reason, moved } (optimize-apply.js) · readiness(folder) →
+// prepState de optimize.js · keep(folder, kind, { key, branch }) → { ok, reason }: guardar el estado ('save') o
+// activar git ('git'), con el clic del usuario · undo(applied, key) → { ok, reason }.
+const BLOCKED_WAIT = DAY; // un proyecto que no se puede preparar se vuelve a mirar al día siguiente
+const NEED_WAIT = 10 * 60 * 1000; // con la tarjeta de guardar a la vista, no se mira cada cambio
+function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now = () => Date.now(), check = null, preparer = null, project = null, apply = null, readiness = null, keep = null, undo = null }) {
   const all = () => store.get(STORE_KEY, {}) || {};
   const keyOf = (tabId) => { const folder = (tabs.get(tabId) || {}).folder; return folder ? norm(folder) : null; };
   const folderOf = (key) => { for (const [, tab] of tabs.map) if (tab.folder && norm(tab.folder) === key) return tab.folder; return null; };
@@ -116,13 +125,21 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
   }
   const record = (key) => ({ ...fresh(now()), ...(all()[key] || {}) });
 
-  // El estado para la interfaz: { ready, offer, preparing, ask, allowed, snoozed }.
+  // El estado para la interfaz: { ready, offer, preparing, ask, allowed, snoozed, undo }.
+  // ask: la tarjeta, con save si antes hay que guardar el estado o activar git:
+  // { kind: 'cambios' | 'git', files, branch, first }. Con permiso, solo sale si hay que guardar.
   function state(key) {
     const rec = key ? all()[key] : null;
     const result = evaluate(rec || null, now());
     const consent = rec ? rec.consent || null : null;
-    const ask = result.recommended && consent === null && !result.snoozed && !offers.has(key) ? { reason: result.reasons[0] || '', tipo: (result.hypothesis || {}).tipo || 'rendimiento' } : null;
-    return { ready: offers.has(key), offer: offerForUi(offers.get(key)), preparing: preparing.has(key), ask, allowed: consent, snoozed: result.snoozed };
+    const need = rec && rec.need ? rec.need : null;
+    const save = need ? { kind: need.state === 'git' ? 'git' : 'cambios', files: need.files || 0, branch: need.branch || null, first: Boolean(need.first) } : null;
+    const free = result.recommended && !offers.has(key) && !preparing.has(key);
+    const askConsent = free && consent === null && !result.snoozed;
+    const askSave = free && consent === 'si' && save && !(rec.saveSnoozed && now() < rec.saveSnoozed);
+    const ask = askConsent || askSave ? { reason: result.reasons[0] || '', tipo: (result.hypothesis || {}).tipo || 'rendimiento', save, first: consent === null } : null;
+    const applied = rec && rec.applied ? { reason: rec.applied.reason, at: rec.applied.at } : null;
+    return { ready: offers.has(key), offer: offerForUi(offers.get(key)), preparing: preparing.has(key), ask, allowed: consent, snoozed: result.snoozed, undo: applied };
   }
   // A todas las pestañas de ese proyecto.
   function push(key, extra = {}) {
@@ -137,6 +154,17 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     const rec = record(key);
     save(key, { ...rec, attempt: { at: now(), edits: rec.edits, reason } });
   }
+  // El proyecto no se puede preparar ahora (sin penalizar la propuesta): se vuelve a mirar mañana.
+  function blockedFor(key, reason) {
+    save(key, { ...record(key), blocked: { at: now(), reason }, need: null });
+    log(`Optimiza: «${nameOf(key)}» no se puede preparar ahora (${reason})`);
+  }
+  // Antes hay que guardar el estado o activar git: lo decide el usuario con un clic (la tarjeta).
+  function needFor(key, ready) {
+    const had = record(key).need;
+    save(key, { ...record(key), need: { state: ready.state, files: ready.files || 0, branch: ready.branch || null, first: Boolean(ready.first), at: now() }, blocked: null });
+    if (!had) log(`Optimiza: para preparar la mejora de «${nameOf(key)}» antes hay que ${ready.state === 'git' ? 'activar git' : `guardar ${ready.files} cambio${ready.files === 1 ? '' : 's'} en «${ready.branch}»`}: se le pregunta`);
+  }
 
   // Prepara la propuesta de Haiku en segundo plano (con permiso). Una a la vez en toda la app:
   // si hay otra en marcha, se intentará en el siguiente aviso.
@@ -144,12 +172,22 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     if (!preparer || !project || preparing.has(key) || offers.has(key) || preparer.running()) return;
     const folder = folderOf(key);
     if (!folder) return;
+    const rec0 = record(key);
+    // Con la tarjeta de guardar a la vista (o sin poder prepararse), no se mira en cada cambio.
+    if (rec0.need && now() - rec0.need.at < NEED_WAIT) return;
+    if (rec0.blocked && now() - rec0.blocked.at < BLOCKED_WAIT) return;
     preparing.add(key);
     push(key);
-    log(`Optimiza: empieza a preparar una mejora de ${hypothesis.tipo} para «${nameOf(key)}» (${hypothesis.motivo || hypothesis.objetivo || ''})`);
     const allowed = () => record(key).consent === 'si'; // se puede retirar mientras tanto
     track((async () => {
       try {
+        // ¿Se puede preparar tal cual, o antes hay que guardar el estado (eso, con un clic)?
+        const ready = readiness ? await readiness(folder) : { state: 'ready' };
+        if (!allowed()) return;
+        if (ready.state === 'blocked') { blockedFor(key, ready.reason); return; }
+        if (ready.state !== 'ready') { needFor(key, ready); return; }
+        save(key, { ...record(key), need: null, blocked: null });
+        log(`Optimiza: empieza a preparar una mejora de ${hypothesis.tipo} para «${nameOf(key)}» (${hypothesis.motivo || hypothesis.objetivo || ''})`);
         const info = await project(folder);
         if (!allowed()) return;
         if (!info || !info.ok) { attempted(key, info && info.error ? info.error : 'no se puede preparar aquí'); return; }
@@ -213,16 +251,27 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     const folder = (tabs.get(tabId) || {}).folder;
     if (!folder) return;
     const rec = record(key);
+    if (rec.blocked && now() - rec.blocked.at < BLOCKED_WAIT) return; // no se puede preparar: mañana
     const round = rec.last;
     // Los archivos que más han cambiado en esta ronda; después, los grandes.
     const changed = Object.entries(rec.changed || {}).map(([name, edits]) => ({ name, edits, lines: (rec.files || {})[name] }));
     const big = Object.entries(rec.files || {}).filter(([name, lines]) => isBig(rec, name, lines) && !(name in (rec.changed || {}))).map(([name, lines]) => ({ name, edits: 0, lines }));
     const files = [...changed.sort((a, b) => b.edits - a.edits || (b.lines || 0) - (a.lines || 0)), ...big.sort((a, b) => b.lines - a.lines)];
-    log(`Optimiza: las señales de ${label(tabId)} pasan el umbral (${result.signals.join('; ')}); se lo pregunta a Haiku`);
     const job = Promise.resolve()
-      .then(() => check({ folder, files, signals: result.signals, tabId }))
+      .then(async () => {
+        // Antes de gastar nada: si el proyecto no se puede preparar, ni se pregunta a Haiku.
+        if (readiness) {
+          const ready = await readiness(folder);
+          if (ready.state === 'blocked') { blockedFor(key, ready.reason); return { skipped: true }; }
+          if (ready.state === 'ready') save(key, { ...record(key), need: null, blocked: null });
+          else needFor(key, ready);
+        }
+        log(`Optimiza: las señales de ${label(tabId)} pasan el umbral (${result.signals.join('; ')}); se lo pregunta a Haiku`);
+        return check({ folder, files, signals: result.signals, tabId });
+      })
       .catch((err) => ({ error: (err && err.message) || 'falló' }))
       .then((answer) => {
+        if (answer && answer.skipped) return;
         const current = record(key);
         if (current.last !== round) return; // se ha aplicado una mejora mientras tanto
         const ai = answer && !answer.error && typeof answer.recommend === 'boolean'
@@ -279,23 +328,65 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     settle(key, rec, tabId);
   }
 
-  // La respuesta a «¿la preparo?»: 'si', 'ahora-no' o 'nunca'.
-  function consent(tabId, answer) {
+  // La respuesta a la tarjeta: 'si', 'guardar' (guardar el estado o activar git, con ese clic, y
+  // preparar), 'ahora-no' o 'nunca'. → el estado, con `error` si no se ha podido guardar.
+  async function consent(tabId, answer, expected = null) {
     const key = keyOf(tabId);
     if (!key) return hint(tabId);
+    if (answer === 'guardar') return keepAndPrepare(tabId, key, expected);
     const rec = record(key);
     if (answer === 'si') {
-      save(key, { ...rec, consent: 'si', snoozed: 0 });
-      log(`Optimiza: ${label(tabId)} permite preparar mejoras en segundo plano`);
+      if (rec.consent !== 'si') log(`Optimiza: ${label(tabId)} permite preparar mejoras en segundo plano`);
+      save(key, { ...rec, consent: 'si', snoozed: 0, saveSnoozed: 0 });
       settle(key, record(key), tabId);
     } else if (answer === 'nunca') {
       save(key, { ...rec, consent: 'no' });
       log(`Optimiza: ${label(tabId)} no quiere mejoras preparadas en segundo plano`);
+    } else if (rec.consent === 'si') {
+      // «Ahora no» a guardar el estado esta vez: se vuelve a preguntar mañana.
+      save(key, { ...rec, saveSnoozed: now() + DAY });
     } else {
       save(key, { ...rec, snoozed: now() + SNOOZE_DAYS * DAY });
       log(`Optimiza: ${label(tabId)} lo deja para más adelante (${SNOOZE_DAYS} días)`);
     }
     return push(key);
+  }
+
+  // «Guardar el estado y preparar» / «Activar git y preparar»: hace exactamente lo que decía la
+  // tarjeta que vio el usuario (expected: { kind, branch, files, first }). Si el proyecto ya no
+  // está así (otra rama, otros cambios…), no se escribe nada y se enseña la tarjeta de ahora. Un
+  // clic a la vez por proyecto, y nada si mientras tanto se retira el permiso.
+  const keeping = new Set();
+  const STALE = 'El proyecto ha cambiado mientras mirabas la tarjeta: no se ha guardado nada. Revisa la de ahora y vuelve a pulsar si te parece bien.';
+  const sameCard = (ready, card) => {
+    const kind = ready.state === 'git' ? 'git' : 'cambios';
+    if (!card || card.kind !== kind) return false;
+    return kind === 'git' || (card.branch === ready.branch && Number(card.files) === Number(ready.files) && Boolean(card.first) === Boolean(ready.first));
+  };
+  async function keepAndPrepare(tabId, key, expected) {
+    if (!keep || !readiness) return push(key, { error: 'Aquí no se puede guardar el estado.' });
+    if (!record(key).need || !expected) return push(key, { error: STALE });
+    if (keeping.has(key)) return push(key, { error: 'Ya se está guardando el estado de este proyecto.' });
+    keeping.add(key);
+    try {
+      const had = record(key).consent;
+      const folder = folderOf(key);
+      const ready = folder ? await readiness(folder) : { state: 'blocked', reason: 'la carpeta no está abierta' };
+      if (record(key).consent !== had) return push(key); // se ha dado o retirado el permiso mientras
+      if (ready.state === 'blocked') { blockedFor(key, ready.reason); return push(key, { error: `No se puede preparar: ${ready.reason}.` }); }
+      if (ready.state !== 'ready' && !sameCard(ready, expected)) { needFor(key, ready); return push(key, { error: STALE }); }
+      if (had !== 'si') log(`Optimiza: ${label(tabId)} permite preparar mejoras en segundo plano`);
+      save(key, { ...record(key), consent: 'si', snoozed: 0, saveSnoozed: 0 });
+      if (ready.state !== 'ready') {
+        const kept = await keep(folder, ready.state, { key, branch: ready.branch || null });
+        if (!kept.ok) { needFor(key, ready); return push(key, { error: `No se ha guardado nada: ${kept.reason}.` }); }
+      }
+      save(key, { ...record(key), need: null, blocked: null });
+      settle(key, record(key), tabId);
+      return push(key);
+    } finally {
+      keeping.delete(key);
+    }
   }
 
   // El interruptor de la rueda de opciones: dar o quitar el permiso de este proyecto. Al
@@ -327,12 +418,30 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
       if (preparer) preparer.forget(offer.folder);
       const rec = record(key);
       // Todo a cero: lo aplicado es el nuevo punto de partida.
-      save(key, { ...rec, last: now(), edits: 0, baseline: { ...rec.files }, changed: {}, ai: null, attempt: null, snoozed: 0, told: false });
+      // Y se recuerda lo aplicado, para poder deshacerlo hasta la siguiente mejora.
+      const applied = { at: now(), folder: offer.folder, branch: offer.branch, baseSha: offer.baseSha, newSha: offer.newSha, reason: offer.reason };
+      save(key, { ...rec, last: now(), edits: 0, baseline: { ...rec.files }, changed: {}, ai: null, attempt: null, snoozed: 0, told: false, need: null, applied });
       log(`Optimiza: mejora aplicada en «${nameOf(key)}» (${offer.reason})`);
       push(key);
       return { ...result, offer: offerForUi(offer) };
     }
     if (result.moved) recheck(key);
+    return result;
+  }
+
+  // «Deshacer la última mejora» aplicada (optimize-apply.js, con git revert). Si sale, se olvida y
+  // cuenta como intento: no se vuelve a proponer otra enseguida. → { ok, reason }
+  async function undoLast(tabId) {
+    const key = keyOf(tabId);
+    const rec = key ? record(key) : null;
+    if (!rec || !rec.applied || !undo) return { ok: false, reason: 'No hay ninguna mejora aplicada que deshacer.' };
+    const result = await undo(rec.applied, key);
+    if (result.ok) {
+      save(key, { ...record(key), applied: null });
+      attempted(key, 'deshecha por el usuario');
+      log(`Optimiza: ${label(tabId)} deshace la mejora aplicada (${rec.applied.reason})`);
+      push(key);
+    }
     return result;
   }
 
@@ -364,7 +473,7 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
   // Para las pruebas: espera a que termine lo que esté en marcha.
   const settled = async () => { while (work.size) await Promise.all([...work]); };
 
-  return { edited, refresh, hint, consent, setAllowed, applyReady, discard, stop, restore, settled, offers };
+  return { edited, refresh, hint, consent, setAllowed, applyReady, undoLast, discard, stop, restore, settled, offers };
 }
 
 module.exports = { createOptimizeHints, evaluate, signals, offerForUi, EDITS, BIG, OLD_DAYS, OLD_EDITS, SNOOZE_DAYS, RECHECK_DAYS, RECHECK_EDITS };

@@ -87,12 +87,15 @@ function registerIpc({
   // «Optimiza» con mejora comprobada (optimize-hint.js): el estado de la pestaña, la respuesta al
   // permiso, el interruptor de la rueda, aplicar o descartar la mejora lista y parar la preparación.
   const optimizeFolder = (tabId) => (tabs.get(tabId) || {}).folder || null;
-  const CONSENT = new Set(['si', 'ahora-no', 'nunca']);
+  const CONSENT = new Set(['si', 'guardar', 'ahora-no', 'nunca']);
   ipcMain.handle('optimize:hint', (_e, tabId) => optimizeHints.hint(String(tabId)));
-  ipcMain.handle('optimize:consent', (_e, tabId, answer) => (CONSENT.has(answer) ? optimizeHints.consent(String(tabId), answer) : optimizeHints.hint(String(tabId))));
+  // Con «guardar», lo que decía la tarjeta que vio el usuario: solo se hace si sigue siendo así.
+  const card = (x) => (x && typeof x === 'object' ? { kind: String(x.kind), branch: x.branch == null ? null : String(x.branch), files: Number(x.files) || 0, first: Boolean(x.first) } : null);
+  ipcMain.handle('optimize:consent', (_e, tabId, answer, expected) => (CONSENT.has(answer) ? optimizeHints.consent(String(tabId), answer, card(expected)) : optimizeHints.hint(String(tabId))));
   ipcMain.handle('optimize:allow', (_e, tabId, on) => optimizeHints.setAllowed(String(tabId), Boolean(on)));
   ipcMain.handle('optimize:apply', (_e, tabId, expected) => optimizeHints.applyReady(String(tabId), typeof expected === 'string' ? expected : null));
   ipcMain.handle('optimize:discard', (_e, tabId) => optimizeHints.discard(String(tabId)));
+  ipcMain.handle('optimize:undo', (_e, tabId) => optimizeHints.undoLast(String(tabId)));
   ipcMain.handle('optimize:stop', (_e, tabId) => optimizeHints.stop(String(tabId)));
 
   // SuperPowers: la idea para el proyecto que espera respuesta y lo que decide el usuario (ideas.js).

@@ -26,13 +26,24 @@ function removeCard(view) {
   queueFit();
 }
 
-async function answer(view, choice) {
+// expected: con «guardar», lo que decía la tarjeta (si el proyecto ya no está así, no se guarda nada).
+async function answer(view, choice, expected = null) {
   removeCard(view);
-  const hint = await api.optimizeConsent(view.tab.id, choice);
+  const hint = await api.optimizeConsent(view.tab.id, choice, expected);
   setOptimizeHint(view.tab.id, hint);
-  if (choice === 'si') toast(`De acuerdo: ClaudHome prepara la mejora de «${view.tab.name}» en segundo plano. Solo te avisará si mejora de verdad.`, 9000);
+  if (hint && hint.error) toast(hint.error, 12000);
+  else if (choice === 'si' || choice === 'guardar') toast(`De acuerdo: ClaudHome prepara la mejora de «${view.tab.name}» en segundo plano. Solo te avisará si mejora de verdad.`, 9000);
   else if (choice === 'nunca') toast(`No se prepararán mejoras de «${view.tab.name}». Puedes cambiarlo en Opciones › Mejoras en segundo plano.`, 9000);
   focusTerminal();
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// Lo que se guarda antes de preparar, si hace falta (con ese clic).
+function saveText(save) {
+  if (!save) return '';
+  if (save.kind === 'git') return 'Este proyecto no usa git. Para prepararla, ClaudHome activará git en la carpeta (un historial solo en este equipo, sin subir nada) y guardará en él el estado actual; lo que parezca llevar claves se queda fuera. ';
+  if (save.first) return `Para prepararla, ClaudHome guardará el estado actual en el primer commit de la rama «${save.branch}». `;
+  return `Para prepararla, ClaudHome guardará antes en la rama «${save.branch}» ${plural(save.files, 'cambio sin guardar', 'cambios sin guardar')}, en un commit «Estado antes de optimizar». Ese commit se queda aunque luego descartes la mejora. `;
 }
 
 function buildCard(view, ask) {
@@ -45,19 +56,23 @@ function buildCard(view, ask) {
   const titles = el('div', 'idea-titles');
   titles.append(el('div', 'idea-kicker opt-kicker', `Optimiza · posible mejora de ${ask.tipo === 'estructura' ? 'estructura' : 'rendimiento'}`), el('div', 'idea-title', ask.reason || 'Hay algo que se podría mejorar'));
   head.append(icon, titles);
-  const why = el('p', 'idea-why', '¿Dejas que ClaudHome la prepare en segundo plano? Trabaja en una copia aparte: tu carpeta no se edita hasta que tú la apliques. La copia no está aislada: las pruebas del proyecto y las órdenes de medida se ejecutan con tus permisos. Gasta de tu plan de Claude (y del de ChatGPT si Codex la revisa). Solo te avisará si de verdad va más rápido o queda más claro, sin empeorar lo que se mide.');
+  const how = 'Trabaja en una copia aparte: tu carpeta no se edita hasta que tú apliques la mejora. La copia no está aislada: las pruebas del proyecto y las órdenes de medida se ejecutan con tus permisos. Gasta de tu plan de Claude (y del de ChatGPT si Codex la revisa). Solo te avisará si de verdad va más rápido o queda más claro, sin empeorar lo que se mide.';
+  const why = el('p', 'idea-why', ask.first ? `¿Dejas que ClaudHome la prepare en segundo plano? ${saveText(ask.save)}${how}` : `${saveText(ask.save)}Después la prepara en segundo plano, como siempre.`);
   const acts = el('div', 'idea-acts');
   const yes = el('button', 'idea-go opt-go');
   yes.type = 'button';
-  yes.append('Sí, en este proyecto');
+  yes.append(!ask.save ? 'Sí, en este proyecto' : ask.save.kind === 'git' ? 'Activar git y preparar' : 'Guardar el estado y preparar');
   const later = el('button', 'idea-ghost', 'Ahora no');
   later.type = 'button';
-  const never = el('button', 'idea-ghost', 'Nunca aquí');
-  never.type = 'button';
-  yes.addEventListener('click', () => { answer(view, 'si').catch(() => {}); });
+  yes.addEventListener('click', () => { answer(view, ask.save ? 'guardar' : 'si', ask.save || null).catch(() => {}); });
   later.addEventListener('click', () => { answer(view, 'ahora-no').catch(() => {}); });
-  never.addEventListener('click', () => { answer(view, 'nunca').catch(() => {}); });
-  acts.append(yes, later, never);
+  acts.append(yes, later);
+  if (ask.first) {
+    const never = el('button', 'idea-ghost', 'Nunca aquí');
+    never.type = 'button';
+    never.addEventListener('click', () => { answer(view, 'nunca').catch(() => {}); });
+    acts.append(never);
+  }
   box.append(head, why, acts);
   return box;
 }
@@ -68,10 +83,11 @@ export function showOptimizeCard(view) {
   const hint = optimizeHints.get(view.tab.id);
   const ask = hint && hint.ask;
   if (!ask || !view.started || view.closing || BUSY.includes(view.status)) { if (!ask) removeCard(view); return; }
-  if (view.optimizeEl && view.optimizeEl.dataset.reason === ask.reason) return;
+  const id = JSON.stringify([ask.reason, ask.save, ask.first]);
+  if (view.optimizeEl && view.optimizeEl.dataset.id === id) return;
   removeCard(view);
   view.optimizeEl = buildCard(view, ask);
-  view.optimizeEl.dataset.reason = ask.reason;
+  view.optimizeEl.dataset.id = id;
   view.main.prepend(view.optimizeEl);
   queueFit();
 }
@@ -101,7 +117,7 @@ export async function showOffer() {
   const choice = await api.choose({ message: `Mejora lista para «${view.tab.name}»: ${hint.offer.reason}`, detail: offerText(hint.offer), buttons: ['Aplicar', 'Descartar', 'Ahora no'] });
   if (choice === 0) {
     const result = await api.optimizeApply(view.tab.id, hint.offer.id);
-    if (result && result.ok) toast(`Mejora aplicada en «${view.tab.name}»: ${result.offer ? result.offer.reason : 'hecho'}.`, 10000);
+    if (result && result.ok) toast(`Mejora aplicada en «${view.tab.name}»: ${result.offer ? result.offer.reason : 'hecho'}. Si no te convence: Opciones › Deshacer la última mejora.`, 14000);
     else toast((result && result.reason) || 'No se ha podido aplicar la mejora.', 10000);
     setOptimizeHint(view.tab.id, await api.optimizeHint(view.tab.id));
   } else if (choice === 1) {
@@ -109,6 +125,22 @@ export async function showOffer() {
     toast('Mejora descartada. No se propondrá otra hasta dentro de unos días.');
   }
   focusTerminal();
+}
+
+// «Deshacer la última mejora» (la rueda de opciones), con confirmación.
+export async function undoLast() {
+  const view = views.get(S.activeId);
+  const hint = view ? optimizeHints.get(view.tab.id) : null;
+  if (!view || !hint || !hint.undo) return;
+  const choice = await api.choose({
+    message: `Deshacer la mejora de «${view.tab.name}»`,
+    detail: `${hint.undo.reason}.\n\nLos archivos vuelven a como estaban antes de la mejora, con un commit nuevo que la deshace (el historial se conserva). Lo que hayas cambiado después se queda; si choca con la mejora, no se toca nada y te lo dice.`,
+    buttons: ['Deshacer', 'Cancelar'],
+  });
+  if (choice !== 0) return;
+  const result = await api.optimizeUndo(view.tab.id);
+  toast(result && result.ok ? `Mejora deshecha en «${view.tab.name}».` : (result && result.reason) || 'No se ha podido deshacer la mejora.', 12000);
+  setOptimizeHint(view.tab.id, await api.optimizeHint(view.tab.id));
 }
 
 export async function stopPreparing() {
@@ -152,4 +184,7 @@ export function paintOptimize(tab) {
   const allow = $('#optimize-allow-btn');
   allow.hidden = !(tab && tab.cwd);
   allow.setAttribute('aria-checked', String(hint.allowed === 'si'));
+  const undo = $('#optimize-undo-btn');
+  undo.hidden = !(tab && tab.cwd && hint.undo);
+  if (hint.undo) undo.querySelector('.opt-desc').textContent = hint.undo.reason;
 }
