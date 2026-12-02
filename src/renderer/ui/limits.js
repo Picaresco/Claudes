@@ -95,7 +95,7 @@ function drawCodexLimits(info) {
   }
   const windowLabel = (mins) => (mins === 10080 ? 'semana' : !mins ? 'límite' : mins % 60 ? `${mins} min` : `${mins / 60} h`);
   const label = windowLabel(l.windowMins);
-  const hm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const hm = (ms) => hourOf(new Date(ms));
   $('#sb-codex-fill').style.width = `${clamp(l.pct, 0, 100)}%`;
   // Agotado: hasta cuándo, el de la ventana agotada (si se sabe), y el porcentaje semanal aparte.
   const reached = l.reachedWindow;

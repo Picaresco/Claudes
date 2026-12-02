@@ -9,8 +9,9 @@ const configDir = (env = process.env) => env.CLAUDE_CONFIG_DIR || path.join(os.h
 
 // Configuración de Claude Code del usuario (~/.claude/settings.json), o {}.
 function userSettings() {
+  const dir = configDir(); // fuera del try: si no se puede saber la carpeta, el error sigue saliendo
   try {
-    return JSON.parse(fs.readFileSync(path.join(configDir(), 'settings.json'), 'utf8').replace(/^\uFEFF/, '')) || {};
+    return JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, '')) || {};
   } catch {
     return {}; // sin archivo o ilegible
   }
@@ -49,7 +50,8 @@ const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'];
 function saveDefaultModel({ model, effort } = {}) {
   if (typeof model !== 'string' || !/^[\w.[\]-]{2,60}$/.test(model)) return { ok: false, error: 'modelo no válido' };
   if (effort !== null && effort !== undefined && !EFFORT_VALUES.includes(effort)) return { ok: false, error: 'esfuerzo no válido' };
-  const file = path.join(configDir(), 'settings.json');
+  const dir = configDir();
+  const file = path.join(dir, 'settings.json');
   let settings = {};
   try {
     if (fs.existsSync(file)) settings = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) || {};
@@ -63,7 +65,7 @@ function saveDefaultModel({ model, effort } = {}) {
     settings.modelSettings[model] = { ...(settings.modelSettings[model] || {}), effortLevel: effort };
   }
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
   } catch (err) {
     return { ok: false, error: err.message };
