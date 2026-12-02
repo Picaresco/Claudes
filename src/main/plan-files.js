@@ -358,4 +358,4 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
   return { of, open, event, started, edited, settled, refresh, release, exited, since, covers, observes, busy };
 }
 
-module.exports = { createWatches, changes, same, HARMLESS, DOC };
+module.exports = { createWatches, changes, same, DOC };

@@ -14,8 +14,8 @@
 // - Tras cada respuesta se miran solo las conversaciones de las pestañas abiertas; la
 //   carpeta entera (lo de fuera de ClaudHome, las conversaciones nuevas) se recorre cada minuto.
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { configDir } = require('./claude-config');
 
 const HOUR = 60 * 60 * 1000;
 const WINDOWS = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR };
@@ -26,7 +26,7 @@ const USAGE = Buffer.from('"usage"');
 const SAME_WINDOW = 10 * 60 * 1000; // dos renovaciones tan cercanas son el mismo periodo
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheRead'];
 
-const projectsDir = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+const projectsDir = () => path.join(configDir(), 'projects');
 
 // Conversación a la que pertenece un archivo: <id>.jsonl o <id>\subagents\agent-….jsonl.
 function sessionOfFile(file) {

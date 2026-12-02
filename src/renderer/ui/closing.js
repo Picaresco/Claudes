@@ -4,8 +4,8 @@
 // guardado si termina de responder a esa petición; si da un error, no le llega o tarda demasiado,
 // se pregunta al usuario qué hacer. La conversación se guarda siempre: lo que falta es el resumen.
 
-export const ENTER_LIMIT = 15000; // para que Claude reciba la petición
-export const SAVE_LIMIT = 3 * 60 * 1000; // y para que termine
+const ENTER_LIMIT = 15000; // para que Claude reciba la petición
+const SAVE_LIMIT = 3 * 60 * 1000; // y para que termine
 
 // Cómo queda una sesión tras un aviso de Claude Code (null: no cambia).
 export function statusAfter(ev) {

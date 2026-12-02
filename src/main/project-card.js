@@ -65,4 +65,4 @@ async function repoUrl(folder, { run = runGit } = {}) {
   return (origin || remotes[0] || {}).url || null;
 }
 
-module.exports = { DEFAULT_COMPACT, MIN_COMPACT, MAX_COMPACT, compactTarget, compactEnv, githubUrl, repoUrl };
+module.exports = { DEFAULT_COMPACT, MAX_COMPACT, compactTarget, compactEnv, githubUrl, repoUrl };

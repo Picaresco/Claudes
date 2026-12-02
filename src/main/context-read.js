@@ -262,4 +262,4 @@ function createReader({ pdf = windowsPdf(), shrink = () => null, web, limits = {
   return { version, read };
 }
 
-module.exports = { createReader, windowsPdf, shrinkWith, excerpt, isKeyFile };
+module.exports = { createReader, windowsPdf, shrinkWith, excerpt };

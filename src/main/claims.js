@@ -12,14 +12,10 @@
 const { haikuArgs, command, resultText, jsonIn } = require('./haiku');
 const { redact } = require('./netlog');
 const { maskSecrets } = require('./secrets');
+const { cutLine: clip } = require('./text');
 
 // Sin claves: lo que sale de aquí (al panel, al registro o a Haiku) va tapado.
 const clean = (text) => maskSecrets(redact(String(text || '')));
-
-const clip = (text, max) => {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
 
 // «Las pruebas pasan», «todas las pruebas han pasado», «la suite está en verde», «all tests
 // pass», «pruebas: 24/24 ✓»… dicho de todas y como resultado de ahora («the test passed», en

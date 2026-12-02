@@ -9,6 +9,7 @@
 //     lo que diga Claude.
 // El turno lo marca turns.js: el informe de un agente no empieza uno nuevo.
 const path = require('path');
+const { cutLine: clip } = require('./text');
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const CAPTURE_TOOL = 'mcp__claudhome-codex__capturar_pantalla';
@@ -19,10 +20,6 @@ const NOTE_EVERY = 30; // mensajes: se le recuerda cómo trabajar (como «Codex 
 const SMALL_FILES = 2;
 const SMALL_EDITS = 6;
 const WRAPUP = 'Voy a cerrar esta sesión ahora.'; // el turno de cerrar la sesión no tiene pasada
-const clip = (text, max) => {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
-};
 
 const NOTE_ON = [
   'ClaudHome · SuperPowers (activado por el usuario en esta pestaña): trabaja a fondo y no des nada por terminado sin comprobarlo. El usuario ha aceptado gastar más tiempo y tokens a cambio de calidad.',
@@ -254,4 +251,4 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, note, sessionStarted, compacted, CAPTURE_TOOL };
 }
 
-module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF, VISUAL };
+module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF };

@@ -19,6 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { resultText, jsonIn, command, createRunner } = require('./haiku');
 const { maskSecrets } = require('./secrets');
+const { oneLine } = require('./text');
 
 const EVERY = 5; // turnos con cambios entre ideas
 const GAP = 24 * 3600 * 1000; // como mucho una al día por proyecto
@@ -28,7 +29,7 @@ const TIMEOUT = 4 * 60 * 1000;
 const SYSTEM = 'Eres un asesor prudente de producto y de código. Propones como mucho una mejora para un proyecto, y solo si de verdad merece la pena para quien lo usa. Respondes solo con JSON válido, sin texto alrededor.';
 
 const clip = (text, max) => {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const t = oneLine(text);
   return t.length > max ? `${t.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : t;
 };
 const keyOf = (folder) => path.resolve(folder).toLowerCase();
@@ -245,4 +246,4 @@ function createIdeas({
   return { turnDone, generate, get, act, stop: runner.stop };
 }
 
-module.exports = { createIdeas, prompt, parseIdea, worthIt, tryPrompt, similar, slugOf, EVERY, GAP };
+module.exports = { createIdeas, prompt, parseIdea, worthIt, tryPrompt, similar, slugOf, EVERY };

@@ -13,8 +13,8 @@
 //     bajo el título; al pie, la insignia de datos sensibles y la regla del bloque. El resumen
 //     (vista general) se centra en lo que queda entre medias (body).
 
-export const CARD_W = 210;
-export const CARD_H = 116;
+const CARD_W = 210;
+const CARD_H = 116;
 // Entre las piezas de un bloque: un pasillo ancho entre columnas, donde cada conexión interna
 // lleva su propio carril, y aire entre filas.
 const IN_X = 120; // pasillo entre columnas de piezas (hasta 6 carriles bien separados)
@@ -30,8 +30,8 @@ const START_ROW = 52; // fila de «Empieza aquí», bajo el título
 const BADGE_ROW = 54; // fila de la insignia «datos sensibles», al pie
 const RULE_ROW = 48; // fila de cada regla del bloque, al pie (cabe una etiqueta de dos renglones)
 const BADGE_H = 40; // grandes: se tienen que leer en la vista general
-export const START_W = 184;
-export const BADGE_W = 212;
+const START_W = 184;
+const BADGE_W = 212;
 const sensitive = (m) => (m.notas || []).some((t) => String(t).startsWith('🛡'));
 const COL_GAP = 190; // entre columnas, como poco: sitio para las etiquetas de las flechas
 const MAX_GAP = 380; // y como mucho, aunque una etiqueta pida más (entonces se queda más pequeña)

@@ -457,4 +457,4 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
   return { open, close, closeAll, enter, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
 }
 
-module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, loadGuide, GUIDE, SCHEMA };
+module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, GUIDE };

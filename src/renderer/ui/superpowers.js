@@ -107,7 +107,7 @@ function fill(tab) {
   go.dataset.on = String(on);
 }
 
-export function openPowerPop() {
+function openPowerPop() {
   const tab = byId(S.activeId);
   if (!tab) return;
   fill(tab);
@@ -118,7 +118,7 @@ export function openPowerPop() {
   $('#sp-pop-go').focus();
 }
 
-export function closePowerPop({ focus = false } = {}) {
+function closePowerPop({ focus = false } = {}) {
   const pop = $('#sp-pop');
   if (pop.hidden) return;
   pop.hidden = true;

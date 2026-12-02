@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { findProgram } = require('./programs');
+const { configDir } = require('./claude-config');
 
 const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/i;
 
@@ -14,10 +15,7 @@ function findClaude() {
   return claudePath;
 }
 
-function projectsRoot() {
-  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  return path.join(configDir, 'projects');
-}
+const projectsRoot = () => path.join(configDir(), 'projects');
 
 // Claude Code guarda cada conversación en
 // ~/.claude/projects/<carpeta con los caracteres no alfanuméricos cambiados por «-»>/<id>.jsonl

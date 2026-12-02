@@ -89,4 +89,4 @@ function redact(input) {
   return maskSecrets(text);
 }
 
-module.exports = { redact, isSecretName };
+module.exports = { redact };

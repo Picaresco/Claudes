@@ -16,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
+const { localStamp: stamp } = require('./applog');
 
 const DEFAULT_WIDTHS = [390, 1024, 1440];
 const MIN_WIDTH = 320;
@@ -287,8 +288,6 @@ const waitMs = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
   if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); reject(new Error('Se ha cancelado la captura.')); }, { once: true });
 });
-const two = (n) => String(n).padStart(2, '0');
-const stamp = (d = new Date()) => `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 const hostOf = (url) => { try { const u = new URL(url); return u.host || u.protocol; } catch { return 'otra dirección'; } };
 // Lo bloqueado, para avisar: los archivos (también los de un servidor de este equipo) o el sitio de internet.
 const blockedAs = (url) => { try { return isLoopback(new URL(url).hostname) ? 'file:' : hostOf(url); } catch { return hostOf(url); } };
@@ -487,4 +486,4 @@ function createCapture({ electron, dir, log = () => {} }) {
 // La carpeta de las capturas de una pestaña (cada pestaña solo puede volver a leer las suyas).
 const tabDir = (base, tabId) => path.join(base, String(tabId).replace(/[^\w-]/g, '_'));
 
-module.exports = { tabDir, inside, createCapture, hardenNetwork, proxyScript, fence, removeWebRtc, shownLabel, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, blockedAs, DEFAULT_WIDTHS };
+module.exports = { tabDir, inside, createCapture, hardenNetwork, proxyScript, fence, removeWebRtc, shownLabel, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, blockedAs };

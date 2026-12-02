@@ -60,7 +60,7 @@ h1, p { margin: 0; }
 
 /* ── Animación de arranque (splash.js) ─────────────────────────── */
 /* Tapa la ventana desde el primer instante; la escena va en un escenario de 1280 × 800. */
-#splash { position: fixed; inset: 0; z-index: 200; overflow: hidden; background: rgb(12, 14, 17); }
+#splash { position: fixed; inset: 0; z-index: 200; overflow: hidden; background: var(--bg0); }
 .splash-stage { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; transform-origin: 0 0; pointer-events: none; }
 .splash-stage > div { position: absolute; }
 .splash-rays {
@@ -163,7 +163,7 @@ h1, p { margin: 0; }
    «transform», que no depende de lo ocupada que esté la app (al elegirla puede estar abriendo su
    sesión); con «will-change», el texto se ve igual quieto y en movimiento. */
 .tab-shape { position: absolute; inset: 0; border-top: 2px solid color-mix(in srgb, var(--c, #4A515D) 55%, transparent); border-radius: 8px 8px 0 0; pointer-events: none; transform: translateY(25%); }
-.tab.shown .tab-shape { background: var(--bg1); border-top-color: var(--c, #A9AFB9); }
+.tab.shown .tab-shape { background: var(--bg1); border-top-color: var(--c, var(--dim)); }
 .tab-main, .tab-edit { transform: translateY(5px); }
 .tab.selected :is(.tab-shape, .tab-main, .tab-edit) { transform: none; }
 .tab-shape, .tab-main { will-change: transform; transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.35s, border-color 0.35s; }
@@ -482,7 +482,7 @@ body.dragging #workspace * { pointer-events: none; }
 /* Un color por tipo, que se distingan de un vistazo: mirar (azul), buscar y web (turquesa),
    cambiar (violeta), pruebas y esperas (ámbar), fallos (rojo), hecho (verde), agentes (rosa),
    Codex (azul de la app); lo demás (comandos, frases, plan), gris. */
-#activity { --k-read: #8DBBFA; --k-search: #5FD0B5; --k-edit: #C9A2F7; --k-agent: #EE8FC0; }
+#activity { --k-read: var(--focus); --k-search: #5FD0B5; --k-edit: #C9A2F7; --k-agent: #EE8FC0; }
 .act-item[data-kind="read"] .act-ico { color: var(--k-read); }
 .act-item[data-kind="search"] .act-ico, .act-item[data-kind="web"] .act-ico { color: var(--k-search); }
 .act-item[data-kind="edit"] .act-ico, .act-item[data-kind="write"] .act-ico { color: var(--k-edit); }
@@ -820,15 +820,15 @@ body.dragging #workspace * { pointer-events: none; }
   font-weight: 600;
 }
 /* «Contexto»: las carpetas son del color de la pestaña (--p) y cada tipo tiene el suyo (--c). */
-.ctx, .ctx-btn { --p: #F2B866; }
+.ctx, .ctx-btn { --p: var(--warn); }
 :is(.ctx, .ctx-btn) [data-type="PDF"] { --c: #F2877C; }
-:is(.ctx, .ctx-btn) [data-type="Word"] { --c: #6AA5F8; }
+:is(.ctx, .ctx-btn) [data-type="Word"] { --c: var(--accent); }
 :is(.ctx, .ctx-btn) [data-type="Excel"] { --c: #BBD96C; }
 :is(.ctx, .ctx-btn) [data-type="PowerPoint"] { --c: #FF9D73; }
 :is(.ctx, .ctx-btn) [data-type="imagen"] { --c: #B39AF5; }
-:is(.ctx, .ctx-btn) [data-type="texto"] { --c: #7FD4A0; }
+:is(.ctx, .ctx-btn) [data-type="texto"] { --c: var(--ok); }
 :is(.ctx, .ctx-btn) [data-type="archivo"] { --c: #E88DBA; }
-:is(.ctx, .ctx-btn) [data-type="carpeta"] { --c: #F2B866; }
+:is(.ctx, .ctx-btn) [data-type="carpeta"] { --c: var(--warn); }
 :is(.ctx, .ctx-btn) [data-type="web"] { --c: #5FC8CC; }
 :is(.ctx, .ctx-btn) [data-type="perdido"] { --c: var(--attn); }
 .ctx-btn [data-type="nota"] { --c: #F4F6F8; }
@@ -1184,7 +1184,7 @@ dialog .btn-primary { background: var(--txt); }
 .wf-cd.f { fill: var(--wf-back) !important; }
 .wf-shieldi, .wf-sensi { color: var(--wf-sens); }
 .wf-bgi { color: var(--wf-back); }
-.wf-starti { color: #7FD4A0; }
+.wf-starti { color: var(--ok); }
 .wf-cd.l { fill: var(--warn) !important; }
 .wf-cf { font-family: var(--mono) !important; font-size: 7px; fill: var(--mute) !important; }
 .wf-ar path { fill: none; vector-effect: non-scaling-stroke; }
@@ -1216,9 +1216,9 @@ dialog .btn-primary { background: var(--txt); }
 /* «Empieza aquí» (verde, late) y «datos sensibles» (violeta), dentro del bloque en su fila. */
 .wf-badge rect { stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .wf-badge text { font-size: 19px; font-weight: 600; }
-.wf-start > rect:not(.wf-pulse) { fill: rgba(127, 212, 160, 0.16); stroke: #7FD4A0; }
+.wf-start > rect:not(.wf-pulse) { fill: rgba(127, 212, 160, 0.16); stroke: var(--ok); }
 .wf-start text { fill: #C9F2D8 !important; }
-.wf-start .wf-pulse { fill: none; stroke: #7FD4A0; transform-box: fill-box; transform-origin: center; animation: wf-breathe 2.4s ease-out infinite; }
+.wf-start .wf-pulse { fill: none; stroke: var(--ok); transform-box: fill-box; transform-origin: center; animation: wf-breathe 2.4s ease-out infinite; }
 @keyframes wf-breathe { 0% { opacity: 0.8; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.12, 1.45); } }
 .wf-sens > rect { fill: rgba(214, 155, 242, 0.12); stroke: var(--wf-sens); }
 .wf-sens text { fill: #EBCDF8 !important; }

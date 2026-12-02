@@ -24,10 +24,11 @@
 // paso dentro del mismo encargo, sigue siendo el mismo plan.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { createPlanDetail, STATUS } = require('./plan-detail');
 const { createWatches } = require('./plan-files');
+const { configDir } = require('./claude-config');
+const { cutLine } = require('./text');
 
 const MAX_STEPS = 60;
 const MAX_TEXT = 140;
@@ -42,17 +43,14 @@ const PLAN_NOTE = [
   'No la uses para una pregunta ni para un cambio de un solo paso. Si no tienes cargadas TaskCreate y TaskUpdate, búscalas con ToolSearch.',
 ].join('\n');
 
-const clip = (text) => {
-  const one = String(text || '').replace(/\s+/g, ' ').trim();
-  return one.length > MAX_TEXT ? `${one.slice(0, MAX_TEXT - 1)}…` : one;
-};
+const clip = (text) => cutLine(text, MAX_TEXT);
 
 // Las tareas que Claude Code tiene guardadas de una conversación: [{ id, subject, status }] y, si
 // las tienen, su descripción y su resultado, por orden (cuando se terminan todas, las borra). Su formato no está documentado: lo que no se entienda
 // se deja. Con CLAUDE_CODE_TASK_LIST_ID la lista es de varias sesiones, así que no se mira.
 async function savedTasks(session, env = process.env) {
   if (typeof session !== 'string' || !/^[\w-]{1,100}$/.test(session) || env.CLAUDE_CODE_TASK_LIST_ID) return [];
-  const dir = path.join(env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'tasks', session);
+  const dir = path.join(configDir(env), 'tasks', session);
   let names;
   try { names = await fs.promises.readdir(dir); } catch { return []; } // no tiene tareas
   const ids = names.filter((name) => /^\d{1,9}\.json$/.test(name)).map((name) => parseInt(name, 10)).sort((a, b) => a - b);
