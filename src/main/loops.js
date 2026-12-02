@@ -78,4 +78,4 @@ function createLoops({ tabs, log = () => {} }) {
   return { turnStarted, edited, used, answer };
 }
 
-module.exports = { createLoops, LIMIT };
+module.exports = { createLoops };

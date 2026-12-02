@@ -21,7 +21,7 @@ export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Code
 export const DEFAULT_COMPACT = 85; // el de todos los proyectos (src/main/project-card.js)
 
 export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;
-export const effortName = (level) => (EFFORT_LEVELS.find((e) => e.level === level) || { label: level }).label;
+const effortName = (level) => (EFFORT_LEVELS.find((e) => e.level === level) || { label: level }).label;
 // ¿La pestaña sigue el predeterminado que se guardó desde la tarjeta? (la casilla, marcada)
 export const followsDefault = (tab) => Boolean(tab && tab.modelDefault && !tab.model && !tab.effort);
 export const compactOf = (tab) => (tab && Number.isFinite(tab.compact) ? tab.compact : DEFAULT_COMPACT);

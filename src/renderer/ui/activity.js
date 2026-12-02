@@ -456,7 +456,7 @@ export function forgetActivity(tabId) {
 const take = (r) => { if (r && typeof r === 'object') { enabled = Boolean(r.enabled); open = Boolean(r.open); } };
 
 // La pestaña lateral: la columna, a la vista u oculta (Haiku sigue contando).
-export async function toggleActivity(force) {
+async function toggleActivity(force) {
   const want = typeof force === 'boolean' ? force : !open;
   try { take(await api.activitySetOpen(want)); } catch { open = want; }
   renderActivity();
@@ -480,7 +480,7 @@ async function switchActivity() {
 // se recoloca solo). Con las flechas, de 5 en 5 %; doble clic, el normal. Se recuerda (state.json).
 const MIN_SCALE = 0.8;
 const MAX_SCALE = 1.2;
-export function applyActivityWidth() {
+function applyActivityWidth() {
   $('#activity').style.setProperty('--act-scale', String(S.actScale || 1));
   const handle = $('#act-resize');
   handle.setAttribute('aria-valuenow', String(Math.round((S.actScale || 1) * 100)));

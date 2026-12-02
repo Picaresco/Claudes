@@ -245,4 +245,4 @@ function createIdeas({
   return { turnDone, generate, get, act, stop: runner.stop };
 }
 
-module.exports = { createIdeas, prompt, parseIdea, worthIt, tryPrompt, similar, slugOf, EVERY, GAP };
+module.exports = { createIdeas, prompt, parseIdea, worthIt, tryPrompt, similar, slugOf, EVERY };

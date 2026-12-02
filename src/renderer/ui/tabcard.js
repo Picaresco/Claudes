@@ -30,7 +30,7 @@ const ICON = {
 const clampPct = (v) => Math.min(MAX, Math.max(MIN, Math.round(Number(v) || DEFAULT_COMPACT)));
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 })} M` : n >= 1000 ? `${Math.round(n / 1000)} mil` : String(n));
 
-export function closeTabCard() {
+function closeTabCard() {
   if (!card) return false;
   card.node.remove();
   card = null;

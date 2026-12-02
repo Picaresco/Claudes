@@ -69,7 +69,7 @@ export function renderPlan(tabId) {
   }
 }
 
-export function setPlan(tabId, plan) {
+function setPlan(tabId, plan) {
   const before = plans.get(tabId);
   plans.set(tabId, plan && Array.isArray(plan.steps) && plan.steps.length ? plan : null);
   // Al empezar o terminar un plan, vuelve a lo de siempre: desplegado mientras se trabaja,

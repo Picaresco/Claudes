@@ -487,4 +487,4 @@ function createCapture({ electron, dir, log = () => {} }) {
 // La carpeta de las capturas de una pestaña (cada pestaña solo puede volver a leer las suyas).
 const tabDir = (base, tabId) => path.join(base, String(tabId).replace(/[^\w-]/g, '_'));
 
-module.exports = { tabDir, inside, createCapture, hardenNetwork, proxyScript, fence, removeWebRtc, shownLabel, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, blockedAs, DEFAULT_WIDTHS };
+module.exports = { tabDir, inside, createCapture, hardenNetwork, proxyScript, fence, removeWebRtc, shownLabel, CAPTURE_TOOL, resolveTarget, allowRequest, allowCdn, CDN_HOSTS, widthsFrom, report, blockedAs };

@@ -36,7 +36,7 @@ function openMenu() {
   $('#zoom-in').focus();
 }
 
-export function closeZoomMenu() {
+function closeZoomMenu() {
   if ($('#zoom-menu').hidden) return false;
   $('#zoom-menu').hidden = true;
   $('#sb-zoom').setAttribute('aria-expanded', 'false');

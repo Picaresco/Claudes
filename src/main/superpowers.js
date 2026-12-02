@@ -254,4 +254,4 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, note, sessionStarted, compacted, CAPTURE_TOOL };
 }
 
-module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF, VISUAL };
+module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF };

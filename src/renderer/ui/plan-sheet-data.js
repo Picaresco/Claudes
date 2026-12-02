@@ -21,7 +21,7 @@ export function timeText(step, elapsed = 0) {
   return step.partial ? `al menos ${text}` : text;
 }
 
-export const doneCount = (steps) => steps.filter((s) => s.status === 'done').length;
+const doneCount = (steps) => steps.filter((s) => s.status === 'done').length;
 // El título. removed: los puntos quitados con el plan ya empezado ({ names, total }).
 export function titleText(steps, removed = null) {
   const gone = removed && removed.total ? ` · ${plural(removed.total, 'quitado', 'quitados')}` : '';

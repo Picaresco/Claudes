@@ -204,8 +204,6 @@ function same(a, b) {
   if (a.stamp && b.stamp) return a.stamp === b.stamp;
   return a.size === b.size && a.mtime === b.mtime;
 }
-// ¿Se sabe seguro que el contenido es el mismo?
-const sameContent = (a, b) => Boolean(a && b && a.hash && a.hash === b.hash);
 
 // Mira la carpeta y la compara con la foto anterior (o null si es la primera). Devuelve
 // { files, skip, changes, partial }: la foto nueva (los archivos y los repositorios de dentro que no
@@ -318,4 +316,4 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
   }
 }
 
-module.exports = { look, lineMarks, lineDiff, plainName, same, sameContent, LookError, MAX_FILES };
+module.exports = { look, lineMarks, lineDiff, plainName, same, MAX_FILES };

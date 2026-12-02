@@ -612,4 +612,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narrInput, narration, patchCounts, testCounts };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts };
