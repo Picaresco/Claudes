@@ -531,7 +531,7 @@ if (!app.requestSingleInstanceLock()) {
       contexts.noticed(tabId, event); // si Claude sigue trabajando, ya sabe lo que se le contó del contexto
       const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
       if (newTurn) turnsOpen.add(tabId);
-      if (event.event === 'Stop' || event.event === 'StopFailure') turnsOpen.delete(tabId);
+      if (event.event === 'StopFailure') turnsOpen.delete(tabId); // el Stop, al contestarlo (puede retenerse)
       if (newTurn) {
         review.turnStarted(tabId, event.prompt, event.request);
         testcheck.turnStarted(tabId, event.prompt);
@@ -625,6 +625,7 @@ if (!app.requestSingleInstanceLock()) {
       tabs,
       stopped: (tabId) => {
         appLog(`el usuario ha parado a Claude en ${tabLabel(tabId)}`);
+        turnsOpen.delete(tabId);
         review.interrupted(tabId);
         narrator.event(tabId, { event: 'Interrupted' });
         planTracker.event(tabId, { event: 'Interrupted' });
@@ -711,10 +712,14 @@ if (!app.requestSingleInstanceLock()) {
       }
       // Al pararse Claude: la revisión de Codex, si toca.
       if (eventName === 'Stop') {
-        if (isClosing(tabId)) return null;
-        if (event.superAsk) return superpowers.answer(tabId, testcheck.facts(tabId));
-        if (event.testsAsk) return testcheck.answer(tabId);
-        return event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal);
+        if (isClosing(tabId)) return null; // al cerrarse, su proceso termina y el turno se da por acabado (ptys)
+        let answer;
+        if (event.superAsk) answer = await superpowers.answer(tabId, testcheck.facts(tabId));
+        else if (event.testsAsk) answer = await testcheck.answer(tabId);
+        else answer = await (event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal));
+        // El turno solo acaba si no se le retiene (para «Optimiza»: no aplicar con Claude trabajando).
+        if (!(answer && answer.decision === 'block')) turnsOpen.delete(tabId);
+        return answer;
       }
       // La tercera vez seguida que falla la misma orden: que pare y piense (loops.js).
       if (eventName === 'PostToolUseFailure') return event && event.loopAsk ? loops.answer(tabId) : null;

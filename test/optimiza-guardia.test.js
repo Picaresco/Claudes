@@ -74,6 +74,8 @@ test('órdenes que se pueden ejecutar en la copia', (t) => {
     'git log --format=%H -1', 'git diff base..cabeza', 'git log HEAD~3..HEAD', 'printf "%s\\n" hola', 'ls 2>/dev/null', 'cd src && node a.js',
     `git -C "${root}" status`, `node "${path.join(root, 'src', 'a.js')}"`, `ls /${root[0].toLowerCase()}/${root.slice(3).replace(/\\/g, '/')}/src`,
     'node -e "console.log(\'...\')"', 'time node src/a.js', 'npm test -- --test-name-pattern="red"',
+    // Lo que rechazaba por error en la prueba real: comentarios y expresiones regulares en el código.
+    'node -e "// mide la media\nconsole.log(1)"', 'node -e "if (/if/.test(s)) console.log(2)"', 'node -e "const r = /^\\d+$/; console.log(r)"',
   ];
   for (const c of ok) assert.equal(commandProblem(c, { root }), null, c);
 });
@@ -82,6 +84,13 @@ test('órdenes que se rechazan: red, instalar, subir, sistema, codificadas y rut
   const root = workshop(t);
   const no = {
     'curl https://ejemplo.com': /red/,
+    'nslookup secreto.ejemplo.com': /red/,
+    'ping -n 1 ejemplo.com': /red/,
+    'Resolve-DnsName x.ejemplo.com': /red/,
+    'node -e "require(\'dns\').lookup(\'x.y\', () => {})"': /red/,
+    'node -e "require(\'node:https\').get(\'h\')"': /red/,
+    'python -c "import socket; socket.create_connection((\'x\', 80))"': /red/,
+    'node -e "require(\'child_process\').exec(\'calc\')"': /lanza otros programas/,
     'Invoke-WebRequest x': /red/,
     'node -e "fetch(\'https://x.y\')"': /red/,
     'git push origin main': /red con git/,
@@ -92,7 +101,7 @@ test('órdenes que se rechazan: red, instalar, subir, sistema, codificadas y rut
     'npm install lodash': /instala/,
     'npm i': /instala/,
     'npx eslint .': /descargar/,
-    'pip install requests': /instala/,
+    'pip install numpy': /instala/,
     'python -m pip install x': /instala/,
     'reg add HKCU\\Software\\X': /sistema/,
     'shutdown /s': /sistema/,
@@ -109,6 +118,9 @@ test('órdenes que se rechazan: red, instalar, subir, sistema, codificadas y rut
     'cd .. && rm -rf x': /fuera de la copia/,
     'rm -rf /tmp/x': /fuera de la copia/,
     'type \\\\servidor\\recurso\\x': /red/,
+    'cat //servidor/recurso/x': /red/,
+    'ls /home/otro': /fuera de la copia/,
+    'cat /etc/passwd': /fuera de la copia/,
     '': /vacía/,
   };
   for (const [c, why] of Object.entries(no)) assert.match(String(commandProblem(c, { root })), why, c);

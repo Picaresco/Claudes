@@ -45,7 +45,7 @@ function buildCard(view, ask) {
   const titles = el('div', 'idea-titles');
   titles.append(el('div', 'idea-kicker opt-kicker', `Optimiza · posible mejora de ${ask.tipo === 'estructura' ? 'estructura' : 'rendimiento'}`), el('div', 'idea-title', ask.reason || 'Hay algo que se podría mejorar'));
   head.append(icon, titles);
-  const why = el('p', 'idea-why', '¿Dejas que ClaudHome la prepare en segundo plano? Trabaja en una copia aparte: tu carpeta no se toca hasta que tú la apliques. Ejecuta las pruebas del proyecto con tus permisos y gasta de tu plan de Claude (y del de ChatGPT si Codex la revisa). Solo te avisará si de verdad va más rápido o queda más claro, sin empeorar nada.');
+  const why = el('p', 'idea-why', '¿Dejas que ClaudHome la prepare en segundo plano? Trabaja en una copia aparte: tu carpeta no se edita hasta que tú la apliques. La copia no está aislada: las pruebas del proyecto y las órdenes de medida se ejecutan con tus permisos. Gasta de tu plan de Claude (y del de ChatGPT si Codex la revisa). Solo te avisará si de verdad va más rápido o queda más claro, sin empeorar lo que se mide.');
   const acts = el('div', 'idea-acts');
   const yes = el('button', 'idea-go opt-go');
   yes.type = 'button';
@@ -100,7 +100,7 @@ export async function showOffer() {
   // El último botón es el de Esc: «Ahora no», que no hace nada.
   const choice = await api.choose({ message: `Mejora lista para «${view.tab.name}»: ${hint.offer.reason}`, detail: offerText(hint.offer), buttons: ['Aplicar', 'Descartar', 'Ahora no'] });
   if (choice === 0) {
-    const result = await api.optimizeApply(view.tab.id);
+    const result = await api.optimizeApply(view.tab.id, hint.offer.id);
     if (result && result.ok) toast(`Mejora aplicada en «${view.tab.name}»: ${result.offer ? result.offer.reason : 'hecho'}.`, 10000);
     else toast((result && result.reason) || 'No se ha podido aplicar la mejora.', 10000);
     setOptimizeHint(view.tab.id, await api.optimizeHint(view.tab.id));

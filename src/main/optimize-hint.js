@@ -70,7 +70,9 @@ function evaluate(rec, now = Date.now()) {
   // Ya se intentó preparar lo que propuso (no salió, o se descartó): se espera como con un «no».
   const attempt = rec.attempt && rec.attempt.at >= ai.at ? rec.attempt : null;
   if (attempt) return { ...base, needsCheck: later(attempt.at, attempt.edits) && !snoozed };
-  if (ai.verdict === true) return { ...base, recommended: true, reasons: [ai.reason, ...sig].filter(Boolean), hypothesis: ai.hypothesis || null };
+  // Un «sí» sin propuesta concreta (de la 0.40 o anterior) no sirve para preparar: se pregunta otra vez.
+  if (ai.verdict === true && !ai.hypothesis) return { ...base, needsCheck: !snoozed };
+  if (ai.verdict === true) return { ...base, recommended: true, reasons: [ai.reason, ...sig].filter(Boolean), hypothesis: ai.hypothesis };
   if (ai.verdict === false) return { ...base, needsCheck: later(ai.at, ai.edits) && !snoozed };
   // No se le pudo preguntar: sin su propuesta no se hace nada; se vuelve a intentar al día siguiente.
   return { ...base, needsCheck: !snoozed && now - ai.at >= DAY };
@@ -80,6 +82,7 @@ function evaluate(rec, now = Date.now()) {
 function offerForUi(offer) {
   if (!offer) return null;
   return {
+    id: offer.newSha, branch: offer.branch, // «Aplicar» confirma exactamente esta oferta
     tipo: offer.tipo, reason: offer.reason, resumen: offer.resumen || '', at: offer.at,
     rows: (offer.rows || []).map(({ nombre, operacion, unidad, mejor, antes, despues, ganancia }) => ({ nombre, operacion, unidad, mejor, antes, despues, ganancia })),
     estructura: offer.estructura ? { nota: offer.estructura.nota, rows: offer.estructura.rows.map(({ nombre, antes, despues, ganancia }) => ({ nombre, antes, despues, ganancia })) } : null,
@@ -144,14 +147,17 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     preparing.add(key);
     push(key);
     log(`Optimiza: empieza a preparar una mejora de ${hypothesis.tipo} para «${nameOf(key)}» (${hypothesis.motivo || hypothesis.objetivo || ''})`);
+    const allowed = () => record(key).consent === 'si'; // se puede retirar mientras tanto
     track((async () => {
       try {
         const info = await project(folder);
+        if (!allowed()) return;
         if (!info || !info.ok) { attempted(key, info && info.error ? info.error : 'no se puede preparar aquí'); return; }
         const result = await preparer.prepare({ key, project: { ...info, name: nameOf(key) }, hypothesis });
         if (result.busy) return;
+        if (!allowed()) { if (result.offer) preparer.forget(result.folder); return; }
         if (result.offer) offers.set(key, result);
-        else attempted(key, result.reason || 'sin mejora');
+        else if (result.reason !== 'parada') attempted(key, result.reason || 'sin mejora');
       } catch (err) {
         attempted(key, `error (${err.message})`);
       } finally {
@@ -172,10 +178,13 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     track((async () => {
       try {
         const info = await project(folder);
+        // En otra rama no se lleva: la oferta sigue siendo para la suya (al aplicar se dirá).
+        if (info && info.ok && info.branch !== offer.branch) { offers.set(key, offer); return; }
+        if (record(key).consent !== 'si') { preparer.forget(offer.folder); return; }
         const again = info && info.ok ? await preparer.reverify({ key, project: { ...info, name: nameOf(key) }, offer }) : { offer: false, reason: 'no se puede comprobar' };
-        if (again.offer) offers.set(key, again);
+        if (again.offer && record(key).consent === 'si') offers.set(key, again);
         else if (again.busy) offers.set(key, offer);
-        else attempted(key, `al volver a comprobarla: ${again.reason}`);
+        else if (!again.offer) attempted(key, `al volver a comprobarla: ${again.reason}`);
       } finally {
         preparing.delete(key);
         push(key, offers.has(key) ? { first: true } : {});
@@ -235,7 +244,7 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
     if (!key) return;
     const offer = offers.get(key);
     if (offer && project) {
-      track(project(folderOf(key) || offer.folder).then((info) => { if (info && info.ok && info.sha !== offer.baseSha) recheck(key); }).catch(() => {}));
+      track(project(folderOf(key) || offer.folder).then((info) => { if (info && info.ok && info.branch === offer.branch && info.sha !== offer.baseSha) recheck(key); }).catch(() => {}));
     }
     const rec = all()[key];
     push(key);
@@ -306,10 +315,12 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
   }
 
   // «Aplicar» la mejora lista. → { ok, reason, moved, offer (lo ganado, para decirlo) }
-  async function applyReady(tabId) {
+  // expected: la oferta que el usuario ha visto (su id): si ha cambiado mientras, no se aplica.
+  async function applyReady(tabId, expected = null) {
     const key = keyOf(tabId);
     const offer = key ? offers.get(key) : null;
     if (!offer || !apply) return { ok: false, reason: 'No hay ninguna mejora lista.', moved: false };
+    if (expected && expected !== offer.newSha) return { ok: false, reason: 'La mejora ha cambiado mientras la mirabas: vuelve a pulsar «Optimiza» para ver la de ahora.', moved: false };
     const result = await apply(offer, key);
     if (result.ok) {
       offers.delete(key);

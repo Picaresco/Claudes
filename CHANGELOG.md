@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.41.0 — 2026-12-02
+- «Optimiza» solo aparece cuando hay una mejora ya hecha, probada y medida, y te dice lo ganado. Antes salía cuando el código parecía mejorable y era Claude, en tu pestaña, quien lo intentaba, ganara algo o no.
+- Cuenta tanto la velocidad como la estructura del código: un medidor de ClaudHome mira las líneas repetidas, los archivos y funciones demasiado largos y el anidamiento profundo, con una nota de 0 a 100. Una mejora puede ser más rápida o más clara de leer, para ti o para cualquier agente, sin empeorar de forma apreciable nada de lo que se mide (pruebas, velocidad y estructura).
+- La primera vez que hay algo que mejorar en un proyecto, ClaudHome te pregunta si puede prepararlo en segundo plano. Con tu permiso, trabaja en una copia aparte (tu carpeta no se edita hasta que la apliques), pasa las pruebas, mide las dos versiones alternándolas y pide una revisión independiente (Codex, si lo tienes). Si no gana, no te avisa de nada. Mientras prepara, se ve en la cabecera y se puede parar. La copia no es un entorno aislado: las pruebas y las órdenes de medida se ejecutan con tus permisos.
+- «Aplicar» une la mejora a tu rama solo si nada ha cambiado desde que se comprobó; si el proyecto ha avanzado, ClaudHome la vuelve a comprobar sobre lo nuevo. El permiso se quita en Opciones › Mejoras en segundo plano.
+- Arreglado: si Haiku no respondía, «Optimiza» salía igual, solo porque había muchos cambios.
+
 ## 0.40.0 — 2026-12-02
 - Al pie del Resumen de la ficha del plan, un medidor dice lo que tarda actualizar el plan (mirar la carpeta del proyecto) y lo que ha esperado Claude por ello, por ejemplo «Actualizar el plan: 11 ms de media · Claude ha esperado 57 ms». Al pasar el ratón, cuántas veces se ha mirado, la más lenta y si alguna vez se agotó la espera de 1,5 s. Sale en ámbar si de media pasa de 300 ms o se ha agotado la espera: en una carpeta grande o de red se nota enseguida.
 - Por dentro, limpieza sin cambios en lo que hace la app: código que no se usaba, funciones repetidas en un solo sitio y colores con su variable.

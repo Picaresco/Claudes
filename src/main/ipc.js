@@ -91,7 +91,7 @@ function registerIpc({
   ipcMain.handle('optimize:hint', (_e, tabId) => optimizeHints.hint(String(tabId)));
   ipcMain.handle('optimize:consent', (_e, tabId, answer) => (CONSENT.has(answer) ? optimizeHints.consent(String(tabId), answer) : optimizeHints.hint(String(tabId))));
   ipcMain.handle('optimize:allow', (_e, tabId, on) => optimizeHints.setAllowed(String(tabId), Boolean(on)));
-  ipcMain.handle('optimize:apply', (_e, tabId) => optimizeHints.applyReady(String(tabId)));
+  ipcMain.handle('optimize:apply', (_e, tabId, expected) => optimizeHints.applyReady(String(tabId), typeof expected === 'string' ? expected : null));
   ipcMain.handle('optimize:discard', (_e, tabId) => optimizeHints.discard(String(tabId)));
   ipcMain.handle('optimize:stop', (_e, tabId) => optimizeHints.stop(String(tabId)));
 

@@ -40,6 +40,9 @@ async function applyOffer({ offer, busy = () => [], gitBash = null, git = runGit
   if (!got.ok || got.stdout.trim() !== offer.newSha) { await drop(); return no('La mejora preparada no es la que se comprobó: no se aplica.'); }
   const again = await state();
   if (again.problem || again.moved) { await drop(); return no(again.problem || 'El proyecto ha cambiado mientras tanto: ClaudHome la vuelve a comprobar.', Boolean(again.moved)); }
+  // Justo antes de unirla, otra vez: Claude puede haber empezado a trabajar mientras tanto.
+  const nowWorking = busy();
+  if (nowWorking.length) { await drop(); return no(`Claude está trabajando en «${nowWorking[0]}»: espera a que termine para aplicar la mejora.`); }
   const merged = await git(['merge', '--ff-only', '--no-overwrite-ignore', '--quiet', offer.newSha], { cwd: offer.folder, timeout: 120000 });
   await drop();
   if (!merged.ok) {

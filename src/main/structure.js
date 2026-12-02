@@ -30,6 +30,8 @@ const KINDS = Object.keys(MIN_DROP);
 const NAMES = { repetidas: 'Líneas repetidas', archivos: 'Líneas de más en archivos largos', funciones: 'Líneas de más en funciones largas', anidadas: 'Líneas muy anidadas' };
 
 const BRACES = /\.(js|mjs|cjs|jsx|ts|tsx|c|h|cc|cpp|hpp|cs|java|kt|go|rs|php|swift|scala|dart|vue|svelte)$/i;
+// La cabecera de una función sin su llave (estilo con la llave en la línea siguiente).
+const SIG_LINE = /\bfunction\b|=>\s*$|\b(?:func|fn)\s+\w|^\s*(?:(?:public|private|protected|internal|static|async|override|virtual|final|export|default|get|set)\s+)*[A-Za-z_$][\w$<>,\s[\]]*\s*\([^;{]*\)\s*(?::\s*[\w<>[\],\s|.?]+)?\s*(?:throws\s+[\w.,\s]+)?$/;
 const FUNC_LINE = /\bfunction\b|=>\s*\{\s*$|\b(?:func|fn)\s+\w|^\s*(?:(?:public|private|protected|internal|static|async|override|virtual|final|export|default|get|set)\s+)*[A-Za-z_$][\w$<>,\s[\]]*\s*\([^;]*\)\s*(?::\s*[\w<>[\],\s|.?]+)?\s*(?:throws\s+[\w.,\s]+)?\{\s*$/;
 const CONTROL = /^\s*(?:\}\s*)?(?:if|for|while|switch|catch|else|do|try|with|return|new)\b/;
 const BORING = /^[\s{}()[\];,]*$/;
@@ -88,6 +90,7 @@ function longFunctions(file, text) {
   if (BRACES.test(file)) {
     const stack = [];
     let inComment = false;
+    let pending = false; // la línea anterior era la cabecera de una función y su llave va en la siguiente
     lines.forEach((raw, i) => {
       let line = raw;
       if (inComment) { const end = line.indexOf('*/'); if (end < 0) return; line = line.slice(end + 2); inComment = false; }
@@ -95,7 +98,9 @@ function longFunctions(file, text) {
       const open = line.indexOf('/*');
       if (open >= 0) { line = line.slice(0, open); inComment = true; }
       const code = bare(line);
-      const isFunc = FUNC_LINE.test(code) && !CONTROL.test(code);
+      const trimmed = code.trim();
+      const isFunc = (FUNC_LINE.test(code) && !CONTROL.test(code)) || (pending && trimmed.startsWith('{'));
+      if (trimmed) pending = !code.includes('{') && SIG_LINE.test(code) && !CONTROL.test(code);
       for (const ch of code) {
         if (ch === '{') stack.push({ start: i, func: isFunc });
         else if (ch === '}' && stack.length) {

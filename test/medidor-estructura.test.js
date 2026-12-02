@@ -31,6 +31,10 @@ test('archivos y funciones largas, contando solo las líneas propias de cada fun
   assert.deepEqual([m.archivos, m.largos], [100, 1]);
   assert.equal(longFunctions('a.js', fn('larga', LONG_FUNCTION + 20)), 20);
   assert.equal(longFunctions('a.js', fn('corta', LONG_FUNCTION)), 0);
+  // Con la llave en la línea siguiente cuenta igual (no basta moverla para «mejorar» la nota).
+  assert.equal(longFunctions('a.js', fn('larga', LONG_FUNCTION + 20).replace('() {\n', '()\n{\n')), 20);
+  assert.equal(longFunctions('a.cs', `public int Suma(int a, int b)\n{\n${'  x();\n'.repeat(LONG_FUNCTION + 7)}}`), 7);
+  assert.equal(longFunctions('a.js', `if (a)\n{\n${'  x();\n'.repeat(200)}}`), 0); // un if, tampoco así
   // Una «fábrica» que solo agrupa funciones cortas no es larga.
   const factory = `function crea() {\n${[1, 2, 3, 4].map((i) => fn(`f${i}`, 30)).join('\n')}\n  return {};\n}`;
   assert.equal(longFunctions('a.js', factory), 0);

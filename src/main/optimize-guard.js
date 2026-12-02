@@ -35,6 +35,9 @@ const USER_VARS = 'USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|PROGRAMDATA|HOMEDRI
 const COMMAND_RULES = [
   [/\b(?:curl|wget|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|Start-BitsTransfer|bitsadmin|certutil|ssh|scp|sftp|ftp|tftp|telnet|ncat|netcat|rsync)\b/i, 'usa la red'],
   [/\b(?:https?|ftp|ssh|git|file):\/\//i, 'usa la red'],
+  [/\b(?:nslookup|Resolve-DnsName|dig|host|ping|tracert|traceroute|pathping|Test-Connection|Test-NetConnection|nc|socat|ftp|ssh-keyscan)\b/i, 'usa la red'],
+  // Red desde un programa escrito en la propia orden (node -e, python -c…).
+  [/\b(?:require|import)\s*\(?\s*['"](?:node:)?(?:https?|http2|net|dns|tls|dgram|child_process|worker_threads)['"]|\bfetch\s*\(|\bWebSocket\b|\b(?:urllib|socket|requests|httpx|http\.client|smtplib|ftplib)\b/i, 'usa la red o lanza otros programas'],
   [new RegExp(`${GIT}(?:push|pull|fetch|clone|remote|submodule|ls-remote|send-email|request-pull|daemon)\\b`, 'i'), 'usa la red con git'],
   [new RegExp(`${GIT}config\\b[^|;&\\n]*--(?:global|system)\\b`, 'i'), 'cambia la configuración de git del equipo'],
   [/\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add|update|upgrade|up|publish|login|adduser|link|unlink|exec|dlx|x|create|init)\b/i, 'instala o publica paquetes'],
@@ -92,7 +95,10 @@ function commandProblem(command, { root, cwd = root } = {}) {
   // Rutas absolutas (de Windows, de Git Bash, Unix o de red) y relativas que suben con «..».
   const paths = [
     ...command.matchAll(/(?<![\w])[a-zA-Z]:[\\/][^\s"'|;&<>()]*/g),
-    ...command.matchAll(/(?<![\w.:/\\-])\/(?!dev\/null\b)[^\s"'|;&<>()]+/g),
+    // Unix y Git Bash, solo las que lo parecen de verdad (/c/…, /tmp, /home…): un «// comentario» o
+    // una expresión regular dentro del código de la orden no son rutas.
+    ...command.matchAll(/(?<![\w.:/\\-])\/(?:[a-zA-Z](?=[/\s"'|;&<>()]|$)|(?:tmp|home|etc|usr|var|mnt|proc|root|opt|bin|sbin|srv|boot|cygdrive|mingw64|dev(?!\/null\b))\b)[^\s"'|;&<>()]*/g),
+    ...command.matchAll(/(?<![\w:/])\/\/[\w.-]+\/[^\s"'|;&<>()]+/g), // //servidor/recurso
     ...command.matchAll(/(?<![\w:])\\\\[^\s"'|;&<>()]+/g),
     ...command.matchAll(/(?:^|[\s"'=(])((?:[^\s"'|;&<>()]*[\\/])?\.\.(?=[\\/\s"';|&)]|$)(?:[\\/][^\s"'|;&<>()]*)?)/g),
   ].map((m) => (m[1] !== undefined ? m[1] : m[0]));

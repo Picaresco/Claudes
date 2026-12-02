@@ -23,7 +23,23 @@ test('mediana, ruido y el número que da una medida', () => {
   assert.equal(stats([100, 102, 98, 101, 99]).noise, 0.01);
   assert.equal(stats([1, null, 3]).noise, Infinity); // alguna medida sin número: no vale
   assert.equal(stats([]).median, null);
-  assert.deepEqual([readNumber('calentando…\n123\n'), readNumber('12,5'), readNumber('{"valor": 7}'), readNumber('tardó 12 ms'), readNumber('')], [123, 12.5, 7, null, null]);
+  assert.deepEqual([readNumber('calentando…\n123\n'), readNumber('12,5'), readNumber('{"valor": 7}'), readNumber('{"valor": "8,5"}'), readNumber('tardó 12 ms'), readNumber('')], [123, 12.5, 7, 8.5, null, null]);
+  // Un «valor» vacío, nulo o cero no vale: daría una mejora del 100 %.
+  assert.deepEqual([readNumber('{"valor": null}'), readNumber('{"valor": ""}'), readNumber('{"valor": true}'), readNumber('0'), readNumber('-5'), readNumber('{"valor": 0}')], [null, null, null, null, null, null]);
+});
+
+test('una ganancia que solo sale por el orden de las medidas no vale', () => {
+  const m = manifest();
+  // Lo que encontró Codex: la medida alterna 100 y 80 según el turno, no según la versión.
+  const firsts = ['base', 'nueva', 'nueva', 'base', 'base', 'nueva'];
+  const fake = judge(m, side([[100, 80, 80, 100, 100, 80]], { firsts }), side([[80, 100, 100, 80, 80, 100]]));
+  assert.equal(fake.offer, false);
+  assert.match(fake.reason, /ruido|ninguna medida mejora/);
+  assert.ok(fake.rows[0].mitades.some((g) => g < 0)); // en una mitad gana y en la otra pierde
+  // Una de verdad gana en las dos mitades.
+  const real = judge(m, side([[100, 101, 99, 100, 100, 101]], { firsts }), side([[70, 71, 70, 69, 70, 70]]));
+  assert.equal(real.offer, true);
+  assert.ok(real.rows[0].mitades.every((g) => g > 0.25));
 });
 
 test('se ofrece solo si una medida gana de verdad y ninguna empeora', () => {
@@ -70,17 +86,20 @@ test('sin pruebas en verde en las dos, con menos pruebas o si la comprobación f
   assert.match(judge(m, side(slow, { tests: { ok: false } }), side(fast)).reason, /pruebas de partida no pasan/);
   assert.match(judge(m, side(slow), side(fast, { tests: { ok: false } })).reason, /no pasan con la mejora/);
   assert.match(judge(m, side(slow), side(fast, { tests: { ok: true, counts: { pass: 9, fail: 0 } } })).reason, /pasan menos pruebas/);
+  // Antes se sabía cuántas pasaban y con la mejora ya no: no se puede dar por bueno.
+  assert.match(judge(m, side(slow), side(fast, { tests: { ok: true, counts: null } })).reason, /no se puede saber cuántas pruebas pasan/);
   assert.equal(judge(m, side(slow, { tests: { ok: true, counts: null } }), side(fast, { tests: { ok: true, counts: null } })).offer, true);
   assert.match(judge(m, side(slow), side(fast, { check: { ok: false } })).reason, /funciona igual falla/);
   assert.match(judge(m, side(slow), side([[50, null, 50]])).reason, /no da un número/);
   assert.ok(MAX_NOISE === 0.05);
 });
 
-test('las medidas alternan el orden de las dos versiones y calientan antes', async () => {
+test('las medidas alternan en espejo, con tantas rondas empezando por una como por otra, y calientan antes', async () => {
   const calls = [];
   const run = async (command, { cwd }) => { calls.push(path.basename(cwd)); return { code: 0, out: cwd.endsWith('base') ? '100' : '60' }; };
-  const [b, n] = await measureBoth(manifest(), '/x/base', '/x/nueva', { run, rounds: 4 });
-  assert.deepEqual(calls, ['base', 'nueva', 'base', 'nueva', 'nueva', 'base', 'base', 'nueva', 'nueva', 'base']);
+  const [b, n, firsts] = await measureBoth(manifest(), '/x/base', '/x/nueva', { run, rounds: 3 });
+  assert.deepEqual(firsts, ['base', 'nueva', 'nueva', 'base']); // 3 se redondea a 4
+  assert.deepEqual(calls, ['base', 'nueva', 'base', 'nueva', 'nueva', 'base', 'nueva', 'base', 'base', 'nueva']);
   assert.deepEqual([b[0], n[0]], [[100, 100, 100, 100], [60, 60, 60, 60]]);
 });
 
@@ -139,4 +158,31 @@ test('de punta a punta: copias limpias con sus dependencias, pruebas, medidas y 
   });
   assert.equal(refused.offer, false);
   assert.match(refused.reason, /revisión no la da por buena: cambia lo que devuelve/);
+});
+
+test('las dependencias enlazadas al proyecto se rehacen hacia la copia; si enlazan fuera, no se sigue', { skip: process.platform !== 'win32' && 'uniones de Windows' }, async (t) => {
+  const root = fs.realpathSync.native(tempDir(t));
+  const project = path.join(root, 'proyecto');
+  const outside = path.join(root, 'fuera');
+  const git = (args, cwd) => runGit(args, { cwd, env: { GIT_ALLOW_PROTOCOL: 'file' } });
+  fs.mkdirSync(path.join(project, 'packages', 'util'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'packages', 'util', 'index.js'), 'module.exports = 1;\n');
+  fs.writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n');
+  fs.mkdirSync(path.join(project, 'node_modules', '@p'), { recursive: true });
+  fs.symlinkSync(path.join(project, 'packages', 'util'), path.join(project, 'node_modules', '@p', 'util'), 'junction'); // como un monorepo
+  await git(['init', '-q', '-b', 'main'], project);
+  await git(['add', '-A'], project);
+  await git(['-c', 'user.name=P', '-c', 'user.email=p@e.invalid', 'commit', '-q', '-m', 'x'], project);
+  const sha = (await git(['rev-parse', 'HEAD'], project)).stdout.trim();
+  const { cloneAt } = require('../src/main/optimize-verify');
+  const dest = path.join(root, 'copia');
+  assert.deepEqual(await cloneAt({ from: project, sha, dest, deps: project }), { ok: true, error: null });
+  const link = path.join(dest, 'node_modules', '@p', 'util');
+  assert.equal(fs.realpathSync.native(link).toLowerCase(), fs.realpathSync.native(path.join(dest, 'packages', 'util')).toLowerCase());
+  // Una dependencia que enlaza fuera del proyecto: no hay copia segura.
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(project, 'node_modules', 'global'), 'junction');
+  const bad = await cloneAt({ from: project, sha, dest: path.join(root, 'copia2'), deps: project });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /enlaza fuera del proyecto/);
 });

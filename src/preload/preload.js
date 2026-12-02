@@ -73,7 +73,7 @@ contextBridge.exposeInMainWorld('api', {
   optimizeHint: (tabId) => ipcRenderer.invoke('optimize:hint', String(tabId)),
   optimizeConsent: (tabId, answer) => ipcRenderer.invoke('optimize:consent', String(tabId), String(answer)),
   optimizeAllow: (tabId, on) => ipcRenderer.invoke('optimize:allow', String(tabId), Boolean(on)),
-  optimizeApply: (tabId) => ipcRenderer.invoke('optimize:apply', String(tabId)),
+  optimizeApply: (tabId, expected) => ipcRenderer.invoke('optimize:apply', String(tabId), String(expected || '')),
   optimizeDiscard: (tabId) => ipcRenderer.invoke('optimize:discard', String(tabId)),
   optimizeStop: (tabId) => ipcRenderer.invoke('optimize:stop', String(tabId)),
   onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, first })

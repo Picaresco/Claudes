@@ -57,7 +57,7 @@ test('lo que se le enseña a la interfaz de una oferta: sin rutas, guiones ni ma
     estructura: { nota: { antes: 90, despues: 90 }, rows: [{ medida: 'repetidas', nombre: 'Líneas repetidas', antes: 10, despues: 10, ganancia: 0 }], better: [], worse: [] },
     tests: { antes: { pass: 10, fail: 0 }, despues: { pass: 10, fail: 0 } }, review: { ok: true, who: 'Codex', reason: 'igual' } };
   const ui = offerForUi(offer);
-  assert.deepEqual(Object.keys(ui).sort(), ['at', 'estructura', 'reason', 'resumen', 'review', 'rows', 'tests', 'tipo']);
+  assert.deepEqual(Object.keys(ui).sort(), ['at', 'branch', 'estructura', 'id', 'reason', 'resumen', 'review', 'rows', 'tests', 'tipo']);
   assert.ok(!JSON.stringify(ui).includes('C:\\\\'));
   assert.deepEqual(ui.rows[0], { nombre: 'Sumar', operacion: 'sumar()', unidad: 'ms', mejor: 'menos', antes: 100, despues: 70, ganancia: 0.3 });
   assert.equal(offerForUi(null), null);
@@ -77,6 +77,8 @@ function setup(t, { answer = { recommend: true, reason: 'a.js repite código', h
   let clock = T0;
   let sha = 'a'.repeat(40);
   const s = { dir, data, tabs, sent, logs, asked, prepared, answer, applied };
+  s.branch = 'main';
+  s.hold = null; // una promesa: el proyecto tarda en contestar
   const offerFor = (project) => ({ offer: true, tipo: 'estructura', reason: '«Líneas repetidas» 40 % menos', resumen: 'Menos repetición.', folder: project.folder, taller: 'T', baseSha: project.sha, newSha: 'b'.repeat(40), branch: 'main', rows: [], estructura: null, tests: null, review: null, at: clock });
   s.preparer = {
     busy: false,
@@ -90,7 +92,7 @@ function setup(t, { answer = { recommend: true, reason: 'a.js repite código', h
   s.hints = createOptimizeHints({
     store, tabs, send: (ch, id, hint) => sent.push([ch, id, hint]), log: (x) => logs.push(x), now: () => clock,
     check: async (req) => { asked.push(req); return typeof s.answer === 'function' ? s.answer(req) : s.answer; },
-    preparer: s.preparer, project: async (folder) => ({ ok: true, folder, branch: 'main', sha }),
+    preparer: s.preparer, project: async (folder) => { if (s.hold) await s.hold; return { ok: true, folder, branch: s.branch, sha }; },
     apply: async () => (typeof s.applied === 'function' ? s.applied() : s.applied),
   });
   s.write = (name, lines) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), 'x\n'.repeat(lines)); };
@@ -246,4 +248,42 @@ test('con otra preparación en marcha en la app, se espera al siguiente aviso', 
   s.preparer.busy = false;
   await s.edits('a.js', 1);
   assert.equal(s.prepared.length, 1);
+});
+
+test('quitar el permiso mientras se mira el proyecto: no se prepara nada (no se gasta del plan)', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  let release;
+  s.hold = new Promise((r) => { release = r; });
+  s.hints.consent('t1', 'si');
+  s.hints.setAllowed('t1', false); // mientras project() no ha contestado
+  release();
+  await s.hints.settled();
+  assert.equal(s.prepared.filter(([k]) => k === 'prepare').length, 0);
+  assert.deepEqual([s.hints.hint('t1').ready, s.hints.hint('t1').allowed], [false, 'no']);
+});
+
+test('una propuesta de la 0.40 (sin hipótesis) se vuelve a preguntar, no se queda atascada', () => {
+  const old = rec({ edits: EDITS, ai: { at: T0, verdict: true, reason: 'antiguo', edits: 0 } });
+  assert.deepEqual([evaluate(old, T0).recommended, evaluate(old, T0).needsCheck], [false, true]);
+});
+
+test('«Aplicar» confirma la oferta que se ha visto, y una oferta no se lleva a otra rama', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  const seen = s.hints.hint('t1').offer;
+  assert.equal(seen.id, 'b'.repeat(40));
+  assert.match((await s.hints.applyReady('t1', 'f'.repeat(40))).reason, /ha cambiado mientras la mirabas/);
+  // El proyecto está ahora en otra rama y otro commit: no se vuelve a comprobar para esa rama.
+  s.branch = 'release';
+  s.move();
+  s.hints.refresh('t1');
+  await s.hints.settled();
+  assert.equal(s.prepared.filter(([k]) => k === 'reverify').length, 0);
+  assert.equal(s.hints.hint('t1').offer.branch, 'main');
+  assert.equal((await s.hints.applyReady('t1', seen.id)).ok, true);
 });

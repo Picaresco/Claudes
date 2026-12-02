@@ -113,7 +113,7 @@ test('si no gana, si no cambia nada o si la revisión no la da por buena, no se 
     const result = await s.prep.prepare({ key: 'k', project: p, hypothesis });
     assert.equal(result.offer, false, `${why}: ${result.reason}`);
     assert.match(result.reason, why);
-    assert.deepEqual(fs.readdirSync(s.root), []);
+    assert.deepEqual(fs.readdirSync(s.root).filter((d) => d !== 'registros'), []); // los registros de los pasos se guardan aparte
   }
 });
 
