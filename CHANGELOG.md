@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.41.1 — 2026-12-02
+- Arreglado: «Optimiza» no podía preparar mejoras en proyectos de Electron (como el propio ClaudHome). Al copiar sus dependencias fallaba con «Invalid package» y la preparación se descartaba a los pocos segundos, sin tocar tu proyecto.
+
 ## 0.41.0 — 2026-12-02
 - «Optimiza» solo aparece cuando hay una mejora ya hecha, probada y medida, y te dice lo ganado. Antes salía cuando el código parecía mejorable y era Claude, en tu pestaña, quien lo intentaba, ganara algo o no.
 - Cuenta tanto la velocidad como la estructura del código: un medidor de ClaudHome mira las líneas repetidas, los archivos y funciones demasiado largos y el anidamiento profundo, con una nota de 0 a 100. Una mejora puede ser más rápida o más clara de leer, para ti o para cualquier agente, sin empeorar de forma apreciable nada de lo que se mide (pruebas, velocidad y estructura).

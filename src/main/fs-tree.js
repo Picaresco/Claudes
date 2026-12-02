@@ -4,8 +4,14 @@
 // Node normal sí los borra, así que las pruebas no lo veían). Lo destapó la prueba real de
 // «Optimiza» (2026-12-02): las copias de los proyectos, con sus dependencias, se quedaban en el
 // disco. Si falla así, se quita la marca de solo lectura (sin seguir enlaces ni uniones) y se repite.
-const fs = require('fs');
+//
+// `disk`: el fs sin el soporte de .asar de Electron, para las copias de los proyectos. Dentro de la
+// app, el fs normal trata los .asar como carpetas (los de node_modules/electron en un proyecto de
+// Electron) y copiar o borrar falla con «Invalid package»; pasó en la 0.41.0 ya publicada, con
+// ClaudHome como proyecto. Fuera de Electron (las pruebas), es el fs normal.
 const path = require('path');
+const disk = (() => { try { return require('original-fs'); } catch { return require('fs'); } })();
+const fs = disk;
 
 function writable(dir) {
   let entries;
@@ -31,4 +37,4 @@ function removeTree(dir) {
   }
 }
 
-module.exports = { removeTree };
+module.exports = { removeTree, disk };

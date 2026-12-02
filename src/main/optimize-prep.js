@@ -10,7 +10,7 @@
 // Claude Code va con -p, sin MCP ni ajustes del usuario o del proyecto, y con la guardia
 // (optimize-guard.js) como único permiso. Solo una preparación a la vez en toda la app.
 const crypto = require('crypto');
-const fs = require('fs');
+const { disk: fs } = require('./fs-tree'); // sin el soporte de .asar de Electron (fs-tree.js)
 const path = require('path');
 const { runGit } = require('./git');
 const { spawn } = require('child_process');

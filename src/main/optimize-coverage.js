@@ -10,7 +10,7 @@
 // Solo JavaScript que Node ejecuta tal cual (.js, .mjs, .cjs). Un archivo cargado transformado
 // (Jest, Babel, TypeScript: con mapa de fuentes o con otro largo) queda sin medir, como los de otros
 // lenguajes. Si ninguna prueba ha cargado con Node ningún archivo del proyecto, no se sabe nada.
-const fs = require('fs');
+const { disk: fs } = require('./fs-tree'); // sin el soporte de .asar de Electron (fs-tree.js)
 const path = require('path');
 const { fileURLToPath } = require('url');
 const { significant } = require('./structure');

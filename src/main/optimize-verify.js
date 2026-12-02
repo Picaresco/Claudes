@@ -3,7 +3,7 @@
 // sus propias dependencias; pasa las mismas pruebas y la comprobación funcional en las dos; mide
 // alternando una y otra varias rondas, y solo la ofrece si gana de verdad sin empeorar nada
 // (judge). Las órdenes son las del manifiesto (optimize-guard.js), fijado antes de la mejora.
-const fs = require('fs');
+const { disk: fs } = require('./fs-tree'); // sin el soporte de .asar de Electron (fs-tree.js)
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { runGit } = require('./git');
