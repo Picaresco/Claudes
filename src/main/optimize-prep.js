@@ -31,6 +31,7 @@ const MAX_MEASURE_BYTES = 200 * 1024;
 const MAX_DIFF = 150000;
 const STATE = 'estado.json';
 const WHO = ['user.name=ClaudHome', 'user.email=claudhome@localhost'];
+const BRANCH = 'claudhome-mejora'; // la rama del taller con la mejora comprobada
 
 // Carpeta de trabajo de un proyecto dentro de la de las mejoras.
 const keyDir = (root, folder) => path.join(root, crypto.createHash('sha1').update(path.resolve(folder).toLowerCase()).digest('hex').slice(0, 10));
@@ -260,6 +261,9 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
         review: ({ diff, cwd }) => review({ diff, cwd, signal }),
       });
       if (!verdict.offer) return end({ ...verdict, offer: false });
+      // La mejora, con nombre en el taller: de ahí la trae «Aplicar» (optimize-apply.js).
+      const named = await git(['branch', '-f', BRANCH, newSha], { cwd: real });
+      if (!named.ok) return end({ offer: false, reason: 'no se ha podido guardar la mejora en el taller' });
       const offer = {
         offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
         manifest, files, baseSha: project.sha, newSha, branch: project.branch, folder: project.folder, taller: real,
@@ -272,6 +276,62 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       return end({ offer: false, reason: `error (${err.message})` });
     } finally {
       guard.close(id);
+      current = null;
+    }
+  }
+
+  // El proyecto ha avanzado desde que se preparó la mejora: se vuelve a comprobar sobre su último
+  // commit sin pedir otra mejora al modelo. En un taller nuevo se ponen encima los commits de la
+  // mejora (cherry-pick) y se repite la comprobación completa con el mismo manifiesto (también la
+  // revisión). → la oferta nueva, o { offer: false, reason } (y no queda nada).
+  async function reverify({ key, project, offer: old }) {
+    if (current) return { offer: false, reason: 'ya hay otra preparación en marcha', busy: true };
+    const controller = new AbortController();
+    const { signal } = controller;
+    current = { key, controller, runners: new Set() };
+    const work = keyDir(root(), project.folder);
+    const fresh = path.join(work, 'taller-nuevo');
+    const fail = (reason) => {
+      try { fs.rmSync(work, { recursive: true, force: true }); } catch { /* se limpia al arrancar */ }
+      log(`Optimiza: la mejora de «${project.name}» no se mantiene sobre los últimos cambios (${reason})`);
+      return { offer: false, reason };
+    };
+    try {
+      fs.rmSync(fresh, { recursive: true, force: true });
+      const copy = await cloneAt({ from: project.folder, sha: project.sha, dest: fresh, deps: project.folder, git });
+      if (!copy.ok) return fail(copy.error);
+      const real = fs.realpathSync.native(fresh);
+      for (const option of WHO) await git(['config', ...option.split('=')], { cwd: real });
+      const fetched = await git(['fetch', '--quiet', '--no-tags', old.taller, `refs/heads/${BRANCH}:refs/heads/${BRANCH}-antes`], { cwd: real, env: { GIT_ALLOW_PROTOCOL: 'file' }, timeout: 120000 });
+      if (!fetched.ok) return fail('no se ha podido traer la mejora');
+      const picked = await git(['cherry-pick', `${old.baseSha}..${old.newSha}`], { cwd: real, timeout: 120000 });
+      if (!picked.ok) {
+        await git(['cherry-pick', '--abort'], { cwd: real });
+        return fail('ya no encaja con los últimos cambios');
+      }
+      const newSha = (await git(['rev-parse', 'HEAD'], { cwd: real })).stdout.trim();
+      if (signal.aborted) return fail('parada');
+      const verdict = await verify({
+        manifest: old.manifest, files: old.files, base: { from: project.folder, sha: project.sha }, nueva: { from: real, sha: newSha },
+        work, deps: project.folder, bash, env: env(), signal, log, git,
+        review: ({ diff, cwd }) => review({ diff, cwd, signal }),
+      });
+      if (!verdict.offer) return fail(verdict.reason);
+      if (!(await git(['branch', '-f', BRANCH, newSha], { cwd: real })).ok) return fail('no se ha podido guardar la mejora');
+      // El taller nuevo sustituye al anterior.
+      const taller = path.join(work, 'taller');
+      fs.rmSync(taller, { recursive: true, force: true });
+      fs.renameSync(fresh, taller);
+      const offer = {
+        ...old, offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
+        baseSha: project.sha, newSha, branch: project.branch, taller: fs.realpathSync.native(taller), at: Date.now(),
+      };
+      fs.writeFileSync(path.join(work, STATE), JSON.stringify({ phase: 'lista', key, project, offer, at: Date.now() }, null, 2));
+      log(`Optimiza: la mejora de «${project.name}» se ha vuelto a comprobar sobre los últimos cambios (${verdict.reason})`);
+      return offer;
+    } catch (err) {
+      return fail(`error (${err.message})`);
+    } finally {
       current = null;
     }
   }
@@ -308,7 +368,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
   }
 
   const running = () => (current ? current.key : null);
-  return { prepare, stop, restore, forget, running };
+  return { prepare, reverify, stop, restore, forget, running };
 }
 
-module.exports = { createPreparer, stepArgs, promptA, promptB, reviewPrompt, measureFiles, keyDir };
+module.exports = { createPreparer, stepArgs, promptA, promptB, reviewPrompt, measureFiles, keyDir, BRANCH };
