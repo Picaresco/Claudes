@@ -13,12 +13,15 @@ export const setLimitsSnap = (value) => { limitsSnap = value; };
 
 export const tokensBreakdown = (t) => `entrada ${nf.format(t.input)} · salida ${nf.format(t.output)} · caché escrita ${nf.format(t.cacheWrite)} · caché leída ${nf.format(t.cacheRead)}`;
 
+// El día de una fecha, y el de hoy movido unos días, para comparar; y la hora, «18:40».
+const day = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+const shifted = (days) => { const x = new Date(); x.setDate(x.getDate() + days); return day(x); };
+const hourOf = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+
 // «hoy a las 18:40», «mañana a las 01:10», «el lunes 24 a las 09:00»…
 function whenText(ms) {
   const d = new Date(ms);
-  const day = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  const shifted = (days) => { const x = new Date(); x.setDate(x.getDate() + days); return day(x); };
-  const hm = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const hm = hourOf(d);
   if (day(d) === shifted(0)) return `hoy a las ${hm}`;
   if (day(d) === shifted(1)) return `mañana a las ${hm}`;
   if (day(d) === shifted(-1)) return `ayer a las ${hm}`;
@@ -28,9 +31,7 @@ function whenText(ms) {
 // «hoy 18:40», «mañana 01:10», «vie 27 21:00»: lo mismo, abreviado.
 function whenShort(ms) {
   const d = new Date(ms);
-  const day = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  const shifted = (days) => { const x = new Date(); x.setDate(x.getDate() + days); return day(x); };
-  const hm = d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const hm = hourOf(d);
   if (day(d) === shifted(0)) return `hoy ${hm}`;
   if (day(d) === shifted(1)) return `mañana ${hm}`;
   if (day(d) === shifted(-1)) return `ayer ${hm}`;

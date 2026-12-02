@@ -9,7 +9,7 @@ const { isTestCommand } = require('./testcommands');
 
 // ── Textos ───────────────────────────────────────────────────────
 
-const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+const { oneLine } = require('./text');
 // Lo que escribe Claude (o Haiku), sin las marcas de Markdown: código entre acentos graves,
 // negritas, títulos y citas. Lo demás se queda (test_activity.js, C#, 2 * 3).
 const plain = (text) => oneLine(String(text || '')

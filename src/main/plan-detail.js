@@ -26,6 +26,7 @@ const { EDIT_TOOLS } = require('./growth');
 const { redact } = require('./redact');
 const { maskSecrets } = require('./secrets');
 const { shortName } = require('./narrator-steps');
+const { oneLine, cutLine } = require('./text');
 const { changes, same } = require('./plan-files');
 
 const MAX_FIELD = 400; // caracteres de cada texto de Claude
@@ -42,11 +43,7 @@ const PLAN_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite']);
 const CAPTURE = /__capturar_pantalla$/;
 const STATUS = { pending: 'todo', in_progress: 'work', completed: 'done' };
 
-const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
-const cut = (text, max = MAX_FIELD) => {
-  const one = oneLine(text);
-  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
-};
+const cut = (text, max = MAX_FIELD) => cutLine(text, max);
 const remember = (map, key, value, max) => {
   map.delete(key);
   map.set(key, value);
