@@ -28,7 +28,7 @@ test('las señales gratuitas: muchos cambios, archivos grandes o hace tiempo, ex
   assert.match(signals(rec({ edits: OLD_EDITS }), T0 + OLD_DAYS * DAY)[0], /hace 30 días que ClaudHome lo sigue y lleva 40 cambios/);
 });
 
-test('solo se recomienda con el visto bueno de Haiku; si no se le puede preguntar, valen las señales', () => {
+test('solo se recomienda con el visto bueno de Haiku; si no se le puede preguntar, tampoco', () => {
   const ready = rec({ edits: EDITS });
   // Señales sin Haiku todavía: no se recomienda, se le pregunta.
   assert.deepEqual([evaluate(ready, T0).recommended, evaluate(ready, T0).needsCheck], [false, true]);
@@ -45,10 +45,11 @@ test('solo se recomienda con el visto bueno de Haiku; si no se le puede pregunta
   assert.equal(evaluate(no, T0 + RECHECK_DAYS * DAY).needsCheck, false); // pasan los días, pero sin cambios
   assert.equal(evaluate({ ...no, edits: EDITS + RECHECK_EDITS }, T0 + 2 * DAY).needsCheck, false); // cambios, pero pronto
   assert.equal(evaluate({ ...no, edits: EDITS + RECHECK_EDITS }, T0 + RECHECK_DAYS * DAY).needsCheck, true);
-  // No se le pudo preguntar: valen las señales y se reintenta al día siguiente.
+  // No se le pudo preguntar: las señales solas no bastan; se reintenta al día siguiente.
   const failed = rec({ edits: EDITS, ai: yes({ verdict: null, reason: '' }) });
-  assert.deepEqual([evaluate(failed, T0).recommended, evaluate(failed, T0).needsCheck], [true, false]);
+  assert.deepEqual([evaluate(failed, T0).recommended, evaluate(failed, T0).needsCheck], [false, false]);
   assert.equal(evaluate(failed, T0 + DAY).needsCheck, true);
+  assert.equal(evaluate(failed, T0 + DAY).recommended, false);
   // Una respuesta de antes de la última optimización no vale para esta ronda.
   assert.equal(evaluate(rec({ edits: EDITS, last: T0 + 10, ai: yes() }), T0 + 20).needsCheck, true);
   // «Ahora no»: ni recomendado ni se pregunta, hasta que pase.
@@ -123,12 +124,13 @@ test('si Haiku dice que no, no se molesta y se espera a más cambios', async (t)
   assert.equal(s.hints.hint('t1').reasons[0], 'a.js ha crecido con código repetido');
 });
 
-test('si no se puede preguntar a Haiku, valen las señales y se reintenta al día siguiente', async (t) => {
+test('si no se puede preguntar a Haiku, no se recomienda ni se avisa, y se reintenta al día siguiente', async (t) => {
   const s = setup(t, () => { throw new Error('sin conexión'); });
   s.write('a.js', 10);
   await s.edits('a.js', EDITS);
-  assert.equal(s.hints.hint('t1').recommended, true);
-  assert.match(s.hints.hint('t1').reasons[0], /150 cambios/);
+  assert.equal(s.asked.length, 1);
+  assert.equal(s.hints.hint('t1').recommended, false);
+  assert.ok(s.sent.every(([, , h]) => !h.recommended && !h.first));
   s.answer = { error: 'no se encuentra claude' };
   await s.edits('a.js', 1);
   assert.equal(s.asked.length, 1); // el mismo día, no

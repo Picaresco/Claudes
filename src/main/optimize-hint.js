@@ -9,8 +9,8 @@
 // 2. La segunda mirada de Haiku (optimize-check.js), solo cuando alguna señal pasa su umbral:
 //    lee los archivos que más han cambiado y dice si de verdad conviene, y por qué. Una vez por
 //    ronda (entre optimizaciones); si dice que no, no se le vuelve a preguntar hasta pasados
-//    RECHECK_DAYS días y RECHECK_EDITS cambios más. Si no se le puede preguntar, valen las
-//    señales y se vuelve a intentar al día siguiente.
+//    RECHECK_DAYS días y RECHECK_EDITS cambios más. Si no se le puede preguntar, no se
+//    recomienda nada y se vuelve a intentar al día siguiente.
 //
 // Solo con su visto bueno se recomienda: el botón «Optimiza» aparece y se avisa una vez. Nunca
 // se lanza solo: lo pulsa el usuario. Al empezar una optimización se pone todo a cero (y lo
@@ -68,8 +68,9 @@ function evaluate(rec, now = Date.now()) {
     const again = now - ai.at >= RECHECK_DAYS * DAY && rec.edits >= (ai.edits || 0) + RECHECK_EDITS;
     return { ...base, needsCheck: again && !snoozed };
   }
-  // No se le pudo preguntar: valen las señales, y se vuelve a intentar al día siguiente.
-  return { ...base, recommended: !snoozed, reasons: sig, needsCheck: !snoozed && now - ai.at >= DAY };
+  // No se le pudo preguntar: sin su visto bueno no se recomienda (las señales solas no bastan);
+  // se vuelve a intentar al día siguiente.
+  return { ...base, needsCheck: !snoozed && now - ai.at >= DAY };
 }
 
 // store: store.js · tabs: tabs.js · send(canal, …): a la interfaz · check({ folder, files,
