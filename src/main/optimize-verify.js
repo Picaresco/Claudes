@@ -1,0 +1,265 @@
+// La comprobación de una mejora preparada en segundo plano («Optimiza»): ClaudHome no se fía del
+// informe del modelo. Hace dos copias limpias, la versión de partida y la mejorada, cada una con
+// sus propias dependencias; pasa las mismas pruebas y la comprobación funcional en las dos; mide
+// alternando una y otra varias rondas, y solo la ofrece si gana de verdad sin empeorar nada
+// (judge). Las órdenes son las del manifiesto (optimize-guard.js), fijado antes de la mejora.
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+const { runGit } = require('./git');
+const { testCounts } = require('./hooks');
+const { commandProblem, MEASURE_DIR } = require('./optimize-guard');
+const { measureRepo, compareStructure } = require('./structure');
+
+const ROUNDS = 5; // rondas de medida (cada una, las dos versiones, alternando el orden)
+const MAX_NOISE = 0.05; // ruido máximo de una medida (desviación absoluta mediana / mediana)
+const MIN_GAIN = 0.10; // ganancia mínima de alguna medida…
+const NOISE_TIMES = 3; // … y que supere este múltiplo del ruido
+const WORSE_MIN = 0.03; // ninguna medida puede empeorar más que esto…
+const WORSE_TIMES = 2; // … o que este múltiplo del ruido, lo que sea mayor
+const TEST_MS = 10 * 60 * 1000;
+const MEASURE_MS = 2 * 60 * 1000;
+const CLONE_MS = 3 * 60 * 1000;
+const KEEP_OUTPUT = 200 * 1024; // de la salida de una orden se guarda el final
+const DEP_DIRS = ['node_modules']; // dependencias que no están en git y se copian a cada copia
+const MAX_DEPS = 3 * 1024 * 1024 * 1024;
+const TASKKILL = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+// Mediana y ruido relativo (desviación absoluta mediana entre la mediana) de unas medidas.
+function stats(values) {
+  const xs = values.filter((x) => Number.isFinite(x));
+  if (!xs.length || xs.length !== values.length) return { median: null, noise: Infinity };
+  const med = median(xs);
+  const mad = median(xs.map((x) => Math.abs(x - med)));
+  if (med === 0) return { median: 0, noise: mad === 0 ? 0 : Infinity };
+  return { median: med, noise: mad / Math.abs(med) };
+}
+
+// El número que da una orden de medida: la última línea con algo, un número («123», «12.5»,
+// «12,5») o un JSON con «valor». null si no lo hay.
+function readNumber(stdout) {
+  const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const last = lines[lines.length - 1];
+  if (!last) return null;
+  if (last.startsWith('{')) {
+    try { const v = Number(JSON.parse(last).valor); return Number.isFinite(v) ? v : null; } catch { return null; }
+  }
+  const m = /^-?\d+(?:[.,]\d+)?$/.exec(last);
+  return m ? Number(m[0].replace(',', '.')) : null;
+}
+
+// ¿Se ofrece? base y nueva: { tests: { ok, counts }, check: { ok }, values: [[…] por medida] }.
+// structure: compareStructure de structure.js (o null). Basta una ganancia clara de rendimiento
+// o de estructura, siempre que nada empeore. Devuelve { offer, reason, rows, estructura }: rows,
+// una por medida de rendimiento, con antes, después, ganancia (positiva = mejor, en tanto por
+// uno) y ruido.
+function judge(manifest, base, nueva, structure = null) {
+  const rows = manifest.medidas.map((m, i) => {
+    const a = stats((base.values || [])[i] || []);
+    const b = stats((nueva.values || [])[i] || []);
+    const valid = a.median !== null && b.median !== null && a.median !== 0;
+    const change = valid ? (b.median - a.median) / Math.abs(a.median) : null;
+    return {
+      nombre: m.nombre, operacion: m.operacion, unidad: m.unidad, mejor: m.mejor,
+      antes: a.median, despues: b.median, ganancia: change === null ? null : (m.mejor === 'mas' ? change : -change), ruido: Math.max(a.noise, b.noise),
+    };
+  });
+  const no = (reason) => ({ offer: false, reason, rows, estructura: structure });
+  if (!base.tests || !base.tests.ok) return no('las pruebas de partida no pasan');
+  if (!nueva.tests || !nueva.tests.ok) return no('las pruebas no pasan con la mejora');
+  const before = base.tests.counts;
+  const after = nueva.tests.counts;
+  if (before && after && Number.isFinite(before.pass) && Number.isFinite(after.pass) && after.pass < before.pass) return no('con la mejora pasan menos pruebas');
+  if (!base.check || !base.check.ok || !nueva.check || !nueva.check.ok) return no('la comprobación de que funciona igual falla');
+  const missing = rows.find((r) => r.ganancia === null);
+  if (missing) return no(`«${missing.nombre}» no da un número válido`);
+  const noisy = rows.find((r) => !(r.ruido <= MAX_NOISE));
+  if (noisy) return no(`demasiado ruido al medir «${noisy.nombre}»`);
+  const worse = rows.find((r) => r.ganancia < -Math.max(WORSE_MIN, WORSE_TIMES * r.ruido));
+  if (worse) return no(`empeora «${worse.nombre}»`);
+  if (structure && structure.worse.length) return no(`empeora la estructura: «${structure.worse[0].nombre}»`);
+  const better = rows.filter((r) => r.ganancia >= MIN_GAIN && r.ganancia > NOISE_TIMES * r.ruido);
+  const tidier = structure ? structure.better : [];
+  if (!better.length && !tidier.length) return no('ninguna medida mejora lo bastante');
+  const said = [
+    ...better.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % mejor`),
+    ...tidier.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % menos`),
+  ];
+  return { offer: true, reason: said.join(', '), rows, estructura: structure };
+}
+
+// Mata un proceso con sus hijos (las pruebas lanzan otros).
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32') execFile(TASKKILL, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+  else child.kill('SIGKILL');
+}
+
+// Ejecuta una orden del manifiesto con Git Bash, en `cwd`, tras pasarla por la guardia.
+// → { code, out, ms, timedOut, problem }
+function runCommand(command, { cwd, bash, env, timeout = TEST_MS, signal = null }) {
+  const problem = commandProblem(command, { root: cwd });
+  if (problem) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, problem });
+  if (!bash) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, problem: 'no hay Git Bash' });
+  return new Promise((resolve) => {
+    const started = process.hrtime.bigint();
+    let out = '';
+    let timedOut = false;
+    let settled = false;
+    const child = spawn(bash, ['-c', command], { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const keep = (d) => { out += d; if (out.length > KEEP_OUTPUT * 2) out = out.slice(-KEEP_OUTPUT); };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const stop = () => { killTree(child); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
+    if (signal) signal.addEventListener('abort', stop, { once: true });
+    const done = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', stop);
+      resolve({ code, out: out.slice(-KEEP_OUTPUT), ms: Number(process.hrtime.bigint() - started) / 1e6, timedOut, problem: null });
+    };
+    child.on('error', () => done(null));
+    child.on('close', (code) => done(timedOut ? null : code));
+  });
+}
+
+// Lo que ocupan las dependencias del proyecto que hay que copiar (bytes), o Infinity si pasa del máximo.
+async function depsSize(project, max = MAX_DEPS) {
+  let total = 0;
+  const walk = async (dir) => {
+    let entries;
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (total > max) return;
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) await walk(full);
+      else if (e.isFile()) { try { total += (await fs.promises.stat(full)).size; } catch { /* ya no está */ } }
+    }
+  };
+  for (const name of DEP_DIRS) await walk(path.join(project, name));
+  return total > max ? Infinity : total;
+}
+
+// Una copia limpia de `from` en el commit `sha`, con las dependencias de `deps` copiadas (no
+// enlazadas) y los guiones de medida (files: { nombre: contenido }) en MEASURE_DIR, fuera de git.
+// → { ok, error }
+async function cloneAt({ from, sha, dest, deps = null, files = {}, git = runGit }) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const clone = await git(['clone', '--no-hardlinks', '--quiet', '--no-checkout', from, dest], { env: { GIT_ALLOW_PROTOCOL: 'file' }, timeout: CLONE_MS });
+  if (!clone.ok) return { ok: false, error: `no se ha podido copiar (${clone.stderr.trim().slice(0, 200)})` };
+  const checkout = await git(['checkout', '--quiet', '--detach', sha], { cwd: dest, timeout: CLONE_MS });
+  if (!checkout.ok) return { ok: false, error: `no se ha podido sacar ${sha.slice(0, 8)} (${checkout.stderr.trim().slice(0, 200)})` };
+  const head = await git(['rev-parse', 'HEAD'], { cwd: dest });
+  if (!head.ok || head.stdout.trim() !== sha) return { ok: false, error: 'la copia no está en el commit esperado' };
+  // Lo que no va en git no se confirma por error (si el proyecto no lo ignora ya).
+  const exclude = path.join(dest, '.git', 'info', 'exclude');
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  fs.appendFileSync(exclude, `\n${[MEASURE_DIR, ...DEP_DIRS].map((d) => `/${d}/`).join('\n')}\n`);
+  if (deps) {
+    for (const name of DEP_DIRS) {
+      const src = path.join(deps, name);
+      if (!fs.existsSync(src)) continue;
+      await fs.promises.cp(src, path.join(dest, name), { recursive: true, verbatimSymlinks: true, force: true });
+    }
+  }
+  for (const [name, content] of Object.entries(files)) {
+    const target = path.join(dest, MEASURE_DIR, name);
+    if (!target.startsWith(path.join(dest, MEASURE_DIR) + path.sep)) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
+  return { ok: true, error: null };
+}
+
+// Pruebas y comprobación funcional en una copia: { tests: { ok, counts }, check: { ok } }.
+async function testCopy(manifest, dir, opts) {
+  const tests = await (opts.run || runCommand)(manifest.pruebas, { ...opts, cwd: dir, timeout: TEST_MS });
+  const result = { tests: { ok: tests.code === 0, counts: testCounts(tests.out), problem: tests.problem, timedOut: tests.timedOut } };
+  if (manifest.comprobacion === manifest.pruebas) result.check = { ok: result.tests.ok };
+  else {
+    const check = await (opts.run || runCommand)(manifest.comprobacion, { ...opts, cwd: dir, timeout: TEST_MS });
+    result.check = { ok: check.code === 0, problem: check.problem };
+  }
+  return result;
+}
+
+// Las medidas, alternando: una vez cada versión para calentar (no cuenta) y después ROUNDS rondas,
+// unas empezando por la de partida y otras por la mejorada. → [valoresBase, valoresNueva]
+async function measureBoth(manifest, baseDir, newDir, opts) {
+  const run = opts.run || runCommand;
+  const rounds = opts.rounds || ROUNDS;
+  const base = manifest.medidas.map(() => []);
+  const nueva = manifest.medidas.map(() => []);
+  const once = async (m, dir) => {
+    const r = await run(m.orden, { ...opts, cwd: dir, timeout: MEASURE_MS });
+    return r.code === 0 ? readNumber(r.out) : null;
+  };
+  for (const m of manifest.medidas) { await once(m, baseDir); await once(m, newDir); } // calentar
+  for (let round = 0; round < rounds; round += 1) {
+    if (opts.signal && opts.signal.aborted) break;
+    const order = round % 2 ? [[newDir, nueva], [baseDir, base]] : [[baseDir, base], [newDir, nueva]];
+    for (const [i, m] of manifest.medidas.entries()) {
+      for (const [dir, into] of order) into[i].push(await once(m, dir));
+    }
+  }
+  return [base, nueva];
+}
+
+// La comprobación completa. base y nueva: { from (repositorio del que copiar), sha }. work: carpeta
+// donde hacer las copias (se borran al acabar). deps: carpeta del proyecto con sus dependencias.
+// review({ diff, baseSha, newSha }) → { ok, reason } (revisión independiente del cambio).
+// → { offer, reason, rows, tests: { antes, despues }, review }
+async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env, signal = null, log = () => {}, review = null, git = runGit, run = null, rounds = ROUNDS }) {
+  const vbase = path.join(work, 'vbase');
+  const vnueva = path.join(work, 'vnueva');
+  const no = (reason, extra = {}) => ({ offer: false, reason, rows: [], tests: null, review: null, ...extra });
+  try {
+    for (const dir of [vbase, vnueva]) fs.rmSync(dir, { recursive: true, force: true });
+    for (const [spec, dest] of [[base, vbase], [nueva, vnueva]]) {
+      const copy = await cloneAt({ from: spec.from, sha: spec.sha, dest, deps, files, git });
+      if (!copy.ok) return no(copy.error);
+      if (signal && signal.aborted) return no('parada');
+    }
+    // La estructura, en las dos copias tal cual salen de git (sin dependencias ni guiones).
+    const [sb, sn] = [await measureRepo(vbase, { git }), await measureRepo(vnueva, { git })];
+    const structure = sb.error || sn.error ? null : compareStructure(sb, sn);
+    const opts = { bash, env, signal, run };
+    const b = await testCopy(manifest, vbase, opts);
+    if (signal && signal.aborted) return no('parada');
+    const n = await testCopy(manifest, vnueva, opts);
+    if (signal && signal.aborted) return no('parada');
+    let values = [[], []];
+    if (b.tests.ok && n.tests.ok && b.check.ok && n.check.ok && manifest.medidas.length) values = await measureBoth(manifest, vbase, vnueva, { ...opts, rounds });
+    if (signal && signal.aborted) return no('parada');
+    const verdict = judge(manifest, { ...b, values: values[0] }, { ...n, values: values[1] }, structure);
+    const tests = { antes: b.tests.counts, despues: n.tests.counts };
+    if (!verdict.offer) return { ...verdict, tests, review: null };
+    let opinion = null;
+    if (review) {
+      const diff = await git(['diff', '--no-color', '--no-ext-diff', `${base.sha}..${nueva.sha}`], { cwd: vnueva, maxBuffer: 32 * 1024 * 1024 });
+      if (!diff.ok) return { ...verdict, offer: false, reason: 'no se ha podido sacar el cambio para revisarlo', tests, review: null };
+      opinion = await review({ diff: diff.stdout, baseSha: base.sha, newSha: nueva.sha });
+      if (!opinion || !opinion.ok) return { ...verdict, offer: false, reason: `la revisión no la da por buena${opinion && opinion.reason ? `: ${opinion.reason}` : ''}`, tests, review: opinion };
+    }
+    log(`Optimiza: comprobada (${verdict.reason})`);
+    return { ...verdict, tests, review: opinion };
+  } finally {
+    for (const dir of [vbase, vnueva]) {
+      try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch { /* en uso: se limpia al arrancar */ }
+    }
+  }
+}
+
+module.exports = {
+  ROUNDS, MAX_NOISE, MIN_GAIN, DEP_DIRS, MAX_DEPS,
+  stats, readNumber, judge, runCommand, depsSize, cloneAt, testCopy, measureBoth, verify, killTree,
+};
