@@ -95,7 +95,7 @@ export function onHook(tabId, ev) {
   if (!view || !view.started || !ev) return;
   if (ev.background && !view.keepAwake) {
     view.keepAwake = true; // ha dejado algo en marcha: esta sesión no se duerme
-    api.log(`«${view.tab.name}» deja ${ev.toolName} en marcha: no se dormirá`);
+    api.log(`«${view.tab.name}» deja ${ev.toolName || 'una tarea en segundo plano'} en marcha: no se dormirá`);
   }
   if (seen(view, ev)) save(); // la conversación de la pestaña ha cambiado (una nueva, /clear)
   if (view.closing) {

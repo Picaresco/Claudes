@@ -256,6 +256,15 @@ function leavesRunning(tool, input) {
   if (LONG_LIVED_TOOLS.has(tool)) return true;
   return Boolean(input && typeof input === 'object' && input.run_in_background);
 }
+// Y lo que Claude Code pasa solo a segundo plano: una orden que llega a su límite de tiempo sigue
+// trabajando (su respuesta trae `backgroundTaskId`), y al pararse, `background_tasks` dice lo que
+// sigue en marcha. Visto el 2026-12-03: «Juego-Edificio» se durmió con un ajuste de 10 minutos
+// pasado así a segundo plano, y al cerrarse la sesión se perdió.
+function leftInBackground(eventName, payload) {
+  const response = payload.tool_response;
+  if (eventName === 'PostToolUse' && response && typeof response === 'object' && typeof response.backgroundTaskId === 'string' && response.backgroundTaskId) return true;
+  return eventName === 'Stop' && Array.isArray(payload.background_tasks) && payload.background_tasks.length > 0;
+}
 
 // Lo que Claude le pide a Codex. Si tarda más de 2 minutos, pasa a segundo plano: Claude Code contesta
 // con el número de su tarea, y la respuesta de verdad llega después, en otro mensaje (turns.js).
@@ -483,7 +492,7 @@ class HookServer {
         toolName: typeof payload.tool_name === 'string' ? payload.tool_name : null,
         fromAgent: typeof payload.agent_id === 'string', // de un agente, no del hilo principal
         toolInput: toolInputSummary(payload.tool_name, payload.tool_input),
-        background: leavesRunning(payload.tool_name, payload.tool_input),
+        background: leavesRunning(payload.tool_name, payload.tool_input) || leftInBackground(eventName, payload),
         backgroundTask: backgroundTask(eventName, payload),
         finishedTasks: eventName === 'UserPromptSubmit' ? finishedTasks({ request: payload.prompt }) : [],
         stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,

@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.41.2 — 2026-12-03
+- Arreglado: una sesión se dormía (se cerraba para liberar memoria) aunque Claude tuviera una orden larga trabajando en segundo plano, si había sido Claude Code quien la pasaba ahí al llegar a su límite de 10 minutos. Al dormirse, esa orden se perdía. Ahora no se duerme mientras algo siga en marcha.
+
 ## 0.41.1 — 2026-12-02
 - Arreglado: «Optimiza» no podía preparar mejoras en proyectos de Electron (como el propio ClaudHome). Al copiar sus dependencias fallaba con «Invalid package» y la preparación se descartaba a los pocos segundos, sin tocar tu proyecto.
 

@@ -4,7 +4,8 @@
 // torno a 1 GB por sesión. La conversación queda guardada y se retoma sola al
 // abrir la pestaña, como al arrancar ClaudHome. No se duerme si está trabajando,
 // si te necesita o tiene algo que no has visto, ni si Claude dejó algo en marcha
-// (una tarea en segundo plano, una vigilancia o una tarea programada).
+// (una tarea en segundo plano, también una orden que Claude Code pasó sola a segundo plano al
+// llegar a su límite de tiempo, una vigilancia o una tarea programada).
 import { api } from './dom.js';
 import { restartSession } from './sessions.js';
 import { views, visibleIds } from './state.js';

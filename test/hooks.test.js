@@ -408,3 +408,19 @@ test('un plan grande se lee entero, y uno enorme se marca', async (t) => {
   await post(url, { tool_name: 'ExitPlanMode', tool_input: { plan: 'x'.repeat(1100 * 1024) } });
   assert.equal(seen[2].planTooBig, true);
 });
+
+// Visto el 2026-12-03: una sesión se durmió con una orden que Claude Code había pasado solo a
+// segundo plano (al llegar a su límite de tiempo), y al cerrarse se perdió. Lo que mandan los hooks
+// en ese caso está comprobado con Claude Code (sonda con Haiku).
+test('lo que Claude Code pasa solo a segundo plano también cuenta como «deja algo en marcha»', async (t) => {
+  const { events, urlOf, post } = await startServer(t);
+  await post(urlOf('PostToolUse'), {
+    session_id: 's1', tool_name: 'Bash', tool_input: { command: 'node ajuste.js', timeout: 600000 }, tool_use_id: 'tu1',
+    tool_response: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'beo1ij010', timedOutAfterMs: 600000 },
+  });
+  await post(urlOf('PostToolUse'), { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'tu2', tool_response: { stdout: 'a', stderr: '', interrupted: false } });
+  await post(urlOf('Stop'), { session_id: 's1', background_tasks: [{ id: 'beo1ij010', type: 'shell', status: 'running', command: 'node ajuste.js' }] });
+  await post(urlOf('Stop'), { session_id: 's1', background_tasks: [] });
+  await waitFor(() => events.length === 4);
+  assert.deepEqual(events.map((e) => e.background), [true, false, true, false]);
+});
