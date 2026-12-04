@@ -694,7 +694,11 @@ if (!app.requestSingleInstanceLock()) {
     limits = new Limits({ store, send, log: appLog, openSessions: () => tabs.sessions() });
     // Perfiles de Claude Code (una cuenta cada uno): sus carpetas al día antes de que arranque
     // ninguna sesión; el correo de cada uno, después, sin esperar.
-    profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}) });
+    // CLAUDES_PROFILES_DIR: para probar desde el código con cuentas de verdad sin tocar las de la app
+    // instalada. Solo junto con CLAUDES_USER_DATA (si no, la lista guardada sería la de la app de
+    // siempre) y en ruta absoluta (las pestañas arrancan en la carpeta de su proyecto).
+    const profilesDir = process.env.CLAUDES_USER_DATA && process.env.CLAUDES_PROFILES_DIR ? path.resolve(process.env.CLAUDES_PROFILES_DIR) : undefined;
+    profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}), root: profilesDir });
     profiles.ensure();
     const accountInfo = () => { const all = profiles.list(); const active = all.find((p) => p.active) || {}; return { email: active.email || null, count: all.length, index: Math.max(0, all.indexOf(active)) }; };
     limits.setProfile(profiles.active(), accountInfo());

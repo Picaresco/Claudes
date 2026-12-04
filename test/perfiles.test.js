@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
-const { createProfiles, seedConfig, SHARED } = require('../src/main/profiles');
+const { createProfiles, seedConfig, loginCommand, EMAIL, SHARED } = require('../src/main/profiles');
 const { tempDir } = require('./helpers');
 
 // El principal (con sus conversaciones, ajustes y .claude.json) y un «claude» que contesta según la
@@ -14,7 +14,7 @@ const { tempDir } = require('./helpers');
 // Una marca que no debe aparecer en el perfil (se monta al ejecutar: no es una clave de verdad).
 const MARK = ['NO', 'SE', 'COPIA'].join('-');
 
-function setup(t, { logins = {} } = {}) {
+function setup(t, { logins = {}, logoutFails = false, plans = {} } = {}) {
   const dir = fs.realpathSync.native(tempDir(t));
   const principal = path.join(dir, 'principal');
   fs.mkdirSync(path.join(principal, 'projects', 'C--proyecto'), { recursive: true });
@@ -38,16 +38,16 @@ function setup(t, { logins = {} } = {}) {
   const run = async (exe, args, opts) => {
     const cfg = (opts.env.CLAUDE_CONFIG_DIR || principal).toLowerCase();
     calls.push({ args, cfg });
-    if (args[1] === 'logout') { loggedIn.delete(cfg); return { code: 0, stdout: '' }; }
+    if (args[1] === 'logout') { if (logoutFails) return { code: 1, stdout: '' }; loggedIn.delete(cfg); return { code: 0, stdout: '' }; }
     const email = loggedIn.get(cfg);
-    return { code: 0, stdout: JSON.stringify(email ? { loggedIn: true, authMethod: 'claude.ai', email, planTier: 'max_20x', orgName: 'Org' } : { loggedIn: false }) };
+    return { code: 0, stdout: JSON.stringify(email ? { loggedIn: true, authMethod: 'claude.ai', email, subscriptionType: 'max', planTier: 'max_20x', orgName: 'Org', ...(plans[email] || {}) } : { loggedIn: false }) };
   };
   // La ventana del inicio de sesión: «inicia sesión» con la cuenta que se diga para esa carpeta.
   const open = (exe, args, opts) => {
     const child = new EventEmitter();
     child.kill = () => {};
     const cfg = opts.env.CLAUDE_CONFIG_DIR.toLowerCase();
-    calls.push({ args, cfg, login: true });
+    calls.push({ args, cfg, login: true, browser: opts.env.BROWSER });
     setImmediate(() => {
       const email = logins[path.basename(cfg)];
       if (email) loggedIn.set(cfg, email);
@@ -153,15 +153,84 @@ test('una carpeta propia vacía se cambia por la unión; con algo dentro, no se 
   assert.ok(fs.existsSync(path.join(dir, 'skills', 'mia.md')));
 });
 
-test('si se entra con una cuenta que ya está, se dice', async (t) => {
+// Pasó en la prueba real: el navegador tenía abierta la cuenta principal y la página no preguntó.
+test('si se entra con una cuenta que ya está, se cierra esa sesión y se explica cómo entrar con la otra', async (t) => {
   const s = setup(t, { logins: { 'cuenta-2': 'marketing@ejemplo.invalid' } });
   await s.profiles.refresh();
-  const added = await s.profiles.add();
+  const added = await s.profiles.add({ email: 'techsupport@ejemplo.invalid' });
+  assert.equal(added.ok, false);
+  assert.match(added.reason, /Has entrado con marketing@ejemplo\.invalid, que ya está en ClaudHome.*entra con la otra cuenta/);
+  // La página se abre en una ventana privada (BROWSER), no en el navegador que ya tiene la cuenta principal.
+  const login = s.calls.find((c) => c.login);
+  assert.ok(login.browser && /--inprivate %1/.test(fs.readFileSync(login.browser, 'utf8')), 'Claude Code abre el enlace en una ventana InPrivate');
+  const dir = path.join(s.root, 'cuenta-2').toLowerCase();
+  assert.ok(s.calls.some((c) => c.cfg === dir && c.args[1] === 'logout'), 'se cierra la sesión repetida, solo en el perfil nuevo');
+  assert.ok(!s.calls.some((c) => c.cfg === s.principal.toLowerCase() && c.args[1] === 'logout'), 'la principal no se toca');
+  const fresh = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([fresh.email, fresh.loggedIn], [null, false], 'el perfil queda para volver a iniciar sesión');
+  assert.equal(s.profiles.setActive('cuenta-2').ok, false);
+});
+
+test('si se entra con otra cuenta que no es la pedida, se añade y se dice cuál', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'otra@ejemplo.invalid' } });
+  const added = await s.profiles.add({ email: 'techsupport@ejemplo.invalid' });
   assert.equal(added.ok, true);
-  assert.match(added.reason, /ya está en otro perfil/);
+  assert.equal(added.reason, 'Cuenta añadida: otra@ejemplo.invalid (no techsupport@ejemplo.invalid).');
 });
 
 test('lo que se copia de .claude.json: solo lo que no es de la cuenta', () => {
   const out = seedConfig({ theme: 'light', oauthAccount: { a: 1 }, customApiKeyResponses: { approved: ['x'] }, projects: { p: { hasTrustDialogAccepted: true, lastSessionId: 's' } } }, { oauthAccount: { b: 2 } });
   assert.deepEqual(out, { oauthAccount: { b: 2 }, theme: 'light', projects: { p: { hasTrustDialogAccepted: true } } });
+});
+
+// Lanzado sin consola, el `claude auth login` de verdad se quedaba esperando sin abrir el navegador
+// (0.42.0): ahora va en una ventana propia que abre PowerShell con Start-Process, que espera a que se cierre.
+test('el inicio de sesión se abre en una ventana visible; la ruta y los argumentos no pasan por ningún intérprete', () => {
+  const odd = String.raw`C:\Users\R&D %TEMP% (x)\npm\claude.cmd`;
+  const args = ['auth', 'login', '--claudeai', '--email', "o'brien@ejemplo.com"];
+  const cmd = loginCommand(odd, args, String.raw`C:\WINDOWS`);
+  assert.equal(cmd.file, String.raw`C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`);
+  assert.match(cmd.args.at(-1), /Start-Process -FilePath \$env:CLAUDHOME_LOGIN_EXE -ArgumentList \(ConvertFrom-Json \$env:CLAUDHOME_LOGIN_ARGS\) -PassThru; \$p\.WaitForExit\(\)/);
+  assert.ok(!/-Wait\b/.test(cmd.args.at(-1)), '-Wait esperaría también al navegador que abre Claude Code');
+  assert.ok(!cmd.args.some((a) => a.includes('claude.cmd') || a.includes('brien')), 'ni la ruta ni el correo van en la línea de órdenes');
+  assert.equal(cmd.env.CLAUDHOME_LOGIN_EXE, odd, 'la ruta llega tal cual, con & y %');
+  assert.deepEqual(JSON.parse(cmd.env.CLAUDHOME_LOGIN_ARGS), args);
+});
+
+test('el correo para la página de inicio de sesión: sin espacios ni comillas dobles', () => {
+  for (const ok of ['techsupport@hcmarbella.com', 'a.b+c_d-e@sub.ejemplo.es', "o'brien@ejemplo.com"]) assert.ok(EMAIL.test(ok), ok);
+  for (const bad of ['a"b@x.com', 'a b@x.com', 'a@x', '@x.com', 'a@b.com --sso']) assert.ok(!EMAIL.test(bad), bad);
+});
+
+test('una cuenta caducada con el mismo correo no cuenta como repetida: la nueva la sustituye', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'otra@ejemplo.invalid', 'cuenta-3': 'otra@ejemplo.invalid' } });
+  assert.equal((await s.profiles.add()).ok, true);
+  s.data.claudeProfiles = s.data.claudeProfiles.map((p) => ({ ...p, loggedIn: false })); // su sesión caducó
+  const again = await s.profiles.add();
+  assert.equal(again.ok, true);
+  assert.equal(again.email, 'otra@ejemplo.invalid');
+});
+
+test('si no se puede cerrar la sesión repetida, no se da por cerrada', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'marketing@ejemplo.invalid' }, logoutFails: true });
+  await s.profiles.refresh();
+  const added = await s.profiles.add();
+  assert.equal(added.ok, false);
+  assert.match(added.reason, /no se ha podido cerrar esa sesión repetida: quita la tarjeta nueva/);
+});
+
+test('un perfil añadido mientras se ponen al día los demás no se pierde', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  const pending = s.profiles.refresh();
+  await s.profiles.add();
+  await pending;
+  assert.ok(s.profiles.list().some((p) => p.id === 'cuenta-2'));
+});
+
+test('el plan: Ultra sale como Ultra aunque Claude Code diga max_20x en planTier; los Max, con su nivel', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'informatica@ejemplo.invalid' }, plans: { 'informatica@ejemplo.invalid': { subscriptionType: 'ultra', planTier: 'max_20x' } } });
+  await s.profiles.refresh();
+  await s.profiles.add();
+  const plans = Object.fromEntries(s.profiles.list().map((p) => [p.email, p.plan]));
+  assert.deepEqual(plans, { 'marketing@ejemplo.invalid': 'max_20x', 'informatica@ejemplo.invalid': 'ultra' });
 });

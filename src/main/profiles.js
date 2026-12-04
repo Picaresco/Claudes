@@ -31,6 +31,36 @@ const SEEDED_TOP = ['hasCompletedOnboarding', 'lastOnboardingVersion', 'theme', 
 const SEEDED_PROJECT = ['hasTrustDialogAccepted', 'hasCompletedProjectOnboarding', 'allowedTools', 'mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers', 'enableAllProjectMcpServers'];
 const LOGIN_MS = 15 * 60 * 1000;
 const STATUS_MS = 20 * 1000;
+// El correo que se rellena en la página de inicio de sesión: sin espacios ni comillas dobles, que
+// partirían la línea de órdenes de Claude Code.
+const EMAIL = /^[\w.+'-]+@[\w-]+(\.[\w-]+)+$/;
+
+// El inicio de sesión en una ventana de consola propia y visible: Start-Process la abre como un doble
+// clic (un claude.cmd también se cierra al terminar) y espera a que termine. Lanzado sin consola,
+// Claude Code se queda esperando sin abrir el navegador (0.42.0). La ruta y los argumentos van en
+// variables de entorno: ni PowerShell ni cmd los leen como órdenes (%, &, comillas…).
+// Se espera a Claude Code y no a lo que abra: -Wait esperaría también al navegador, que es su hijo.
+const LOGIN_SCRIPT = '$p = Start-Process -FilePath $env:CLAUDHOME_LOGIN_EXE -ArgumentList (ConvertFrom-Json $env:CLAUDHOME_LOGIN_ARGS) -PassThru; $p.WaitForExit(); exit $p.ExitCode';
+function loginCommand(exe, args, system = process.env.SystemRoot || 'C:\\Windows') {
+  return {
+    file: path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', LOGIN_SCRIPT],
+    env: { CLAUDHOME_LOGIN_EXE: exe, CLAUDHOME_LOGIN_ARGS: JSON.stringify(args) },
+  };
+}
+
+// La página de inicio de sesión se abre en una ventana InPrivate de Edge (viene con Windows): el
+// navegador de siempre ya tiene abierta la cuenta principal en claude.ai y autoriza con ella sin
+// preguntar (pasó en la prueba real). Claude Code abre el enlace con lo que diga BROWSER, pasándolo
+// entre comillas como %1. Sin Edge, el navegador de siempre.
+const PRIVATE_BROWSER = [
+  '@echo off',
+  'rem ClaudHome: abre el inicio de sesion de Claude en una ventana privada, sin la cuenta que ya tenga abierta el navegador.',
+  'set "EDGE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
+  'if not exist "%EDGE%" set "EDGE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
+  'if exist "%EDGE%" (start "" "%EDGE%" --inprivate %1) else (start "" %1)',
+  '',
+].join('\r\n');
 
 const BOM = new RegExp(`^${String.fromCharCode(0xfeff)}`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(BOM, '')); } catch { return null; } };
@@ -117,9 +147,9 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     if (from) writeJson(into, seedConfig(from, readJson(into)));
   }
 
-  // Una orden de Claude Code con el entorno de ese perfil. → { code, stdout }
-  function exec(exe, args, id) {
-    const opts = { env: { ...env(), ...envFor(id) }, timeout: STATUS_MS, windowsHide: true };
+  // Una orden de Claude Code con el entorno de ese perfil (o de esa carpeta, si se da). → { code, stdout }
+  function exec(exe, args, id, dir = null) {
+    const opts = { env: { ...env(), ...(dir ? { CLAUDE_CONFIG_DIR: dir } : envFor(id)) }, timeout: STATUS_MS, windowsHide: true };
     if (run) return run(exe, args, opts);
     const cmd = command(exe, args);
     return new Promise((resolve) => {
@@ -128,14 +158,17 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   }
 
   // `claude auth status --json` con el entorno de ese perfil → { loggedIn, email, plan, org, method }.
-  async function status(id) {
+  async function status(id, dir = null) {
     const exe = findClaude();
     if (!exe) return { loggedIn: false, error: 'no se encuentra claude' };
-    const r = await exec(exe, ['auth', 'status', '--json'], id);
+    const r = await exec(exe, ['auth', 'status', '--json'], id, dir);
     let j = null;
     try { j = JSON.parse(String(r.stdout || '').trim()); } catch { /* sin respuesta */ }
     if (!j || typeof j !== 'object') return { loggedIn: false, error: 'no contesta' };
-    const plan = j.planTier || j.subscriptionType || null;
+    // subscriptionType es el plan (pro, max, ultra…); planTier solo distingue los Max (max_5x, max_20x) y
+    // con Ultra también dice max_20x (prueba real: la tarjeta salía «Max 20x» con una cuenta Ultra).
+    const sub = typeof j.subscriptionType === 'string' ? j.subscriptionType : null;
+    const plan = (sub === 'max' || !sub ? j.planTier || sub : sub) || null;
     return { loggedIn: j.loggedIn === true, method: j.authMethod || null, email: typeof j.email === 'string' ? j.email : null, plan, org: j.orgName || null };
   }
 
@@ -152,13 +185,14 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   async function refresh() {
     const main = await status(PRINCIPAL);
     if (!main.error) store.set('claudePrincipal', { email: main.email, plan: main.plan, org: main.org, loggedIn: main.loggedIn });
-    const next = [];
+    const fresh = new Map();
     for (const p of saved()) {
       try { prepare(p.dir); } catch (err) { log(`perfil ${p.id}: no se ha podido preparar (${err.message})`); }
-      const s = await status(p.id);
-      next.push(s.error ? p : { ...p, email: s.email || p.email || null, plan: s.plan || p.plan || null, org: s.org || p.org || null, loggedIn: s.loggedIn });
+      const s = await status(p.id, p.dir);
+      if (!s.error) fresh.set(p.id, { email: s.email || p.email || null, plan: s.plan || p.plan || null, org: s.org || p.org || null, loggedIn: s.loggedIn });
     }
-    save(next);
+    // Sobre la lista de ahora: un perfil añadido o quitado mientras se miraba se queda como está.
+    save(saved().map((p) => (fresh.has(p.id) ? { ...p, ...fresh.get(p.id) } : p)));
     return list();
   }
 
@@ -178,23 +212,51 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   async function login(id, { email = null } = {}) {
     const p = find(id);
     const exe = findClaude();
-    if (!p || !exe) return { ok: false, reason: 'No se encuentra Claude Code.', id };
-    const args = ['auth', 'login', '--claudeai', ...(email && /^[^\s@]+@[^\s@]+$/.test(email) ? ['--email', email] : [])];
-    const opts = { env: { ...env(), ...envFor(id) }, detached: true, windowsHide: false, stdio: 'ignore' };
-    const cmd = command(exe, args);
+    if (!p || !p.dir || !exe) return { ok: false, reason: p ? 'No se encuentra Claude Code.' : 'Ese perfil ya no está.', id };
+    // Siempre con la carpeta del perfil: si faltara, Claude Code usaría la de la cuenta principal.
+    const { dir } = p;
+    const args = ['auth', 'login', '--claudeai', ...(email && EMAIL.test(email) ? ['--email', email] : [])];
+    // Sin consola, Claude Code no abre el navegador ni puede pedir el código: va en una ventana propia.
+    const browser = path.join(root, 'abrir-en-privado.cmd');
+    let privateOk = false;
+    try { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(browser, PRIVATE_BROWSER); privateOk = true; } catch (err) { log(`perfiles: no se ha podido preparar la ventana privada (${err.message})`); }
+    const opts = { env: { ...env(), CLAUDE_CONFIG_DIR: dir, ...(privateOk ? { BROWSER: browser } : {}) }, windowsHide: true, stdio: 'ignore' };
+    const cmd = loginCommand(exe, args);
     const code = await new Promise((resolve) => {
       let child;
-      try { child = open ? open(exe, args, opts) : spawn(cmd.file, cmd.args, { ...opts, windowsVerbatimArguments: cmd.verbatim }); } catch { resolve(null); return; }
-      const timer = setTimeout(() => { try { child.kill(); } catch { /* ya no está */ } resolve(null); }, LOGIN_MS);
+      try { child = open ? open(exe, args, opts) : spawn(cmd.file, cmd.args, { ...opts, env: { ...opts.env, ...cmd.env } }); } catch { resolve(null); return; }
+      const timer = setTimeout(() => {
+        // También la ventana de Claude Code que abrió Start-Process, no solo el PowerShell que espera.
+        if (!open && child.pid) spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+        else { try { child.kill(); } catch { /* ya no está */ } }
+        resolve(null);
+      }, LOGIN_MS);
       child.on('error', () => { clearTimeout(timer); resolve(null); });
       child.on('exit', (c) => { clearTimeout(timer); resolve(c); });
     });
-    const s = await status(id);
+    const s = await status(id, dir);
+    if (!find(id)) return { ok: false, reason: 'Ese perfil se ha quitado mientras se iniciaba sesión.', id };
     save(saved().map((x) => (x.id === id ? { ...x, email: s.email || null, plan: s.plan || null, org: s.org || null, loggedIn: s.loggedIn } : x)));
     if (!s.loggedIn) return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
-    const twin = list().find((x) => x.id !== id && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());
-    log(`perfil ${id}: sesión iniciada con ${s.email}${twin ? ` (la misma cuenta que ${twin.id})` : ''}`);
-    return { ok: true, reason: twin ? `Has entrado con ${s.email}, que ya está en otro perfil.` : null, id, email: s.email };
+    // Repetida: otra cuenta con ese correo y la sesión iniciada (una caducada no cuenta: esta la sustituye).
+    const twin = list().find((x) => x.id !== id && x.loggedIn && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());
+    if (twin) {
+      // Pasa si se autoriza en un navegador que ya tenía abierta esa cuenta en claude.ai (sin Edge, o
+      // copiando el enlace a otra ventana). Una cuenta repetida no sirve de nada: se cierra esa sesión y
+      // el perfil queda para volver a probar.
+      const out = await exec(exe, ['auth', 'logout'], id, dir);
+      const after = out.code === 0 ? await status(id, dir) : { loggedIn: true };
+      if (after.loggedIn) {
+        log(`perfil ${id}: se ha entrado con ${s.email}, que ya está en ${twin.id}; no se ha podido cerrar esa sesión`);
+        return { ok: false, reason: `Has entrado con ${s.email}, que ya está en ClaudHome, y no se ha podido cerrar esa sesión repetida: quita la tarjeta nueva con su ×.`, id };
+      }
+      save(saved().map((x) => (x.id === id ? { ...x, email: null, plan: null, org: null, loggedIn: false } : x)));
+      log(`perfil ${id}: se ha entrado con ${s.email}, que ya está en ${twin.id}; sesión cerrada`);
+      return { ok: false, reason: `Has entrado con ${s.email}, que ya está en ClaudHome. Cierra las ventanas InPrivate de Edge que tengas abiertas (comparten la sesión), pulsa la tarjeta nueva y, en la página de Anthropic, entra con la otra cuenta.`, id };
+    }
+    log(`perfil ${id}: sesión iniciada con ${s.email}`);
+    const other = email && s.email && email.toLowerCase() !== s.email.toLowerCase();
+    return { ok: true, reason: other ? `Cuenta añadida: ${s.email} (no ${email}).` : null, id, email: s.email };
   }
 
   // Elegir con qué cuenta trabajan las sesiones. → { ok, reason }
@@ -219,7 +281,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     if (!p) return { ok: false, reason: 'Ese perfil ya no está.' };
     if (activeId === id) return { ok: false, reason: 'Es el perfil que estás usando: cambia antes a otro.' };
     const exe = findClaude();
-    if (exe) await exec(exe, ['auth', 'logout'], id);
+    if (exe && p.dir) await exec(exe, ['auth', 'logout'], id, p.dir);
     try {
       for (const name of SHARED) {
         const link = path.join(p.dir, name);
@@ -245,4 +307,4 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   return { list, refresh, ensure, add, login, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
 }
 
-module.exports = { createProfiles, seedConfig, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };
+module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };

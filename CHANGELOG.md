@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.42.1 — 2026-12-04
+- Arreglado: «Añadir otra cuenta» no abría nada y se quedaba esperando. Ahora se abre la página de Anthropic en una ventana InPrivate de Edge, para que no entre sola la cuenta que ya tengas abierta en el navegador, y una ventana de Claude Code que se cierra sola al terminar.
+- Si entras con una cuenta que ya está en ClaudHome, se cierra esa sesión repetida y te dice cómo entrar con la otra.
+- Las cuentas con plan Ultra salen como «Ultra» (antes, «Max 20x»).
+
 ## 0.42.0 — 2026-12-04
 - Varias cuentas de Claude: al pulsar «Claude» en la barra inferior eliges con qué cuenta trabajar. Cada cuenta sale en una tarjeta con su inicial, su plan, cuándo se renueva y un anillo con lo gastado de su límite semanal; la que usas brilla con «En uso». Al cambiar, las sesiones paradas se reinician con la otra cuenta y siguen la misma conversación, y las que están trabajando cambian al terminar. Útil cuando una cuenta ha agotado su límite de la semana.
 - «Añadir otra cuenta» abre el inicio de sesión de Claude Code en la página de Anthropic: ClaudHome nunca ve ni guarda tus claves. Las conversaciones, las habilidades, los plugins, los ajustes y los servidores MCP son los mismos con todas las cuentas.

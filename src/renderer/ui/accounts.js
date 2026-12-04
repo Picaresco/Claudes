@@ -14,7 +14,7 @@ import { whenText, renderPlanLimits } from './limits.js';
 import { avatarColor, initialOf, usageOf } from './account-look.js';
 import { focusTerminal } from './views.js';
 
-const PLANS = { max_20x: 'Max 20x', max_5x: 'Max 5x', max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
+const PLANS = { max_20x: 'Max 20x', max_5x: 'Max 5x', max: 'Max', ultra: 'Ultra', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
 const planName = (plan) => (plan ? PLANS[plan] || plan.replace(/_/g, ' ') : null);
 const RING = 138.23; // la vuelta entera del anillo: 2πr, con r = 22
 const PLUS = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11"/></svg>';
@@ -214,7 +214,7 @@ async function addAccount(email) {
   if (busy) return;
   busy = true;
   const who = email && email.trim() ? email.trim() : 'la otra cuenta';
-  paint(await api.profilesList(), `Se ha abierto una ventana de Claude Code: inicia sesión en la página de Anthropic con ${who}. Si el navegador ya tiene abierta otra cuenta de Claude, sal de ella antes. Cuando termines, la cuenta aparecerá aquí.`);
+  paint(await api.profilesList(), `Se ha abierto la página de Anthropic (en una ventana InPrivate de Edge, si lo tienes): entra con ${who}, comprueba que es esa cuenta y autoriza. La ventana de Claude Code que se abre a la vez se cierra sola al terminar. Cuando acabes, la cuenta aparecerá aquí.`);
   let note = 'No se ha añadido la cuenta.';
   let kind = '';
   try {
@@ -230,7 +230,7 @@ async function addAccount(email) {
 async function login(acc) {
   if (busy) return;
   busy = true;
-  paint(await api.profilesList(), `Se ha abierto una ventana de Claude Code: inicia sesión en la página de Anthropic${acc.email ? ` con ${acc.email}` : ''}.`);
+  paint(await api.profilesList(), `Se ha abierto la página de Anthropic (en una ventana InPrivate de Edge, si lo tienes): entra${acc.email ? ` con ${acc.email}` : ' con la otra cuenta'}, comprueba que es esa cuenta y autoriza.`);
   let note = 'No se ha iniciado sesión.';
   let kind = '';
   try {
