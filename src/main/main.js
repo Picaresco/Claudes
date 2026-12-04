@@ -21,6 +21,7 @@ const { createReader, shrinkWith, windowsPdf } = require('./context-read');
 const { createWeb } = require('./web-page');
 const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
+const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
 const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
@@ -79,6 +80,8 @@ let contexts = null; // contexto del proyecto de cada pestaña (context.js)
 let stopCards = () => {}; // corta lo que esté preparando las fichas del contexto
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
+let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profiles.js)
+const profileEnv = () => (profiles ? profiles.envFor() : {});
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
@@ -151,7 +154,7 @@ const ptys = createPtys({
 // que se cobran aparte: sin la cuenta, no se pregunta y la app sigue sin Haiku.
 const haikuEnv = () => {
   // Como en claudeCommand: si Claude es un .cmd, no buscar «node» en la carpeta de trabajo.
-  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1' });
+  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1', ...profileEnv() });
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[name];
   return env;
 };
@@ -329,7 +332,8 @@ async function createPty(o) {
     + `${powers ? ' · con SuperPowers' : ''}`
     + `${plugins.length ? ` · plugins: ${plugins.map((p) => p.name).join(', ')}` : ''}`
     + `${logFile ? ` · registro ${path.basename(logFile)}` : ''} · ${path.basename(exe)}`);
-  const cmd = claudeCommand(exe, args, childEnv(extraEnv));
+  tab.profile = profiles ? profiles.active() : 'principal';
+  const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...profileEnv() }));
   ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
@@ -688,11 +692,19 @@ if (!app.requestSingleInstanceLock()) {
     // Límites de uso del plan: llegan con los mismos datos, en cualquier pestaña. También
     // se cuentan los tokens de la conversación de cada pestaña.
     limits = new Limits({ store, send, log: appLog, openSessions: () => tabs.sessions() });
+    // Perfiles de Claude Code (una cuenta cada uno): sus carpetas al día antes de que arranque
+    // ninguna sesión; el correo de cada uno, después, sin esperar.
+    profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}) });
+    profiles.ensure();
+    const accountInfo = () => { const all = profiles.list(); const active = all.find((p) => p.active) || {}; return { email: active.email || null, count: all.length, index: Math.max(0, all.indexOf(active)) }; };
+    limits.setProfile(profiles.active(), accountInfo());
+    profiles.refresh().then(() => { limits.setProfile(profiles.active(), accountInfo()); send('profiles:update', profiles.list()); }).catch((err) => appLog(`perfiles: ${err.message}`));
+    profiles.accountInfo = accountInfo;
     systemUsage = new SystemUsage({ send });
     hookServer.onStatus = (tabId, data) => {
-      limits.fromStatus(data);
-      limits.refreshSoon();
       const tab = tabs.get(tabId);
+      limits.fromStatus(data, tab && tab.profile); // de la cuenta con la que arrancó esa sesión
+      limits.refreshSoon();
       // El modelo y el esfuerzo de la sesión (barra inferior), cuando cambian.
       const model = modelFrom(data);
       const known = tab && tab.model;
@@ -860,7 +872,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles,
     });
     limits.start();
     systemUsage.start();

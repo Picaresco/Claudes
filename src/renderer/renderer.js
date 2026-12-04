@@ -5,6 +5,7 @@ import { wireSuperpowers, setSuperpowers } from './ui/superpowers.js';
 import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
+import { wireAccounts } from './ui/accounts.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
 import { EFFORT_LEVELS } from './ui/constants.js';
@@ -195,6 +196,7 @@ async function init() {
   wireSuperpowers();
   wireIdeas();
   wireZoom();
+  wireAccounts();
   wireSystem();
   wireTabCard();
   wireTabs();
@@ -223,7 +225,7 @@ async function init() {
   const takeLimits = (snap) => {
     if (!snap || typeof snap !== 'object') return;
     limitsArrived = true;
-    setLimitsSnap({ plan: snap.plan || null, conversations: snap.conversations || {} });
+    setLimitsSnap({ plan: snap.plan || null, conversations: snap.conversations || {}, account: snap.account || null });
     renderStatusbar();
     renderTabs(); // los tokens de cada conversación van en el texto emergente de su pestaña
   };

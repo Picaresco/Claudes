@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.42.0 — 2026-12-04
+- Varias cuentas de Claude: al pulsar «Claude» en la barra inferior eliges con qué cuenta trabajar. Cada cuenta sale en una tarjeta con su inicial, su plan, cuándo se renueva y un anillo con lo gastado de su límite semanal; la que usas brilla con «En uso». Al cambiar, las sesiones paradas se reinician con la otra cuenta y siguen la misma conversación, y las que están trabajando cambian al terminar. Útil cuando una cuenta ha agotado su límite de la semana.
+- «Añadir otra cuenta» abre el inicio de sesión de Claude Code en la página de Anthropic: ClaudHome nunca ve ni guarda tus claves. Las conversaciones, las habilidades, los plugins, los ajustes y los servidores MCP son los mismos con todas las cuentas.
+- Arreglado: con la ventana estrecha, la barra inferior tapaba los paneles que se abren hacia arriba desde ella, como el del tamaño del texto.
+
 ## 0.41.2 — 2026-12-03
 - Arreglado: una sesión se dormía (se cerraba para liberar memoria) aunque Claude tuviera una orden larga trabajando en segundo plano, si había sido Claude Code quien la pasaba ahí al llegar a su límite de 10 minutos. Al dormirse, esa orden se perdía. Ahora no se duerme mientras algo siga en marcha.
 

@@ -251,7 +251,11 @@
          cambian en la tarjeta del proyecto (botón derecho sobre la pestaña, ui/tabcard.js). -->
     <span id="sb-model" class="sb-item sb-model" hidden></span>
     <!-- Gasto semanal: un recuadro del color de cada uno (Claude terracota, Codex verde agua). -->
-    <span id="sb-plan" class="sb-usage sb-chip" data-who="claude" hidden><span class="sb-who">Claude</span><span class="sb-meter" aria-hidden="true"><i id="sb-plan-fill"></i></span><span id="sb-plan-text"></span></span>
+    <!-- Al pulsarlo, las cuentas de Claude (ui/accounts.js): cuál se usa, su límite y cambiar. -->
+    <div class="acct-wrap">
+      <span id="sb-plan" class="sb-usage sb-chip" data-who="claude" role="button" tabindex="0" aria-haspopup="true" aria-expanded="false" aria-controls="acct-menu" hidden><span id="sb-plan-avatar" class="acct-mini" aria-hidden="true" hidden></span><span class="sb-who">Claude</span><span class="sb-meter" aria-hidden="true"><i id="sb-plan-fill"></i></span><span id="sb-plan-text"></span></span>
+      <div id="acct-menu" class="popover acct-menu" role="group" aria-label="Cuentas de Claude" hidden></div>
+    </div>
     <span id="sb-codex" class="sb-usage sb-chip" data-who="codex" hidden><span class="sb-who">Codex</span><span class="sb-meter" aria-hidden="true"><i id="sb-codex-fill"></i></span><span id="sb-codex-text"></span></span>
     <!-- Tamaño del texto de la pestaña (ui/zoom.js): al pulsarlo, «−» y «+» de 10 en 10 %. -->
     <div class="zoom-wrap">

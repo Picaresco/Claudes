@@ -13,7 +13,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -97,6 +97,29 @@ function registerIpc({
   ipcMain.handle('optimize:discard', (_e, tabId) => optimizeHints.discard(String(tabId)));
   ipcMain.handle('optimize:undo', (_e, tabId) => optimizeHints.undoLast(String(tabId)));
   ipcMain.handle('optimize:stop', (_e, tabId) => optimizeHints.stop(String(tabId)));
+
+  // Cuentas de Claude (profiles.js): la lista con los últimos límites de cada una, usar una, añadir
+  // otra (su inicio de sesión lo hace Claude Code en la página de Anthropic) y quitarla. A la
+  // interfaz solo van correo, plan y límites: nunca rutas ni claves.
+  const accounts = () => profiles.list().map((p) => ({ ...p, limits: limits ? limits.planOf(p.id) : null }));
+  const profileId = (id) => (typeof id === 'string' && /^[\w-]{1,40}$/.test(id) ? id : '');
+  ipcMain.handle('profiles:list', () => accounts());
+  ipcMain.handle('profiles:use', (_e, id) => {
+    const result = profiles.setActive(profileId(id));
+    if (result.ok && limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    return { ...result, accounts: accounts() };
+  });
+  ipcMain.handle('profiles:add', async (_e, email) => {
+    const result = await profiles.add({ email: typeof email === 'string' ? email.trim().slice(0, 200) : null });
+    if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    return { ...result, accounts: accounts() };
+  });
+  ipcMain.handle('profiles:login', async (_e, id) => ({ ...(await profiles.login(profileId(id))), accounts: accounts() }));
+  ipcMain.handle('profiles:remove', async (_e, id) => {
+    const result = await profiles.remove(profileId(id));
+    if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    return { ...result, accounts: accounts() };
+  });
 
   // SuperPowers: la idea para el proyecto que espera respuesta y lo que decide el usuario (ideas.js).
   ipcMain.handle('ideas:get', (_e, tabId) => ideas.get(String(tabId)));

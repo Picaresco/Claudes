@@ -6,8 +6,9 @@
 import { $ } from './dom.js';
 import { usageLevel, nf, fitStatusbar } from './render.js';
 import { clamp } from './state.js';
+import { avatarColor, initialOf } from './account-look.js';
 
-export let limitsSnap = { plan: null, conversations: {} }; // de limits.js
+export let limitsSnap = { plan: null, conversations: {}, account: null }; // de limits.js (account: { email, count, index })
 export const setLimitsSnap = (value) => { limitsSnap = value; };
 
 
@@ -19,7 +20,7 @@ const shifted = (days) => { const x = new Date(); x.setDate(x.getDate() + days);
 const hourOf = (d) => d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 
 // «hoy a las 18:40», «mañana a las 01:10», «el lunes 24 a las 09:00»…
-function whenText(ms) {
+export function whenText(ms) {
   const d = new Date(ms);
   const hm = hourOf(d);
   if (day(d) === shifted(0)) return `hoy a las ${hm}`;
@@ -121,8 +122,22 @@ function drawPlanLimits() {
   const plan = limitsSnap.plan;
   const box = $('#sb-plan');
   const main = plan && (plan.seven_day || plan.five_hour);
-  box.hidden = !main;
-  if (!main) return;
+  // Con varias cuentas (al pulsar se elige, ui/accounts.js), se ve siempre y dice cuál se usa.
+  const acct = limitsSnap.account && limitsSnap.account.count > 1 ? limitsSnap.account : null;
+  const who = acct ? (acct.email || 'cuenta sin sesión').split('@')[0] : null;
+  box.hidden = !main && !acct;
+  // Su inicial con el mismo color que en la lista de cuentas.
+  const avatar = $('#sb-plan-avatar');
+  avatar.hidden = !acct;
+  if (acct) { avatar.textContent = initialOf(acct.email); avatar.style.background = avatarColor(acct.index); }
+  if (!main) {
+    if (!acct) return;
+    box.dataset.level = 'low';
+    $('#sb-plan-fill').style.width = '0%';
+    setPieces($('#sb-plan-text'), [{ text: who }]);
+    box.title = `Cuenta de Claude en uso: ${acct.email || 'sin sesión'}. Su límite semanal llega con la primera respuesta. Pulsa para cambiar de cuenta.`;
+    return;
+  }
   const five = plan.seven_day && plan.five_hour && !plan.five_hour.expired ? plan.five_hour : null;
   const pct = main.expired ? 0 : main.pct;
   let level = usageLevel(pct);
@@ -131,12 +146,13 @@ function drawPlanLimits() {
   box.dataset.level = level;
   $('#sb-plan-fill').style.width = `${clamp(pct, 0, 100)}%`;
   // «Claude [barra] 50 % vie 27 21:00» (cerca del límite, «⚠ 88 %» en rojo). Sin límite semanal, el de 5 horas.
+  const lead = who ? [{ text: `${who} · ` }] : [];
   setPieces($('#sb-plan-text'), main.expired
-    ? [{ kind: 'pct', text: 'renovada' }, ...whenPieces(main.resetsAt, ' ', ' ')]
-    : [{ kind: 'pct', text: `${level === 'high' ? '⚠ ' : ''}${plan.seven_day ? '' : '5 h '}${main.pct} %` }, five ? { text: ` · 5 h ${five.pct} %` } : null, ...whenPieces(main.resetsAt, ' · ', ' ', true)]);
+    ? [...lead, { kind: 'pct', text: 'renovada' }, ...whenPieces(main.resetsAt, ' ', ' ')]
+    : [...lead, { kind: 'pct', text: `${level === 'high' ? '⚠ ' : ''}${plan.seven_day ? '' : '5 h '}${main.pct} %` }, five ? { text: ` · 5 h ${five.pct} %` } : null, ...whenPieces(main.resetsAt, ' · ', ' ', true)]);
   const parts = [];
   if (plan.seven_day) parts.push(limitDetail('Límite semanal', plan.seven_day));
   if (plan.five_hour) parts.push(limitDetail('Límite de 5 horas', plan.five_hour));
-  box.title = `${parts.join('\n')}\n\nEl porcentaje es el de tu cuenta: incluye lo usado en claude.ai y en otros equipos. `
+  box.title = `${acct ? `Cuenta en uso: ${acct.email || 'sin sesión'}.\n` : ''}${parts.join('\n')}\n\nEl porcentaje es el de tu cuenta: incluye lo usado en claude.ai y en otros equipos. Pulsa para cambiar de cuenta o añadir otra. `
     + 'Los tokens son los de Claude Code en este equipo. La «caché leída» es texto que Claude ya tenía y vuelve a leer: es mucho más barato que el resto.';
 }

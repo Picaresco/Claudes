@@ -55,7 +55,24 @@ test('una sesión parada no pisa los datos con un periodo viejo ni baja el porce
   assert.equal(limits.plan.five_hour.pct, 40);
   limits.fromStatus({ rate_limits: { five_hour: { used_percentage: 2, resets_at: reset + 5 * 3600 } } }); // periodo nuevo
   assert.equal(limits.plan.five_hour.pct, 2);
-  assert.deepEqual(saved.planLimits, limits.plan); // se guarda para el siguiente arranque
+  assert.deepEqual(saved.planLimitsByProfile.principal, limits.plan); // se guarda para el siguiente arranque
+});
+
+// Con dos cuentas (profiles.js), cada una tiene sus límites: la barra enseña los de la activa y lo
+// que llega de una sesión que arrancó con la otra no los pisa.
+test('los límites son de cada cuenta', (t) => {
+  const { limits, saved } = setup(t);
+  const reset = Math.round((Date.now() + 2 * HOUR) / 1000);
+  limits.fromStatus({ rate_limits: { seven_day: { used_percentage: 100, resets_at: reset } } }, 'principal');
+  limits.setProfile('cuenta-2', { email: 'otra@ejemplo.invalid', count: 2 });
+  assert.equal(limits.plan, null); // de la otra aún no se sabe nada
+  limits.fromStatus({ rate_limits: { seven_day: { used_percentage: 100, resets_at: reset } } }, 'principal'); // tardío, de la anterior
+  assert.equal(limits.plan, null);
+  limits.fromStatus({ rate_limits: { seven_day: { used_percentage: 12, resets_at: reset } } }, 'cuenta-2');
+  assert.equal(limits.plan.seven_day.pct, 12);
+  assert.deepEqual([limits.planOf('principal').seven_day.pct, limits.planOf('cuenta-2').seven_day.pct], [100, 12]);
+  assert.deepEqual(limits.snapshot().account, { email: 'otra@ejemplo.invalid', count: 2 });
+  assert.deepEqual(Object.keys(saved.planLimitsByProfile).sort(), ['cuenta-2', 'principal']);
 });
 
 test('cuenta cada respuesta una vez, por periodo y por conversación', async (t) => {

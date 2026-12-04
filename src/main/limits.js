@@ -77,7 +77,13 @@ class Limits {
     this.send = send;
     this.log = log;
     this.openSessions = openSessions || (() => new Map());
-    this.plan = store.get('planLimits', null); // { five_hour: { pct, resetsAt }, seven_day: {…} }
+    // Los límites son de cada cuenta (profiles.js): los de cada perfil, y en la barra los del activo.
+    this.byProfile = store.get('planLimitsByProfile', null) || {};
+    const old = store.get('planLimits', null); // de antes de los perfiles: del principal
+    if (old && !this.byProfile.principal) this.byProfile.principal = old;
+    this.profile = 'principal';
+    this.account = null; // { email, count }: con qué cuenta se trabaja y cuántas hay
+    this.plan = this.byProfile[this.profile] || null; // { five_hour: { pct, resetsAt }, seven_day: {…} }
     this.files = new Map(); // archivo → bytes ya leídos
     this.skipped = new Set(); // archivos antiguos que no se han leído
     this.sessionFiles = new Map(); // conversación → sus archivos (el suyo y los de sus subagentes)
@@ -103,11 +109,26 @@ class Limits {
     clearTimeout(this.timer);
   }
 
-  // Datos de la línea de estado de cualquier pestaña: los límites son de la cuenta.
-  fromStatus(data) {
+  // El perfil con el que trabajan las sesiones (al arrancar y al cambiar de cuenta).
+  setProfile(id, account = null) {
+    this.profile = id || 'principal';
+    this.account = account;
+    this.plan = this.byProfile[this.profile] || null;
+    this.publish();
+  }
+
+  // Los últimos límites conocidos de un perfil (para la lista de cuentas).
+  planOf(id) {
+    return this.byProfile[id] || null;
+  }
+
+  // Datos de la línea de estado de una pestaña: los límites son de la cuenta con la que arrancó
+  // (profile; si no se sabe, la activa).
+  fromStatus(data, profile = this.profile) {
     const fresh = limitsFromStatus(data);
     if (!fresh) return;
-    const merged = { ...(this.plan || {}) };
+    const id = profile || this.profile;
+    const merged = { ...(this.byProfile[id] || {}) };
     let changed = false;
     for (const [key, w] of Object.entries(fresh)) {
       const old = merged[key];
@@ -120,8 +141,10 @@ class Limits {
       if (next !== old) { merged[key] = next; changed = true; }
     }
     if (!changed) return;
+    this.byProfile = { ...this.byProfile, [id]: merged };
+    this.store.set('planLimitsByProfile', this.byProfile);
+    if (id !== this.profile) return;
     this.plan = merged;
-    this.store.set('planLimits', merged);
     this.publish();
   }
 
@@ -309,7 +332,7 @@ class Limits {
       const totals = session && this.sessions.get(session);
       if (totals) conversations[tabId] = { ...totals };
     }
-    return { plan, conversations };
+    return { plan, conversations, account: this.account };
   }
 
   publish() {

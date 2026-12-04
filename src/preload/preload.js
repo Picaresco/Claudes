@@ -77,6 +77,13 @@ contextBridge.exposeInMainWorld('api', {
   optimizeDiscard: (tabId) => ipcRenderer.invoke('optimize:discard', String(tabId)),
   optimizeUndo: (tabId) => ipcRenderer.invoke('optimize:undo', String(tabId)),
   optimizeStop: (tabId) => ipcRenderer.invoke('optimize:stop', String(tabId)),
+  // Cuentas de Claude (src/main/profiles.js).
+  profilesList: () => ipcRenderer.invoke('profiles:list'),
+  profilesUse: (id) => ipcRenderer.invoke('profiles:use', String(id)),
+  profilesAdd: (email = '') => ipcRenderer.invoke('profiles:add', String(email || '')),
+  profilesLogin: (id) => ipcRenderer.invoke('profiles:login', String(id)),
+  profilesRemove: (id) => ipcRenderer.invoke('profiles:remove', String(id)),
+  onProfilesUpdate: on('profiles:update'),
   onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, undo, first, error })
   // SuperPowers: ideas para el proyecto (src/main/ideas.js).
   ideasGet: (tabId) => ipcRenderer.invoke('ideas:get', String(tabId)),
