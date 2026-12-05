@@ -170,29 +170,45 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     // con Ultra también dice max_20x (prueba real: la tarjeta salía «Max 20x» con una cuenta Ultra).
     const sub = typeof j.subscriptionType === 'string' ? j.subscriptionType : null;
     const plan = (sub === 'max' || !sub ? j.planTier || sub : sub) || null;
-    return { loggedIn: j.loggedIn === true, method: j.authMethod || null, email: typeof j.email === 'string' ? j.email : null, plan, org: j.orgName || null };
+    const email = typeof j.email === 'string' ? j.email : null;
+    return { loggedIn: j.loggedIn === true, method: j.authMethod || null, email, plan, planLabel: planLabelOf(id, dir, email), org: j.orgName || null };
+  }
+
+  // El nombre del plan que enseña Anthropic («Ultra», «Max 5x»…): oauthAccount.planDisplayName, en el
+  // .claude.json que guarda Claude Code (no son credenciales). Hace falta porque auth status da el nivel
+  // de límites: con dos cuentas Ultra decía max_20x en las dos (prueba real del 2026-12-05).
+  function planLabelOf(id, dir, email) {
+    try {
+      const file = globalFile(dir || dirOf(id), id === PRINCIPAL);
+      const acc = (JSON.parse(fs.readFileSync(file, 'utf8')) || {}).oauthAccount || {};
+      const label = typeof acc.planDisplayName === 'string' ? acc.planDisplayName.trim() : '';
+      const same = !email || typeof acc.emailAddress !== 'string' || acc.emailAddress.toLowerCase() === email.toLowerCase();
+      return label && same ? label.slice(0, 40) : null;
+    } catch {
+      return null;
+    }
   }
 
   // Lo que sabe ClaudHome de cada perfil, para la interfaz (nunca rutas de claves).
   function list() {
     const p = principalInfo();
     return [
-      { id: PRINCIPAL, principal: true, email: p.email || null, plan: p.plan || null, active: activeId === PRINCIPAL, loggedIn: p.loggedIn !== false },
+      { id: PRINCIPAL, principal: true, email: p.email || null, plan: p.plan || null, planLabel: p.planLabel || null, active: activeId === PRINCIPAL, loggedIn: p.loggedIn !== false },
       // El correo se recuerda aunque se cierre la sesión: si es así, loggedIn lo dice (los guardados
       // antes de la 0.44.1 sin ese dato, por el correo).
-      ...saved().map((x) => ({ id: x.id, principal: false, email: x.email || null, plan: x.plan || null, active: activeId === x.id, loggedIn: typeof x.loggedIn === 'boolean' ? x.loggedIn && Boolean(x.email) : Boolean(x.email) })),
+      ...saved().map((x) => ({ id: x.id, principal: false, email: x.email || null, plan: x.plan || null, planLabel: x.planLabel || null, active: activeId === x.id, loggedIn: typeof x.loggedIn === 'boolean' ? x.loggedIn && Boolean(x.email) : Boolean(x.email) })),
     ];
   }
 
   // Al arrancar: el correo de cada perfil y los perfiles al día con el principal.
   async function refresh() {
     const main = await status(PRINCIPAL);
-    if (!main.error) store.set('claudePrincipal', { email: main.email, plan: main.plan, org: main.org, loggedIn: main.loggedIn });
+    if (!main.error) store.set('claudePrincipal', { email: main.email, plan: main.plan, planLabel: main.planLabel, org: main.org, loggedIn: main.loggedIn });
     const fresh = new Map();
     for (const p of saved()) {
       try { prepare(p.dir); } catch (err) { log(`perfil ${p.id}: no se ha podido preparar (${err.message})`); }
       const s = await status(p.id, p.dir);
-      if (!s.error) fresh.set(p.id, { email: s.email || p.email || null, plan: s.plan || p.plan || null, org: s.org || p.org || null, loggedIn: s.loggedIn });
+      if (!s.error) fresh.set(p.id, { email: s.email || p.email || null, plan: s.plan || p.plan || null, planLabel: s.planLabel || p.planLabel || null, org: s.org || p.org || null, loggedIn: s.loggedIn });
     }
     // Sobre la lista de ahora: un perfil añadido o quitado mientras se miraba se queda como está.
     save(saved().map((p) => (fresh.has(p.id) ? { ...p, ...fresh.get(p.id) } : p)));
@@ -242,7 +258,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const s = await status(id, dir);
     if (!find(id)) return { ok: false, reason: 'Ese perfil se ha quitado mientras se iniciaba sesión.', id };
     // Si no se ha entrado, se queda con lo que tenía (el correo sigue diciendo de quién es).
-    save(saved().map((x) => (x.id === id ? (s.loggedIn ? { ...x, email: s.email || null, plan: s.plan || null, org: s.org || null, loggedIn: true } : { ...x, loggedIn: false }) : x)));
+    save(saved().map((x) => (x.id === id ? (s.loggedIn ? { ...x, email: s.email || null, plan: s.plan || null, planLabel: s.planLabel || null, org: s.org || null, loggedIn: true } : { ...x, loggedIn: false }) : x)));
     if (!s.loggedIn) return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
     // Repetida: otra cuenta con ese correo y la sesión iniciada (una caducada no cuenta: esta la sustituye).
     const twin = list().find((x) => x.id !== id && x.loggedIn && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());
@@ -256,7 +272,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
         log(`perfil ${id}: se ha entrado con ${s.email}, que ya está en ${twin.id}; no se ha podido cerrar esa sesión`);
         return { ok: false, reason: `Has entrado con ${s.email}, que ya está en ClaudHome, y no se ha podido cerrar esa sesión repetida: quita la tarjeta nueva con su ×.`, id };
       }
-      save(saved().map((x) => (x.id === id ? { ...x, email: null, plan: null, org: null, loggedIn: false } : x)));
+      save(saved().map((x) => (x.id === id ? { ...x, email: null, plan: null, planLabel: null, org: null, loggedIn: false } : x)));
       log(`perfil ${id}: se ha entrado con ${s.email}, que ya está en ${twin.id}; sesión cerrada`);
       return { ok: false, reason: `Has entrado con ${s.email}, que ya está en ClaudHome. Cierra las ventanas InPrivate de Edge que tengas abiertas (comparten la sesión), pulsa la tarjeta nueva y, en la página de Anthropic, entra con la otra cuenta.`, id };
     }

@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.44.2 — 2026-12-05
+- Cuentas de Claude: cada tarjeta muestra el plan con el nombre que da Anthropic (por ejemplo, «Ultra»). Antes salía «Max 20x» en las cuentas Ultra, porque Claude Code solo informa del nivel de límites.
+
 ## 0.44.1 — 2026-12-05
 - Cuentas de Claude: si una cuenta se queda sin sesión, su tarjeta sigue mostrando su correo con «Sesión cerrada», y al pulsarla la página de inicio de sesión viene con ese correo. Antes, si fallaba el reintento, ClaudHome olvidaba de quién era.
 - Una cuenta que nunca llegó a entrar (por ejemplo, de un intento con la 0.42.0) sale como «Cuenta sin terminar de añadir», con la × para quitarla siempre a la vista.

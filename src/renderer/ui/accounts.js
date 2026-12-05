@@ -15,7 +15,8 @@ import { avatarColor, initialOf, usageOf } from './account-look.js';
 import { focusTerminal } from './views.js';
 
 const PLANS = { max_20x: 'Max 20x', max_5x: 'Max 5x', max: 'Max', ultra: 'Ultra', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
-const planName = (plan) => (plan ? PLANS[plan] || plan.replace(/_/g, ' ') : null);
+// El nombre que da Anthropic, si se sabe (planLabel); si no, el del nivel de límites de Claude Code.
+const planName = (acc) => acc.planLabel || (acc.plan ? PLANS[acc.plan] || acc.plan.replace(/_/g, ' ') : null);
 const RING = 138.23; // la vuelta entera del anillo: 2πr, con r = 22
 const PLUS = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11"/></svg>';
 const CROSS = '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
@@ -52,7 +53,7 @@ function card(acc, index) {
   avatar.setAttribute('aria-hidden', 'true');
   const text = el('span', 'acct-text');
   const meta = el('span', 'acct-meta');
-  if (planName(acc.plan)) meta.append(el('span', 'acct-plan', planName(acc.plan)));
+  if (planName(acc)) meta.append(el('span', 'acct-plan', planName(acc)));
   meta.append(
     el('span', 'acct-on', 'En uso'),
     el('span', 'acct-go', canUse ? 'Pulsa para usarla →' : 'Pulsa para iniciar sesión →'),

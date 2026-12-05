@@ -194,6 +194,25 @@ test('si una cuenta cierra sesión, se recuerda su correo y al volver a entrar v
   assert.deepEqual([card.email, card.loggedIn], [null, false]);
 });
 
+test('el plan es el nombre que da Anthropic (Ultra), no el nivel de límites que dice auth status', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'informatica@ejemplo.invalid' } });
+  const setPlan = (file, emailAddress, planDisplayName) => {
+    const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, oauthAccount: { emailAddress, planDisplayName } }));
+  };
+  setPlan(path.join(s.principal, '.claude.json'), 'marketing@ejemplo.invalid', 'Ultra');
+  await s.profiles.add();
+  setPlan(path.join(s.root, 'cuenta-2', '.claude.json'), 'informatica@ejemplo.invalid', 'Ultra');
+  await s.profiles.refresh();
+  const byEmail = Object.fromEntries(s.profiles.list().map((p) => [p.email, [p.plan, p.planLabel]]));
+  // auth status de las dos: max_20x (lo que pasó en real); el nombre del plan, Ultra.
+  assert.deepEqual(byEmail, { 'marketing@ejemplo.invalid': ['max_20x', 'Ultra'], 'informatica@ejemplo.invalid': ['max_20x', 'Ultra'] });
+  // Si lo guardado es de otra cuenta, no vale.
+  setPlan(path.join(s.root, 'cuenta-2', '.claude.json'), 'otra@ejemplo.invalid', 'Pro');
+  await s.profiles.refresh();
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').planLabel, 'Ultra'); // se queda el de antes
+});
+
 test('si se entra con otra cuenta que no es la pedida, se añade y se dice cuál', async (t) => {
   const s = setup(t, { logins: { 'cuenta-2': 'otra@ejemplo.invalid' } });
   const added = await s.profiles.add({ email: 'techsupport@ejemplo.invalid' });
