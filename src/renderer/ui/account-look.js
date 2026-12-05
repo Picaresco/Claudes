@@ -4,6 +4,10 @@
 const COLORS = ['#E08A68', '#8DBBFA', '#7FD4A0', '#D69BF2', '#F2B866', '#5FC8D6'];
 
 export const avatarColor = (index) => COLORS[Math.max(0, index || 0) % COLORS.length];
+
+const PLANS = { max_20x: 'Max 20x', max_5x: 'Max 5x', max: 'Max', ultra: 'Ultra', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
+// El nombre que da Anthropic, si se sabe (planLabel); si no, el del nivel de límites de Claude Code.
+export const planName = (acc) => (acc && (acc.planLabel || (acc.plan ? PLANS[acc.plan] || acc.plan.replace(/_/g, ' ') : null))) || null;
 export const initialOf = (email) => {
   const first = typeof email === 'string' ? email.trim().charAt(0) : '';
   return first ? first.toLocaleUpperCase('es') : '?';

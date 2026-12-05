@@ -2,8 +2,8 @@
 // Al pulsar «Claude» (el límite semanal) se ven las cuentas en tarjetas: su inicial de color, el plan,
 // cuándo se renueva y un anillo con el último uso semanal conocido, que se llena al abrir. La que se
 // usa brilla con «En uso»; pulsar otra la pone en uso ahí mismo (con animación) y la lista se cierra
-// sola al poco. Cada cuenta es un perfil de Claude Code (src/main/profiles.js); añadir una abre el
-// inicio de sesión de Claude Code en la página de Anthropic. Al cambiar, las sesiones paradas se
+// sola al poco. Cada cuenta es un perfil de Claude Code (src/main/profiles.js); añadir una (o volver a
+// entrar en una con la sesión cerrada) abre el asistente (ui/account-wizard.js). Al cambiar, las sesiones paradas se
 // reinician con la otra cuenta y siguen su conversación; las que trabajan (o esperan una respuesta
 // tuya) cambian al terminar.
 import { $, api, el } from './dom.js';
@@ -11,12 +11,10 @@ import { isBusy } from './model.js';
 import { restartSession } from './sessions.js';
 import { views, toast } from './state.js';
 import { whenText, renderPlanLimits } from './limits.js';
-import { avatarColor, initialOf, usageOf } from './account-look.js';
+import { avatarColor, initialOf, planName, usageOf } from './account-look.js';
 import { focusTerminal } from './views.js';
+import { openAccountWizard, wireAccountWizard } from './account-wizard.js';
 
-const PLANS = { max_20x: 'Max 20x', max_5x: 'Max 5x', max: 'Max', ultra: 'Ultra', pro: 'Pro', team: 'Team', enterprise: 'Enterprise', free: 'Free' };
-// El nombre que da Anthropic, si se sabe (planLabel); si no, el del nivel de límites de Claude Code.
-const planName = (acc) => acc.planLabel || (acc.plan ? PLANS[acc.plan] || acc.plan.replace(/_/g, ' ') : null);
 const RING = 138.23; // la vuelta entera del anillo: 2πr, con r = 22
 const PLUS = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11"/></svg>';
 const CROSS = '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
@@ -66,8 +64,8 @@ function card(acc, index) {
   );
   pick.append(avatar, text, ring(u));
   pick.addEventListener('click', () => {
-    if (box.classList.contains('acct-active')) return;
-    if (canUse) choose(acc, box); else login(acc);
+    if (!canUse) { wizard({ mode: 'login', acc }); return; } // también la que está en uso, si caducó
+    if (!box.classList.contains('acct-active')) choose(acc, box);
   });
   box.append(pick);
   if (!acc.principal) {
@@ -95,27 +93,21 @@ function setNote(text, kind = '') {
 }
 
 function addSection() {
-  const wrap = el('div', 'acct-add-wrap');
   const open = el('button', 'acct-add-open');
   open.type = 'button';
   open.innerHTML = PLUS;
   open.append(document.createTextNode('Añadir otra cuenta'));
-  const form = el('form', 'acct-add');
-  form.hidden = true;
-  const row = el('div', 'acct-add-row');
-  const input = el('input', 'acct-input');
-  input.type = 'email';
-  input.placeholder = 'Correo de la otra cuenta (opcional)';
-  input.setAttribute('aria-label', 'Correo de la cuenta que quieres añadir');
-  const go = el('button', 'acct-btn', 'Continuar');
-  go.type = 'submit';
-  row.append(input, go);
-  form.append(row, el('span', 'acct-add-hint', 'Se abre el inicio de sesión de Claude en la página de Anthropic.'));
-  open.addEventListener('click', () => { open.hidden = true; form.hidden = false; input.focus(); });
-  form.addEventListener('submit', (e) => { e.preventDefault(); addAccount(input.value); });
-  if (busy) { open.disabled = true; input.disabled = true; go.disabled = true; }
-  wrap.append(open, form);
-  return wrap;
+  open.disabled = busy;
+  open.addEventListener('click', () => wizard({ mode: 'add' }));
+  return open;
+}
+
+// El asistente se abre con la lista cerrada (su Esc es del asistente) y le devuelve el foco a «Claude».
+function wizard(options) {
+  if (busy) return;
+  closeAccountsMenu();
+  $('#sb-plan').focus();
+  openAccountWizard(options);
 }
 
 function paint(accounts, note = null, { animate = false, kind = '' } = {}) {
@@ -189,21 +181,29 @@ function markActive(id) {
   }
 }
 
+// Pone en uso una cuenta: las sesiones paradas se reinician con ella y siguen su conversación; las que
+// trabajan, al terminar. → { ok, note, accounts }
+async function activate(acc) {
+  const result = await api.profilesUse(acc.id);
+  if (!result.ok) return { ok: false, note: result.reason || 'No se ha podido cambiar de cuenta.', accounts: result.accounts };
+  restartAll();
+  const waiting = pending.size;
+  const who = acc.email || 'la cuenta principal';
+  const later = waiting === 1 ? 'Una sesión que está trabajando cambia al terminar.' : `${waiting} sesiones que están trabajando cambian al terminar.`;
+  renderPlanLimits();
+  return { ok: true, note: `Ahora trabajas con ${who}. ${waiting ? later : 'Las sesiones se reinician con esta cuenta y siguen su conversación.'}`, toast: waiting ? `Cuenta de Claude: ${who}. ${later}` : null };
+}
+
 async function choose(acc, box) {
   if (busy) return;
   busy = true;
   box.classList.add('acct-switching');
   try {
-    const result = await api.profilesUse(acc.id);
-    if (!result.ok) { paint(result.accounts || await api.profilesList(), result.reason || 'No se ha podido cambiar de cuenta.'); return; }
+    const result = await activate(acc);
+    if (!result.ok) { paint(result.accounts || await api.profilesList(), result.note); return; }
     markActive(acc.id);
-    restartAll();
-    const waiting = pending.size;
-    const who = acc.email || 'la cuenta principal';
-    const later = waiting === 1 ? 'Una sesión que está trabajando cambia al terminar.' : `${waiting} sesiones que están trabajando cambian al terminar.`;
-    setNote(`Ahora trabajas con ${who}. ${waiting ? later : 'Las sesiones se reinician con esta cuenta y siguen su conversación.'}`, 'ok');
-    if (waiting) toast(`Cuenta de Claude: ${who}. ${later}`, 10000);
-    renderPlanLimits();
+    setNote(result.note, 'ok');
+    if (result.toast) toast(result.toast, 10000);
     closeTimer = setTimeout(() => { if (closeAccountsMenu()) focusTerminal(); }, 3000);
   } finally {
     box.classList.remove('acct-switching');
@@ -211,36 +211,15 @@ async function choose(acc, box) {
   }
 }
 
-async function addAccount(email) {
+// «Usar esta cuenta» al final del asistente.
+async function useFromWizard(acc) {
   if (busy) return;
   busy = true;
-  const who = email && email.trim() ? email.trim() : 'la otra cuenta';
-  paint(await api.profilesList(), `Se ha abierto la página de Anthropic (en una ventana InPrivate de Edge, si lo tienes): entra con ${who}, comprueba que es esa cuenta y autoriza. La ventana de Claude Code que se abre a la vez se cierra sola al terminar. Cuando acabes, la cuenta aparecerá aquí.`);
-  let note = 'No se ha añadido la cuenta.';
-  let kind = '';
   try {
-    const result = await api.profilesAdd(email || '');
-    if (result.ok) kind = 'ok';
-    note = result.ok ? (result.reason || `Cuenta añadida: ${result.email}. Pulsa su tarjeta para trabajar con ella.`) : (result.reason || note);
+    const result = await activate(acc);
+    toast(result.ok ? (result.toast || result.note) : result.note, 8000);
   } finally {
     busy = false;
-    paint(await api.profilesList(), note, { animate: true, kind });
-  }
-}
-
-async function login(acc) {
-  if (busy) return;
-  busy = true;
-  paint(await api.profilesList(), `Se ha abierto la página de Anthropic (en una ventana InPrivate de Edge, si lo tienes): entra${acc.email ? ` con ${acc.email}` : ' con la otra cuenta'}, comprueba que es esa cuenta y autoriza.`);
-  let note = 'No se ha iniciado sesión.';
-  let kind = '';
-  try {
-    const result = await api.profilesLogin(acc.id);
-    if (result.ok) kind = 'ok';
-    note = result.ok ? (result.reason || 'Sesión iniciada.') : (result.reason || note);
-  } finally {
-    busy = false;
-    paint(await api.profilesList(), note, { animate: true, kind });
   }
 }
 
@@ -273,5 +252,6 @@ export function wireAccounts() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && closeAccountsMenu()) { focusTerminal(); e.preventDefault(); e.stopPropagation(); }
   }, true);
+  wireAccountWizard({ use: (acc) => { useFromWizard(acc).catch((err) => api.log(`cuentas: ${err.message}`)); } });
   api.onProfilesUpdate(() => { if (!$('#acct-menu').hidden && !busy) api.profilesList().then((list) => paint(list)); });
 }

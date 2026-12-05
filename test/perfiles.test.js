@@ -14,7 +14,8 @@ const { tempDir } = require('./helpers');
 // Una marca que no debe aparecer en el perfil (se monta al ejecutar: no es una clave de verdad).
 const MARK = ['NO', 'SE', 'COPIA'].join('-');
 
-function setup(t, { logins = {}, logoutFails = false, plans = {} } = {}) {
+// hold: perfiles cuyo inicio de sesión se queda abierto hasta release(nombre, correo) o hasta matarlo.
+function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [] } = {}) {
   const dir = fs.realpathSync.native(tempDir(t));
   const principal = path.join(dir, 'principal');
   fs.mkdirSync(path.join(principal, 'projects', 'C--proyecto'), { recursive: true });
@@ -43,11 +44,19 @@ function setup(t, { logins = {}, logoutFails = false, plans = {} } = {}) {
     return { code: 0, stdout: JSON.stringify(email ? { loggedIn: true, authMethod: 'claude.ai', email, subscriptionType: 'max', planTier: 'max_20x', orgName: 'Org', ...(plans[email] || {}) } : { loggedIn: false }) };
   };
   // La ventana del inicio de sesión: «inicia sesión» con la cuenta que se diga para esa carpeta.
+  const waiting = new Map();
+  const killed = [];
   const open = (exe, args, opts) => {
     const child = new EventEmitter();
-    child.kill = () => {};
     const cfg = opts.env.CLAUDE_CONFIG_DIR.toLowerCase();
+    const name = path.basename(cfg);
+    child.kill = () => { killed.push(name); setImmediate(() => child.emit('exit', null)); };
     calls.push({ args, cfg, login: true, browser: opts.env.BROWSER });
+    if (hold.includes(name)) {
+      // Se queda abierto; release() hace de «autorizar» en la página (y Claude Code termina).
+      waiting.set(name, (email) => { if (email) loggedIn.set(cfg, email); child.emit('exit', 0); });
+      return child;
+    }
     setImmediate(() => {
       const email = logins[path.basename(cfg)];
       if (email) loggedIn.set(cfg, email);
@@ -56,8 +65,12 @@ function setup(t, { logins = {}, logoutFails = false, plans = {} } = {}) {
     return child;
   };
   const root = path.join(dir, 'cuentas');
-  const profiles = createProfiles({ store, findClaude: () => 'claude.exe', env: () => ({}), root, run, open });
-  return { dir, principal, root, profiles, data, calls, loggedIn, logins };
+  const started = [];
+  const profiles = createProfiles({ store, findClaude: () => 'claude.exe', env: () => ({}), root, run, open, onLogin: (info) => started.push(info) });
+  const release = (name, email) => { const go = waiting.get(name); waiting.delete(name); if (go) go(email); };
+  // Autoriza en la página sin que Claude Code haya terminado aún (la carrera con cancelar).
+  const authorize = (name, email) => loggedIn.set(path.join(root, name).toLowerCase(), email);
+  return { dir, principal, root, profiles, data, calls, loggedIn, logins, started, release, killed, authorize };
 }
 
 test('añadir una cuenta: su inicio de sesión es el de Claude Code y el contexto se comparte', async (t) => {
@@ -211,6 +224,59 @@ test('el plan es el nombre que da Anthropic (Ultra), no el nivel de límites que
   setPlan(path.join(s.root, 'cuenta-2', '.claude.json'), 'otra@ejemplo.invalid', 'Pro');
   await s.profiles.refresh();
   assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').planLabel, 'Ultra'); // se queda el de antes
+});
+
+test('el asistente: un intento a la vez, aviso al abrirse y cancelar sin borrar el perfil', async (t) => {
+  const s = setup(t, { hold: ['cuenta-2'] });
+  const adding = s.profiles.add({ key: 'intento-1' });
+  // Un segundo clic mientras tanto no crea otro perfil.
+  const twice = await s.profiles.add({ key: 'intento-2' });
+  assert.deepEqual([twice.ok, twice.busy], [false, true]);
+  await new Promise((r) => { setImmediate(r); });
+  assert.equal(s.started.length, 1);
+  assert.deepEqual([s.started[0].attempt, s.started[0].id], ['intento-1', 'cuenta-2']);
+  assert.ok(s.started[0].until > Date.now() + 14 * 60 * 1000, 'se cancela solo a los 15 minutos');
+  assert.equal(s.profiles.cancelLogin('intento-2'), false, 'cancelar otro intento no toca este');
+  assert.equal(s.profiles.cancelLogin('intento-1'), true);
+  const result = await adding;
+  assert.deepEqual([result.ok, result.cancelled, result.id], [false, true, 'cuenta-2']);
+  assert.deepEqual(s.killed, ['cuenta-2'], 'se cierra la ventana de Claude Code');
+  // El perfil se queda (sin terminar de añadir) y se puede volver a intentar.
+  const card = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([card.email, card.loggedIn], [null, false]);
+  assert.equal(s.profiles.list().length, 2);
+  const retry = s.profiles.login('cuenta-2', { key: 'intento-3' });
+  await new Promise((r) => { setImmediate(r); });
+  s.release('cuenta-2', 'informatica@ejemplo.invalid');
+  const again = await retry;
+  assert.deepEqual([again.ok, again.email], [true, 'informatica@ejemplo.invalid']);
+});
+
+test('si la interfaz se cae o se cierra la app, el inicio de sesión en marcha se cancela', async (t) => {
+  const s = setup(t, { hold: ['cuenta-2'] });
+  const adding = s.profiles.add({ key: 'intento-1' });
+  await new Promise((r) => { setImmediate(r); });
+  assert.equal(typeof s.started[0].privateWindow, 'boolean');
+  assert.equal(s.profiles.cancelAll(), true);
+  assert.equal((await adding).cancelled, true);
+  assert.equal(s.profiles.cancelAll(), false, 'ya no queda ninguno');
+  // Y se puede empezar otro (no se queda «ocupado»).
+  const next = s.profiles.login('cuenta-2', { key: 'intento-2', email: 'informatica@ejemplo.invalid' });
+  await new Promise((r) => { setImmediate(r); });
+  assert.deepEqual(s.calls.filter((c) => c.login).at(-1).args.slice(-2), ['--email', 'informatica@ejemplo.invalid'], 'al reintentar, la página viene con el correo pedido');
+  s.release('cuenta-2', 'informatica@ejemplo.invalid');
+  assert.equal((await next).ok, true);
+});
+
+test('si se cancela justo después de autorizar, la cuenta se queda', async (t) => {
+  const s = setup(t, { hold: ['cuenta-2'] });
+  const adding = s.profiles.add({ key: 'intento-1' });
+  await new Promise((r) => { setImmediate(r); });
+  s.authorize('cuenta-2', 'informatica@ejemplo.invalid');
+  s.profiles.cancelLogin('intento-1');
+  const result = await adding;
+  assert.deepEqual([result.ok, result.email], [true, 'informatica@ejemplo.invalid']);
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').loggedIn, true);
 });
 
 test('si se entra con otra cuenta que no es la pedida, se añade y se dice cuál', async (t) => {

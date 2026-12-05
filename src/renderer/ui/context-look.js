@@ -95,7 +95,7 @@ export function buttonOf({ note, items }, infos) {
   if (!count) {
     return items.length
       ? { state: 'off', count, lost, sheets: items.slice(0, 2).map(() => 'apagado'), title: 'Contexto del proyecto: está todo desactivado, así que Claude no lo recibe.' }
-      : { state: 'empty', count, lost, sheets: [], title: 'Contexto del proyecto: una nota y los documentos que Claude tiene presentes en esta pestaña' };
+      : { state: 'empty', count, lost, sheets: [], title: 'Contexto del proyecto: las instrucciones y los documentos que Claude tiene presentes en todas las pestañas de esta carpeta' };
   }
   const most = [...types].sort((a, b) => b[1] - a[1]);
   const rest = active - seen; // no está, no contesta o aún no se ha mirado

@@ -864,14 +864,6 @@ body.dragging #workspace * { pointer-events: none; }
 .acct-add-open { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 40px; border: 1px dashed var(--line2); border-radius: 10px; font-size: 13px; color: var(--dim); transition: border-color 0.2s, color 0.2s, background 0.2s; }
 .acct-add-open:hover:not(:disabled) { border-color: var(--claude); color: var(--txt); background: rgba(224, 138, 104, 0.06); }
 .acct-add-open:disabled { opacity: 0.5; cursor: default; }
-.acct-add { display: flex; flex-direction: column; gap: 6px; animation: acct-rise 0.25s ease-out; }
-.acct-add-row { display: flex; gap: 8px; }
-.acct-add-hint { font-size: 11px; color: var(--mute); }
-.acct-btn { flex: 0 0 auto; min-height: 36px; padding: 4px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--claude); }
-.acct-btn:hover:not(:disabled) { filter: brightness(1.08); }
-.acct-btn:disabled { opacity: 0.5; cursor: default; }
-.acct-input { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg2); color: var(--txt); font-size: 13px; }
-.acct-input:focus { border-color: var(--claude); outline: none; }
 .acct-shared { display: flex; align-items: center; gap: 7px; padding: 10px 2px 0; border-top: 1px solid var(--line); font-size: 11px; color: var(--mute); cursor: help; }
 .acct-shared svg { flex: none; color: var(--ok); }
 /* La inicial de la cuenta en uso, también en «Claude» de la barra (con más de una cuenta). */
@@ -1619,3 +1611,89 @@ dialog .btn-primary { background: var(--txt); }
 .tc-power-side b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
 .tc-power-side span { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .tc-power-lines { margin: 8px 0 0; padding: 0 0 0 16px; font-size: 12.5px; line-height: 1.5; color: var(--txt); }
+
+/* ── Asistente para añadir una cuenta de Claude (ui/account-wizard.js) ── */
+dialog.wz { width: 780px; overflow: hidden; }
+/* Lo que no quepa se desplaza dentro; la cabecera, los pasos y los botones, siempre a la vista. */
+.wz-box { display: flex; flex-direction: column; gap: 18px; max-height: calc(100vh - 118px); padding: 20px 24px; }
+.wz-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wz-top h1 { font-size: 17px; font-weight: 600; }
+.wz-close { width: 32px; height: 32px; }
+.wz-steps { --fill: 0; position: relative; display: flex; justify-content: space-between; margin: 0; padding: 0 22px; list-style: none; }
+.wz-steps::before, .wz-steps::after { content: ''; position: absolute; top: 15px; left: 52px; height: 3px; border-radius: 2px; }
+.wz-steps::before { right: 52px; background: var(--line); }
+.wz-steps::after { width: calc((100% - 104px) * var(--fill)); background: var(--claude); transition: width 0.55s cubic-bezier(0.3, 1.2, 0.5, 1); }
+.wz-step { position: relative; z-index: 1; display: flex; justify-content: center; width: 60px; }
+.wz-dot { display: flex; flex-direction: column; align-items: center; gap: 7px; cursor: pointer; }
+.wz-dot:disabled { cursor: default; }
+.wz-num { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--line2); background: var(--bg2); color: var(--mute); font-size: 13px; font-weight: 600; transition: background 0.3s, border-color 0.3s, color 0.3s; }
+.wz-label { font-size: 11.5px; color: var(--mute); white-space: nowrap; }
+.wz-dot.now .wz-num { border-color: var(--claude); background: rgba(224, 138, 104, 0.15); color: var(--claude); }
+.wz-dot.now .wz-label { color: var(--txt); }
+.wz-dot.done .wz-num { border-color: var(--claude); background: var(--claude); color: var(--ink); }
+.wz-dot:not(:disabled):hover .wz-num { border-color: var(--claude); }
+.wz-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.wz-art { display: flex; align-items: center; justify-content: center; min-height: 260px; padding: 18px; border-radius: 14px; background: var(--bg1); border: 1px solid var(--line); }
+.wz-art > [hidden] { display: none !important; }
+.wz-mail { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.wz-mail label { font-size: 12.5px; color: var(--dim); }
+.wz-mail input { height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line2); background: var(--bg0); color: var(--txt); font: inherit; font-size: 14px; user-select: text; }
+.wz-mail input:focus { outline: none; border-color: var(--claude); }
+.wz-mail input[readonly] { color: var(--dim); }
+.wz-mail span { font-size: 12px; color: var(--mute); }
+.wz-mail span.wz-bad { color: var(--attn); }
+.wz-mail input[aria-invalid="true"] { border-color: var(--attn); }
+.wz-private[hidden] { display: none; }
+/* El dibujo de la página de Anthropic: claro, como la de verdad, con lo que hay que pulsar resaltado. */
+.wz-browser { width: 100%; overflow: hidden; border-radius: 10px; background: #F6F5F1; color: #1F1E1D; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); }
+.wz-bar { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; background: #2A2F38; }
+.wz-private { padding: 2px 8px; border-radius: 10px; background: var(--focus); color: var(--ink); font-size: 10.5px; font-weight: 600; }
+.wz-url { font-family: var(--mono); font-size: 10.5px; color: #C9CED6; }
+.wz-page { display: flex; flex-direction: column; gap: 9px; padding: 16px; font-size: 11.5px; }
+.wz-page-title { font-family: Georgia, serif; font-size: 20px; text-align: center; }
+.wz-field, .wz-dark, .wz-go { display: flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 7px; }
+.wz-field { border: 1px solid #CFCAC0; background: #fff; color: #5F5C57; overflow: hidden; white-space: nowrap; }
+.wz-field b { margin-left: 4px; color: #1F1E1D; }
+.wz-dark { justify-content: center; background: #1F1E1D; color: #fff; }
+.wz-go { justify-content: center; background: #D97757; color: #fff; font-weight: 600; }
+.wz-who { font-size: 10.5px; color: #5F5C57; text-align: center; overflow-wrap: anywhere; }
+[data-hl].on { outline: 2px solid var(--claude); outline-offset: 2px; animation: wz-ring 1.6s infinite; }
+@keyframes wz-ring { 0%, 100% { box-shadow: 0 0 0 0 rgba(224, 138, 104, 0.75); } 50% { box-shadow: 0 0 0 7px rgba(224, 138, 104, 0); } }
+.wz-done { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.wz-avatar { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; color: var(--ink); font-size: 26px; font-weight: 600; box-shadow: 0 0 0 6px rgba(127, 212, 160, 0.25); }
+.wz-done-email { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.wz-done-plan { padding: 2px 8px; border-radius: 6px; background: var(--line); color: #C9CED6; font-family: var(--mono); font-size: 11px; }
+.wz-text { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
+.wz-count { font-family: var(--mono); font-size: 11px; color: var(--claude); }
+.wz-text h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.wz-text p { font-size: 14px; line-height: 1.55; color: #C9CED6; }
+[data-phase="error"] .wz-text h2 { color: var(--attn); }
+.wz-tip { display: flex; gap: 10px; padding: 11px 12px; border-radius: 10px; background: rgba(242, 184, 102, 0.08); border: 1px solid rgba(242, 184, 102, 0.3); color: #E9D6B2; font-size: 12.5px; line-height: 1.45; }
+.wz-tip[hidden] { display: none; }
+.wz-tip svg { flex: none; margin-top: 1px; color: var(--warn); }
+.wz-foot { display: flex; align-items: center; gap: 10px; }
+.wz-wait { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 12px; color: var(--dim); }
+.wz-wait[hidden] { display: none; }
+.wz-wait i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid rgba(224, 138, 104, 0.3); border-top-color: var(--claude); animation: wz-spin 0.8s linear infinite; }
+.wz-foot .wz-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wz-foot .btn:first-of-type { margin-left: auto; }
+.wz-foot .btn { height: 40px; padding: 0 18px; border-radius: 10px; }
+.wz-foot .btn-primary { background: var(--claude); border-color: var(--claude); color: var(--ink); }
+.wz-foot .btn-primary:disabled { background: var(--bg1); border-color: var(--line2); color: var(--dim); opacity: 1; }
+@keyframes wz-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { [data-hl].on, .wz-wait i { animation: none; } .wz-steps::after { transition: none; } }
+/* Ventana estrecha o baja: una columna; el dibujo se quita (el correo y la cuenta se quedan). */
+@media (max-width: 760px), (max-height: 620px) {
+  .wz-box { gap: 12px; padding: 14px 16px; }
+  .wz-body { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .wz-browser { display: none; }
+  .wz-art { min-height: 0; padding: 12px; }
+  .wz-art:has(> .wz-browser:not([hidden])) { display: none; }
+  .wz-label, .wz-count { display: none; }
+  .wz-text { gap: 8px; }
+  .wz-text h2 { font-size: 17px; }
+  .wz-text p { font-size: 13px; line-height: 1.45; }
+  .wz-tip { padding: 8px 10px; font-size: 12px; }
+  .wz-avatar { width: 44px; height: 44px; font-size: 18px; }
+}
+

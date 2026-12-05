@@ -2,12 +2,14 @@
 import { forgetActivity } from './activity.js';
 import { saveAll } from './closing.js';
 import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
-import { cleanContext } from './context.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
 import { codexWait } from './session-events.js';
 import { createView, restartSession } from './sessions.js';
-import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru } from './state.js';
+import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru, folders } from './state.js';
+
+// El contexto de la carpeta (el mismo para todas sus pestañas); lo que traiga de antes se le junta.
+const folderContext = (cwd, legacy) => { if (legacy) folders.adopt(cwd, legacy); return folders.of(cwd); };
 import { wrapUp, askFailed, cancelWrapUp, gracefulExit } from './status.js';
 import { focusTerminal } from './views.js';
 
@@ -64,7 +66,7 @@ export function addTab(fields, mode) {
     zoom: fields.zoom || 1,
     extraOpen: false,
     extraHeight: fields.extraHeight || 0,
-    context: cleanContext(fields.context),
+    context: folderContext(fields.cwd, fields.context),
     contextOpen: false,
   };
   S.tabs.push(tab);
@@ -76,7 +78,7 @@ export function addTab(fields, mode) {
 function addRecent(tab) {
   const same = (r) => r.cwd.toLowerCase() === tab.cwd.toLowerCase() && r.name === tab.name;
   S.recents = [
-    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, zoom: tab.zoom, extraHeight: tab.extraHeight, context: tab.context },
+    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, zoom: tab.zoom, extraHeight: tab.extraHeight },
     ...S.recents.filter((r) => !same(r)),
   ].slice(0, MAX_RECENTS);
 }

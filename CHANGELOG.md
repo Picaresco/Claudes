@@ -4,6 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.45.0 — 2026-12-05
+- Cuentas de Claude: «Añadir otra cuenta» abre un asistente que te guía paso a paso (correo, ventana privada, código, autorizar y listo), con un dibujo de la página que resalta lo que hay que pulsar. Cuando autorizas, pasa solo al último paso y desde ahí puedes usar la cuenta.
+- Mientras espera, el asistente dice cuánto queda. Esc, la × o «Cancelar» cancelan el inicio de sesión y cierran la ventana de Claude Code.
+- Al pulsar una cuenta con la sesión cerrada (también la que estás usando) se abre el mismo asistente para volver a entrar, con su correo ya escrito.
+- Panel «Contexto»: las instrucciones y los documentos son ahora de la carpeta del proyecto, no de la pestaña. Todas las pestañas abiertas en esa carpeta los comparten, y no se pierden al cerrarlas. Lo que ya tenías se conserva; si había varias pestañas de la misma carpeta con notas distintas, se juntan.
+
 ## 0.44.2 — 2026-12-05
 - Cuentas de Claude: cada tarjeta muestra el plan con el nombre que da Anthropic (por ejemplo, «Ultra»). Antes salía «Max 20x» en las cuentas Ultra, porque Claude Code solo informa del nivel de límites.
 

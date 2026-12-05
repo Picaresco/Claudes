@@ -1,60 +1,25 @@
 // ── Contexto del proyecto ────────────────────────────────────────
-// Cada pestaña puede tener una nota y una lista de documentos y carpetas que
-// Claude tiene presentes en todas sus sesiones. Aquí se editan; el proceso
-// principal (src/main/context.js) se los da a Claude.
+// Cada carpeta de proyecto puede tener sus instrucciones y una lista de documentos
+// y carpetas que Claude tiene presentes en todas sus sesiones, en cualquier pestaña
+// abierta en ella (folder-context.js). Aquí se editan; el proceso principal
+// (src/main/context.js) se los da a Claude.
 import { SVG, colorHex } from './constants.js';
 import { buttonOf, dropText, hintOf, leafOf, sheetsOf, textOf } from './context-look.js';
 import { createWatch } from './context-watch.js';
 import { api, $, el } from './dom.js';
 import { buildGeneralStrip } from './instructions.js';
+import { MAX_CONTEXT_ITEMS, cleanContext, folderKey, webUrl } from './folder-context.js';
 import { imageLabelCounts, learnImageLabels, formatSize } from './preview.js';
 import { renderToolbar } from './render.js';
-import { S, views, byId, save, toast } from './state.js';
+import { S, views, byId, folders, save, toast } from './state.js';
 import { joinPaths } from './terminals.js';
 import { fitView, focusTerminal } from './views.js';
 
-const MAX_CONTEXT_ITEMS = 100;
-const emptyContext = () => ({ note: '', items: [] });
+export { cleanContext };
 
-export function cleanContext(raw) {
-  const ctx = emptyContext();
-  if (!raw || typeof raw !== 'object') return ctx;
-  ctx.note = typeof raw.note === 'string' ? raw.note.slice(0, 8000) : '';
-  const seen = new Set();
-  for (const item of Array.isArray(raw.items) ? raw.items : []) {
-    if (!item) continue;
-    if (typeof item.url === 'string') {
-      // Enlace web: { url, title, warning, enabled }.
-      const url = webUrl(item.url);
-      if (!url || seen.has(url)) continue;
-      seen.add(url);
-      ctx.items.push({
-        url,
-        title: typeof item.title === 'string' ? item.title.slice(0, 160) : null,
-        warning: item.warning === 'login' || item.warning === 'error' ? item.warning : null,
-        enabled: item.enabled !== false,
-      });
-    } else if (typeof item.path === 'string' && item.path && !seen.has(item.path.toLowerCase())) {
-      seen.add(item.path.toLowerCase());
-      ctx.items.push({ path: item.path, enabled: item.enabled !== false });
-    }
-    if (ctx.items.length >= MAX_CONTEXT_ITEMS) break;
-  }
-  return ctx;
-}
-
-// La dirección normalizada si es un enlace http(s); si no, null.
-function webUrl(text) {
-  try {
-    const url = new URL(String(text).trim());
-    return /^https?:$/.test(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
+// El de la carpeta de la pestaña: el mismo objeto en todas sus pestañas (folder-context.js).
 function ensureContext(tab) {
-  if (!tab.context) tab.context = emptyContext();
+  if (!tab.context || tab.context !== folders.of(tab.cwd)) tab.context = folders.of(tab.cwd);
   return tab.context;
 }
 
@@ -87,7 +52,7 @@ export function recheckContext() {
 
 // Se pinta con lo que se sabe; lo que falte (y todo lo activo, al cambiar de pestaña) se mira aparte.
 export function paintContextButton(tab) {
-  const ctx = tab.context || emptyContext();
+  const ctx = ensureContext(tab);
   const look = buttonOf(ctx, ctx.items.map(watch.info));
   const same = button.tab === tab;
   const node = $('#btn-context');
@@ -213,7 +178,7 @@ export function buildContextPanel(view) {
   const head = el('div', 'ctx-head');
   const titles = el('div', 'ctx-titles');
   view.ctxTitle = el('h2', '', 'Contexto del proyecto');
-  titles.append(view.ctxTitle, el('p', 'ctx-sub', 'Claude lo recuerda en cada sesión'));
+  titles.append(view.ctxTitle, el('p', 'ctx-sub', 'Claude lo recuerda en cada pestaña de esta carpeta'));
   view.ctxTiny = tinyFolder([]);
   const close = el('button', 'icon-btn ctx-close');
   close.innerHTML = SVG.close;
@@ -228,7 +193,7 @@ export function buildContextPanel(view) {
   const general = buildGeneralStrip();
   view.ctxGeneral = general;
   const noteLabel = el('label', 'ctx-label ctx-label-row');
-  noteLabel.append(el('span', '', 'Instrucciones para este proyecto'), el('small', '', 'solo aquí'));
+  noteLabel.append(el('span', '', 'Instrucciones para este proyecto'), el('small', '', 'en esta carpeta'));
   view.ctxNote = el('textarea', 'ctx-note');
   view.ctxNote.id = `ctx-note-${view.tab.id}`;
   noteLabel.htmlFor = view.ctxNote.id;
@@ -402,15 +367,22 @@ const contextTimers = new Map();
 
 // Algo ha cambiado: se guarda, se repinta y se avisa al proceso principal (que
 // se lo dará a Claude en su siguiente mensaje si la sesión está abierta).
+// Vale para todas las pestañas de la misma carpeta: cada una se repinta y avisa por su sesión.
 function contextChanged(view, listChanged = true) {
   save();
   renderToolbar();
-  if (listChanged) renderContextItems(view);
-  clearTimeout(contextTimers.get(view.tab.id));
-  contextTimers.set(view.tab.id, setTimeout(() => {
-    api.contextUpdate(view.tab.id, view.tab.name, ensureContext(view.tab)).catch(() => { /* se aplicará al reiniciar */ });
-    if (!view.ctxSent.hidden) refreshContextPrompt(view);
-  }, 400));
+  const key = folderKey(view.tab.cwd);
+  for (const v of views.values()) {
+    if (folderKey(v.tab.cwd) !== key) continue;
+    // Los paneles cerrados se ponen al día al abrirlos (syncContextPanel): repintar mira cada documento.
+    if (listChanged && (v === view || v.tab.contextOpen)) renderContextItems(v);
+    else if (v !== view && v.ctxNote && document.activeElement !== v.ctxNote) v.ctxNote.value = ensureContext(v.tab).note;
+    clearTimeout(contextTimers.get(v.tab.id));
+    contextTimers.set(v.tab.id, setTimeout(() => {
+      api.contextUpdate(v.tab.id, v.tab.name, ensureContext(v.tab)).catch(() => { /* se aplicará al reiniciar */ });
+      if (!v.ctxSent.hidden) refreshContextPrompt(v);
+    }, 400));
+  }
 }
 
 // Lo recién añadido: la próxima vez que se pinte la lista, entra con su animación.
@@ -588,7 +560,7 @@ export function wireDropChoice(view, wrap) {
     return node;
   };
   const pasteZone = zone('Pegar en el mensaje', 'Como siempre: la ruta, la imagen o el enlace va en lo que estás escribiendo, solo para esta pregunta.');
-  const ctxZone = zone('Añadir al contexto del proyecto', 'Se queda guardado en esta pestaña y Claude lo tendrá presente en todas las sesiones.');
+  const ctxZone = zone('Añadir al contexto del proyecto', 'Se queda guardado para esta carpeta: Claude lo tendrá presente en todas sus pestañas y sesiones.');
   overlay.append(pasteZone, ctxZone);
   wrap.append(overlay);
   let hideTimer = null;

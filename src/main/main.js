@@ -416,6 +416,7 @@ if (!app.requestSingleInstanceLock()) {
       // La interfaz se ha caído: las sesiones se retoman al recargarla.
       onCrash: () => {
         if (workflow) workflow.closeAll(); // los mapas que tenía abiertos ya no lo están
+        if (profiles) profiles.cancelAll(); // la interfaz nueva no sabría qué inicio de sesión era suyo
         return ptys.closeAll();
       },
     });
@@ -736,7 +737,7 @@ if (!app.requestSingleInstanceLock()) {
     // instalada. Solo junto con CLAUDES_USER_DATA (si no, la lista guardada sería la de la app de
     // siempre) y en ruta absoluta (las pestañas arrancan en la carpeta de su proyecto).
     const profilesDir = process.env.CLAUDES_USER_DATA && process.env.CLAUDES_PROFILES_DIR ? path.resolve(process.env.CLAUDES_PROFILES_DIR) : undefined;
-    profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}), root: profilesDir });
+    profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}), root: profilesDir, onLogin: (info) => send('profiles:loginStarted', info) });
     profiles.ensure();
     const accountInfo = () => { const all = profiles.list(); const active = all.find((p) => p.active) || {}; return { email: active.email || null, count: all.length, index: Math.max(0, all.indexOf(active)) }; };
     limits.setProfile(profiles.active(), accountInfo());
@@ -925,6 +926,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => {
     ptys.killAll();
+    if (profiles) profiles.cancelAll(); // no queda abierta la ventana de Claude Code de un inicio de sesión
     codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
     codexState.stop();
     if (optimizeChecker) optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar

@@ -165,7 +165,8 @@ test('si la interfaz no se puede cargar, la app no arranca a medias', async () =
 
 test('la interfaz cuenta la recarga y main.js cierra las sesiones', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
-  assert.match(read('main/main.js'), /onCrash: \(\) => \{\s+if \(workflow\) workflow\.closeAll\(\);[^\n]*\n\s+return ptys\.closeAll\(\);/);
+  // …y cancela el inicio de sesión de una cuenta que estuviera abierto (la interfaz nueva no sabría cuál es).
+  assert.match(read('main/main.js'), /onCrash: \(\) => \{\s+if \(workflow\) workflow\.closeAll\(\);[^\n]*\n\s+if \(profiles\) profiles\.cancelAll\(\);[^\n]*\n\s+return ptys\.closeAll\(\);/);
   assert.match(read('main/ipc.js'), /crashed: wm\.takeCrash\(\)/);
   assert.match(read('renderer/renderer.js'), /info\.crashed/);
 });

@@ -109,12 +109,21 @@ function registerIpc({
     if (result.ok && limits) limits.setProfile(profiles.active(), profiles.accountInfo());
     return { ...result, accounts: accounts() };
   });
-  ipcMain.handle('profiles:add', async (_e, email) => {
-    const result = await profiles.add({ email: typeof email === 'string' ? email.trim().slice(0, 200) : null });
+  // El intento del asistente de cuentas (para cancelarlo): lo elige la interfaz antes de pedirlo.
+  const attemptKey = (key) => (typeof key === 'string' && /^[\w-]{1,64}$/.test(key) ? key : null);
+  ipcMain.handle('profiles:add', async (_e, email, key) => {
+    const result = await profiles.add({ email: typeof email === 'string' ? email.trim().slice(0, 200) : null, key: attemptKey(key) });
     if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
     return { ...result, accounts: accounts() };
   });
-  ipcMain.handle('profiles:login', async (_e, id) => ({ ...(await profiles.login(profileId(id))), accounts: accounts() }));
+  // email: el que se pidió en el asistente, para rellenarlo al volver a intentarlo (no se da por bueno).
+  ipcMain.handle('profiles:login', async (_e, id, key, email) => {
+    const result = await profiles.login(profileId(id), { key: attemptKey(key), email: typeof email === 'string' && email.trim() ? email.trim().slice(0, 200) : null });
+    // Si es la que está en uso y ha entrado otra cuenta, la barra tiene que decirlo.
+    if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    return { ...result, accounts: accounts() };
+  });
+  ipcMain.handle('profiles:cancelLogin', (_e, key) => { const k = attemptKey(key); return k ? profiles.cancelLogin(k) : false; });
   ipcMain.handle('profiles:remove', async (_e, id) => {
     const result = await profiles.remove(profileId(id));
     if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());

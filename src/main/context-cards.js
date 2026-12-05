@@ -61,8 +61,10 @@ const keyOf = (item) => (item.url ? `enlace ${item.url}` : `archivo ${path.resol
 // para prune(); null si no se sabe.
 function savedItems(ui) {
   if (!ui || !Array.isArray(ui.tabs)) return null;
-  return [...ui.tabs, ...(Array.isArray(ui.recents) ? ui.recents : [])]
-    .flatMap((tab) => (tab && tab.context && Array.isArray(tab.context.items) ? tab.context.items : []))
+  // Desde la 0.45 el contexto va por carpeta (ui.contexts); antes, con cada pestaña o reciente.
+  const folders = ui.contexts && typeof ui.contexts === 'object' ? Object.values(ui.contexts) : [];
+  return [...ui.tabs, ...(Array.isArray(ui.recents) ? ui.recents : [])].map((tab) => tab && tab.context).concat(folders)
+    .flatMap((ctx) => (ctx && Array.isArray(ctx.items) ? ctx.items : []))
     .filter((item) => item && (typeof item.url === 'string' || (typeof item.path === 'string' && item.path)));
 }
 

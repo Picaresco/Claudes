@@ -163,7 +163,7 @@ test('al pasar el ratón por el botón, dice qué hay dentro', async () => {
   assert.equal(title(each.map(() => ON), each), 'Contexto del proyecto: 1 imagen, 1 texto, 1 archivo, 1 carpeta, 1 enlace, 1 Excel y 1 PowerPoint.');
   const twice = each.flatMap((info) => [info, info]);
   assert.equal(title(twice.map(() => ON), twice), 'Contexto del proyecto: 2 imágenes, 2 textos, 2 archivos, 2 carpetas, 2 enlaces, 2 Excel y 2 PowerPoint.');
-  assert.match(title([], []), /^Contexto del proyecto: una nota y los documentos/); // vacío: para qué sirve
+  assert.match(title([], []), /^Contexto del proyecto: las instrucciones y los documentos .* de esta carpeta$/); // vacío: para qué sirve
 });
 
 test('al pasar el ratón, dice cómo lo usa Claude y cómo abrirlo', async () => {

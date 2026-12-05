@@ -13,7 +13,7 @@ import { EFFORT_LEVELS } from './ui/constants.js';
 import { renderCodex, codexInfo } from './ui/codex.js';
 import { setOptimizeHint } from './ui/optimize.js';
 import { COLORS, BASE_FONT, MAX_RECENTS } from './ui/constants.js';
-import { cleanContext, addToContext, addLinks } from './ui/context.js';
+import { addToContext, addLinks } from './ui/context.js';
 import { renderDebug } from './ui/debug.js';
 import { api, $ } from './ui/dom.js';
 import { wireTabs, wireChrome, wireDialog, wireKeyboard } from './ui/events.js';
@@ -26,7 +26,7 @@ import { renderTabs, renderStatusbar, layout } from './ui/render.js';
 import { onHook, onPtyExit, onReviewResult } from './ui/session-events.js';
 import { createView } from './ui/sessions.js';
 import { sleepAfterMs, setSleepAfterMs, sleepIdleSessions } from './ui/sleep.js';
-import { S, views, terms, info, setInfo, byId, clamp, touchMru, toast, save } from './ui/state.js';
+import { S, views, terms, info, setInfo, byId, clamp, touchMru, toast, save, folders } from './ui/state.js';
 import { setStatus } from './ui/status.js';
 import { activate, closeAll } from './ui/tabs.js';
 import { pasteClip } from './ui/terminals.js';
@@ -40,6 +40,11 @@ function restore(saved) {
   const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
   const validColor = (v) => (COLORS.some((c) => c.key === v) ? v : '');
   const validShell = (v) => (info.shells.some((s) => s.key === v) ? v : 'powershell');
+  // El contexto de cada carpeta; el que se guardaba con cada pestaña o reciente (antes de la 0.45) se le
+  // junta sin perder nada.
+  folders.load(saved.contexts, saved.contextsLeftover);
+  const leftBefore = folders.leftover().length;
+  const ctxOf = (raw) => { folders.adopt(String(raw.cwd), raw.context); return folders.of(String(raw.cwd)); };
   const seen = new Set();
   for (const raw of Array.isArray(saved.tabs) ? saved.tabs : []) {
     if (!raw || typeof raw.id !== 'string' || !raw.cwd || seen.has(raw.id)) continue;
@@ -54,7 +59,7 @@ function restore(saved) {
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraOpen: Boolean(raw.extraOpen),
       extraHeight: Number(raw.extraHeight) || 0,
-      context: cleanContext(raw.context),
+      context: ctxOf(raw),
       contextOpen: Boolean(raw.contextOpen),
       // El modelo y el esfuerzo elegidos para esta pestaña (null: los predeterminados).
       model: typeof raw.model === 'string' && /^[\w.[\]-]{2,60}$/.test(raw.model) ? raw.model : null,
@@ -76,8 +81,12 @@ function restore(saved) {
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraHeight: Number(raw.extraHeight) || 0,
-      context: cleanContext(raw.context),
     });
+    folders.adopt(String(raw.cwd), raw.context);
+  }
+  // Al juntar las de varias pestañas de una carpeta, lo que no cabía se guarda aparte (no se pierde).
+  if (folders.leftover().length > leftBefore) {
+    setTimeout(() => toast('Al juntar el contexto de varias pestañas de la misma carpeta, parte no cabía (más de 8000 caracteres o de 100 documentos). No se ha perdido: está guardado aparte en el estado de ClaudHome (contextsLeftover).', 20000), 1500);
   }
   S.activeId = typeof saved.activeId === 'string' ? saved.activeId : null;
   S.focusSide = saved.focusSide === 'right' ? 'right' : 'left';

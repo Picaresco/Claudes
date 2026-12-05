@@ -62,6 +62,10 @@ const PRIVATE_BROWSER = [
   '',
 ].join('\r\n');
 
+// ¿Está Edge donde lo busca abrir-en-privado.cmd?
+const hasEdge = () => [process.env['ProgramFiles(x86)'], process.env.ProgramFiles].filter(Boolean)
+  .some((dir) => fs.existsSync(path.join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe')));
+
 const BOM = new RegExp(`^${String.fromCharCode(0xfeff)}`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(BOM, '')); } catch { return null; } };
 function writeJson(file, data) {
@@ -102,13 +106,18 @@ function linksTo(link, target) {
 
 // store: store.js · findClaude() · env(): entorno base de los procesos (childEnv) · root: carpeta de
 // los perfiles añadidos · run(file, args, opts) → { code, stdout } (para las pruebas) · open(file, args,
-// opts) → proceso (la ventana del inicio de sesión; para las pruebas).
-function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...process.env }), root = path.join(os.homedir(), '.claude-cuentas'), run = null, open = null }) {
+// opts) → proceso (la ventana del inicio de sesión; para las pruebas) · onLogin({ attempt, id, until }): se
+// ha abierto el inicio de sesión de ese intento y se cancela solo a esa hora (el asistente lo cuenta).
+function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...process.env }), root = path.join(os.homedir(), '.claude-cuentas'), run = null, open = null, onLogin = () => {} }) {
   const principalDir = () => configDir();
   const saved = () => store.get('claudeProfiles', []) || []; // [{ id, dir, email, plan, org }]
   const save = (list) => store.set('claudeProfiles', list);
   const principalInfo = () => store.get('claudePrincipal', null) || {}; // { email, plan, org }
   let activeId = store.get('claudeProfile', PRINCIPAL);
+  // El inicio de sesión en marcha (uno a la vez): { key (el del asistente), id, cancelled, kill }. Se
+  // reserva antes de crear el perfil: un doble clic no crea dos, y cancelar un intento no toca otro.
+  let attempt = null;
+  const BUSY = 'Ya hay un inicio de sesión en marcha: termínalo o cancélalo antes.';
   if (activeId !== PRINCIPAL && !saved().some((p) => p.id === activeId)) activeId = PRINCIPAL;
 
   const find = (id) => saved().find((p) => p.id === id) || null;
@@ -217,18 +226,51 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
 
   // Un perfil nuevo y su inicio de sesión en la página de Anthropic (una ventana de Claude Code, por
   // si hay que pegar un código). email: para rellenarlo en la página. → { ok, reason, id, email }
-  async function add({ email = null } = {}) {
+  // key: el intento del asistente (para cancelarlo). Si no se puede preparar, sin id: se repite el alta.
+  async function add({ email = null, key = null } = {}) {
+    if (attempt) return { ok: false, busy: true, reason: BUSY };
+    const mine = { key, id: null, cancelled: false, kill: null };
+    attempt = mine;
     const ids = saved().map((p) => Number((/^cuenta-(\d+)$/.exec(p.id) || [])[1]) || 1);
     const id = `cuenta-${Math.max(1, ...ids) + 1}`;
     const dir = path.join(root, id);
-    try { prepare(dir); } catch (err) { return { ok: false, reason: `No se ha podido preparar el perfil (${err.message}).` }; }
+    try { prepare(dir); } catch (err) { attempt = null; return { ok: false, reason: `No se ha podido preparar el perfil (${err.message}).` }; }
     save([...saved(), { id, dir, email: null, plan: null }]);
     log(`perfil ${id}: creado en ${dir}; inicio de sesión de Claude Code`);
-    return login(id, { email });
+    return login(id, { email, key, mine });
   }
 
-  // Iniciar sesión en un perfil (otra vez, si caducó). → { ok, reason, id, email }
-  async function login(id, { email = null } = {}) {
+  // Cancela el intento key (Esc o «Cancelar» en el asistente): se cierra la ventana de Claude Code y el
+  // inicio de sesión acaba como siempre (si ya se había autorizado, la cuenta se queda). → si lo había.
+  function cancelLogin(key) {
+    if (!attempt || attempt.key !== key) return false;
+    return cancelAll();
+  }
+
+  // El que haya, sea de quien sea: la interfaz se ha caído (ya no sabe cuál era) o se cierra la app.
+  function cancelAll() {
+    if (!attempt) return false;
+    attempt.cancelled = true;
+    if (attempt.kill) attempt.kill();
+    log(`perfil ${attempt.id || '(nuevo)'}: inicio de sesión cancelado`);
+    return true;
+  }
+
+  // Iniciar sesión en un perfil (otra vez, si caducó). → { ok, reason, id, email, cancelled }
+  // mine: el intento ya reservado por add.
+  async function login(id, { email = null, key = null, mine = null } = {}) {
+    if (!mine && attempt) return { ok: false, busy: true, reason: BUSY, id };
+    const own = mine || { key, id, cancelled: false, kill: null };
+    own.id = id;
+    attempt = own;
+    try {
+      return await loginNow(id, email, own);
+    } finally {
+      if (attempt === own) attempt = null;
+    }
+  }
+
+  async function loginNow(id, email, own) {
     const p = find(id);
     const exe = findClaude();
     if (!p || !p.dir || !exe) return { ok: false, reason: p ? 'No se encuentra Claude Code.' : 'Ese perfil ya no está.', id };
@@ -243,23 +285,33 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     try { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(browser, PRIVATE_BROWSER); privateOk = true; } catch (err) { log(`perfiles: no se ha podido preparar la ventana privada (${err.message})`); }
     const opts = { env: { ...env(), NoDefaultCurrentDirectoryInExePath: '1', CLAUDE_CONFIG_DIR: dir, ...(privateOk ? { BROWSER: browser } : {}) }, cwd: os.homedir(), windowsHide: true, stdio: 'ignore' };
     const cmd = loginCommand(exe, args);
-    const code = await new Promise((resolve) => {
+    const code = own.cancelled ? null : await new Promise((resolve) => {
       let child;
       try { child = open ? open(exe, args, opts) : spawn(cmd.file, cmd.args, { ...opts, env: { ...opts.env, ...cmd.env } }); } catch { resolve(null); return; }
-      const timer = setTimeout(() => {
+      let ended = false;
+      let late = null;
+      const finish = (c) => { if (ended) return; ended = true; clearTimeout(timer); clearTimeout(late); own.kill = null; resolve(c); };
+      // Se cierra la ventana (plazo o cancelación) y se espera a que acabe; si no avisa, a los 5 s.
+      own.kill = () => {
         // También la ventana de Claude Code que abrió Start-Process, no solo el PowerShell que espera.
         if (!open && child.pid) spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
         else { try { child.kill(); } catch { /* ya no está */ } }
-        resolve(null);
-      }, LOGIN_MS);
-      child.on('error', () => { clearTimeout(timer); resolve(null); });
-      child.on('exit', (c) => { clearTimeout(timer); resolve(c); });
+        if (!late) late = setTimeout(() => finish(null), 5000);
+      };
+      const timer = setTimeout(() => own.kill && own.kill(), LOGIN_MS);
+      child.on('error', () => finish(null));
+      child.on('exit', (c) => finish(own.cancelled ? null : c));
+      // privateWindow: se abre en una ventana InPrivate de Edge (sin Edge, el navegador de siempre).
+      try { onLogin({ attempt: own.key, id, until: Date.now() + LOGIN_MS, privateWindow: privateOk && hasEdge() }); } catch { /* sin asistente */ }
     });
     const s = await status(id, dir);
     if (!find(id)) return { ok: false, reason: 'Ese perfil se ha quitado mientras se iniciaba sesión.', id };
     // Si no se ha entrado, se queda con lo que tenía (el correo sigue diciendo de quién es).
     save(saved().map((x) => (x.id === id ? (s.loggedIn ? { ...x, email: s.email || null, plan: s.plan || null, planLabel: s.planLabel || null, org: s.org || null, loggedIn: true } : { ...x, loggedIn: false }) : x)));
-    if (!s.loggedIn) return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
+    if (!s.loggedIn) {
+      if (own.cancelled) return { ok: false, cancelled: true, reason: 'Inicio de sesión cancelado.', id };
+      return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
+    }
     // Repetida: otra cuenta con ese correo y la sesión iniciada (una caducada no cuenta: esta la sustituye).
     const twin = list().find((x) => x.id !== id && x.loggedIn && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());
     if (twin) {
@@ -326,7 +378,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     }
   }
 
-  return { list, refresh, ensure, add, login, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
+  return { list, refresh, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
 }
 
 module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };

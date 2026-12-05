@@ -1,6 +1,7 @@
 // ── Estado ───────────────────────────────────────────────────────
 import { colorHex, BASE_FONT } from './constants.js';
 import { api, $, el } from './dom.js';
+import { createFolderContexts } from './folder-context.js';
 
 // Lo que se guarda en disco. Cada pestaña: { id, name, cwd, color, shell,
 // sessionId, zoom, extraOpen, extraHeight }.
@@ -8,6 +9,8 @@ import { api, $, el } from './dom.js';
 export const S = { tabs: [], activeId: null, split: null, focusSide: 'left', recents: [], lastShell: 'powershell', actScale: 1 };
 
 export const views = new Map(); // id de pestaña → vista (terminales y estado en vivo)
+// El contexto del proyecto de cada carpeta (instrucciones y documentos): lo comparten sus pestañas.
+export const folders = createFolderContexts();
 export const terms = new Map(); // id de proceso → terminal que muestra su salida
 export let info = { shells: [], windowsBuild: 0, claudeFound: true };
 export const setInfo = (value) => { info = value; };
@@ -36,7 +39,7 @@ export const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 export const fontSizeFor = (zoom) => Math.max(8, Math.round(BASE_FONT * (zoom || 1)));
 export const visibleIds = () => (S.split ? [S.split.left, S.split.right] : S.activeId ? [S.activeId] : []);
 export const isWatched = (view) => winFocused && visibleIds().includes(view.tab.id);
-export const dialogOpen = () => $('#dlg-new').open || $('#dlg-update').open || $('#dlg-log').open || $('#dlg-plan').open;
+export const dialogOpen = () => $('#dlg-new').open || $('#dlg-update').open || $('#dlg-log').open || $('#dlg-plan').open || $('#dlg-account').open;
 
 export function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -50,9 +53,11 @@ export function newId() {
 export function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
+    // El contexto va por carpeta (contexts), no dentro de cada pestaña.
     api.saveState({
-      tabs: S.tabs, activeId: S.activeId, split: S.split, focusSide: S.focusSide,
-      recents: S.recents, lastShell: S.lastShell, actScale: S.actScale,
+      tabs: S.tabs.map(({ context: _context, ...tab }) => tab), activeId: S.activeId, split: S.split, focusSide: S.focusSide,
+      recents: S.recents, lastShell: S.lastShell, actScale: S.actScale, contexts: folders.toJSON(),
+      contextsLeftover: folders.leftover(),
     });
   }, 200);
 }

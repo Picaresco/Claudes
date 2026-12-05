@@ -484,6 +484,54 @@
   </div>
 </dialog>
 
+<!-- Asistente para añadir una cuenta de Claude o volver a entrar en ella (ui/account-wizard.js). -->
+<dialog id="dlg-account" class="wz" aria-labelledby="wz-title">
+  <div class="wz-box">
+    <div class="wz-top">
+      <h1 id="wz-title">Añadir otra cuenta de Claude</h1>
+      <button id="wz-close" type="button" class="icon-btn wz-close" aria-label="Cerrar"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+    </div>
+    <ol id="wz-steps" class="wz-steps" aria-label="Pasos"></ol>
+    <div class="wz-body">
+      <div id="wz-art" class="wz-art">
+        <div id="wz-mail" class="wz-mail">
+          <label for="wz-email">Correo de la otra cuenta</label>
+          <input id="wz-email" type="email" placeholder="nombre@empresa.com" autocomplete="off" spellcheck="false" maxlength="200" aria-describedby="wz-email-hint">
+          <span id="wz-email-hint">Opcional: lo rellena en la página de Anthropic.</span>
+        </div>
+        <div id="wz-browser" class="wz-browser" aria-hidden="true">
+          <div class="wz-bar"><span id="wz-private-badge" class="wz-private" data-hl="1">InPrivate</span><span class="wz-url">claude.ai/login</span></div>
+          <div class="wz-page">
+            <span class="wz-page-title">Log in</span>
+            <span class="wz-field" data-hl="1"><span id="wz-draw-email">tu correo</span></span>
+            <span class="wz-dark" data-hl="1">Continue with email</span>
+            <span class="wz-field" data-hl="2">Enter verification code · <b>123 456</b></span>
+            <span class="wz-go" data-hl="3">Autorizar</span>
+            <span class="wz-who">Sesión iniciada como <span id="wz-draw-who">tu correo</span></span>
+          </div>
+        </div>
+        <div id="wz-done" class="wz-done">
+          <span id="wz-done-avatar" class="wz-avatar" aria-hidden="true"></span>
+          <span id="wz-done-email" class="wz-done-email"></span>
+          <span id="wz-done-plan" class="wz-done-plan"></span>
+        </div>
+      </div>
+      <div class="wz-text">
+        <span id="wz-count" class="wz-count"></span>
+        <h2 id="wz-h2"></h2>
+        <p id="wz-p"></p>
+        <div id="wz-tip" class="wz-tip"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7v4M8 4.8v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span id="wz-tip-text"></span></div>
+      </div>
+    </div>
+    <div class="wz-foot">
+      <span id="wz-wait" class="wz-wait" hidden><i aria-hidden="true"></i><span id="wz-wait-text"></span></span>
+      <p id="wz-live" class="wz-sr" role="status"></p>
+      <button id="wz-back" type="button" class="btn">Cancelar</button>
+      <button id="wz-next" type="button" class="btn btn-primary">Abrir la página de Anthropic</button>
+    </div>
+  </div>
+</dialog>
+
 <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
 <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
 <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
