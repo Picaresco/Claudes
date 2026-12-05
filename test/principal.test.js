@@ -226,9 +226,16 @@ test('el tamaño pedido mientras el proceso arranca o se cierra no se pierde', a
 test('usageFrom calcula el llenado de la conversación', () => {
   assert.equal(usageFrom({}), null);
   assert.equal(usageFrom({ context_window: { context_window_size: 0 } }), null);
-  assert.deepEqual(usageFrom({ context_window: { context_window_size: 200000, used_percentage: 41.6 } }), { size: 200000, used: null, pct: 42 });
+  // Sin current_usage no hay porcentaje: used_percentage puede ir sobre la ventana de autocompactar.
+  assert.deepEqual(usageFrom({ context_window: { context_window_size: 200000, used_percentage: 41.6 } }), { size: 200000, used: null, pct: null });
   assert.deepEqual(usageFrom({ context_window: { context_window_size: 1000, current_usage: { input_tokens: 100, cache_creation_input_tokens: 50, cache_read_input_tokens: 100 } } }),
     { size: 1000, used: 250, pct: 25 });
+  // Línea de estado real de la 2.1.337 sin CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: used_percentage va sobre la
+  // ventana de autocompactar (11 %), pero la barra es sobre el contexto entero (4 %).
+  const real = { context_window: { total_input_tokens: 42039, context_window_size: 1000000, current_usage: { input_tokens: 2, output_tokens: 97, cache_creation_input_tokens: 446, cache_read_input_tokens: 41591 }, used_percentage: 11 } };
+  assert.deepEqual(usageFrom(real), { size: 1000000, used: 42039, pct: 4 });
+  // Ni total_input_tokens (podía ser de toda la sesión).
+  assert.deepEqual(usageFrom({ context_window: { context_window_size: 1000, total_input_tokens: 3000, used_percentage: 70 } }), { size: 1000, used: null, pct: null });
 });
 
 test('userSettings lee la configuración de Claude Code, también con BOM o sin archivo', (t) => {

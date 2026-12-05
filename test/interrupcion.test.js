@@ -162,5 +162,15 @@ test('el aviso llega a la pestaña y al panel «Actividad»', () => {
   const events = read('renderer/ui/session-events.js');
   assert.match(events, /case 'Interrupted':/);
   assert.match(events, /ev\.notificationType === 'idle_prompt' && view\.status === 'working'/);
-  assert.match(read('main/main.js'), /narrator\.event\(tabId, \{ event: 'Interrupted' \}\)/);
+  // A «Actividad», en el orden de llegada y con quién lo ha parado (hook Interrupt).
+  assert.match(read('main/main.js'), /setImmediate\(\(\) => narrator\.event\(tabId, \{ event: 'Interrupted', by \}\)\)/);
+});
+
+// Con Claude Code 2.1.335 o posterior llega el hook Interrupt: el apaño no mira, para no avisar dos veces.
+test('con el hook Interrupt, el apaño no mira ni avisa', async (t) => {
+  const now = Date.now();
+  const tabs = new Tabs();
+  Object.assign(tabs.ensure('t1'), { transcript: log(t, mark(now + 60000)), turns: 2, interruptHook: true });
+  const check = createInterruptWatch({ tabs, stopped: () => assert.fail('ya avisa el hook'), options: quick });
+  assert.equal(await check('t1'), false);
 });

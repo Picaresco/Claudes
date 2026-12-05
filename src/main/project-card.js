@@ -3,9 +3,12 @@
 // proyecto en GitHub (para compartirla).
 const { runGit } = require('./git');
 
-// Autocompactar: al llegar la conversación a este porcentaje del contexto, Claude Code la resume
-// sola y sigue. 85 % de serie en todos los proyectos; cada pestaña puede tener el suyo.
-const DEFAULT_COMPACT = 85;
+// Autocompactar: al llegar la conversación a un punto, Claude Code la resume sola y sigue. De serie
+// (null), «Automático»: no se pone CLAUDE_AUTOCOMPACT_PCT_OVERRIDE y decide Claude Code (en la
+// 2.1.337, /context dice «Auto-compact window: auto (400k tokens)»; con la variable, «1m tokens», así
+// que el antiguo 85 % de serie resumía hacia los 830 000 y cada mensaje gastaba más). Cada pestaña
+// puede fijar un porcentaje del contexto entero.
+const DEFAULT_COMPACT = null;
 const MIN_COMPACT = 30;
 const MAX_COMPACT = 95;
 // Claude Code cuenta el porcentaje de CLAUDE_AUTOCOMPACT_PCT_OVERRIDE sobre la ventana menos lo
@@ -14,16 +17,21 @@ const MAX_COMPACT = 95;
 const OUTPUT_RESERVE = 20000;
 const DEFAULT_WINDOW = 1000000;
 
+// El porcentaje elegido para una pestaña, o null («Automático») si no hay uno válido.
 const compactTarget = (value) => {
+  if (value === null || value === undefined || value === '') return DEFAULT_COMPACT;
   const n = Math.round(Number(value));
   return Number.isFinite(n) && n >= MIN_COMPACT && n <= MAX_COMPACT ? n : DEFAULT_COMPACT;
 };
 
-// El valor de la variable para que compacte al `target` % de una ventana de `size` tokens.
-// Nunca pasa de 100 (con ventanas pequeñas, Claude Code compacta un poco antes de lo pedido).
+// El valor de la variable para que compacte al `target` % de una ventana de `size` tokens, o null
+// si es «Automático» (entonces no se pone). Nunca pasa de 100 (con ventanas pequeñas, Claude Code
+// compacta un poco antes de lo pedido).
 function compactEnv(target, size) {
+  const pct = compactTarget(target);
+  if (pct === null) return null;
   const window = Number.isFinite(size) && size >= 100000 ? size : DEFAULT_WINDOW;
-  const value = Math.min(100, (compactTarget(target) * window) / (window - OUTPUT_RESERVE));
+  const value = Math.min(100, (pct * window) / (window - OUTPUT_RESERVE));
   return String(Math.round(value * 10) / 10);
 }
 

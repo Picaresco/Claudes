@@ -16,7 +16,7 @@ import { focusTerminal } from './views.js';
 
 const MIN = 30;
 const MAX = 95;
-const PRESETS = [50, 70, DEFAULT_COMPACT, MAX];
+const PRESETS = [50, 70, 85, MAX];
 let card = null; // { id, node, choice }
 
 const ico = (d, size = 15) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -27,7 +27,7 @@ const ICON = {
   folder: '<path d="M2 5h5l1.5-2H14v10H2z"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
 };
-const clampPct = (v) => Math.min(MAX, Math.max(MIN, Math.round(Number(v) || DEFAULT_COMPACT)));
+const clampPct = (v) => Math.min(MAX, Math.max(MIN, Math.round(Number(v) || 50)));
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 })} M` : n >= 1000 ? `${Math.round(n / 1000)} mil` : String(n));
 
 function closeTabCard() {
@@ -75,17 +75,21 @@ function paint() {
   }));
   // Autocompactar
   const usage = view.usage && view.usage.pct !== null ? view.usage : null;
-  const pct = choice.compact;
-  node.querySelector('.tc-ac-value').textContent = `${pct} %`;
+  const pct = choice.compact; // null: «Automático» (lo decide Claude Code)
+  const auto = pct === null;
+  node.querySelector('.tc-ac-value').textContent = auto ? 'Automático' : `${pct} %`;
+  node.querySelector('.tc-track').classList.toggle('tc-auto', auto);
   node.querySelector('.tc-used').style.width = `${usage ? Math.min(100, usage.pct) : 0}%`;
-  node.querySelector('.tc-zone').style.left = `${pct}%`;
+  const zone = node.querySelector('.tc-zone');
+  zone.hidden = auto;
+  if (!auto) zone.style.left = `${pct}%`;
   const range = node.querySelector('.tc-range');
-  if (Number(range.value) !== pct) range.value = String(pct);
-  range.setAttribute('aria-valuetext', `${pct} %`);
+  if (!auto && Number(range.value) !== pct) range.value = String(pct);
+  range.setAttribute('aria-valuetext', auto ? 'Automático' : `${pct} %`);
   node.querySelector('.tc-legend-now').textContent = usage ? `Ahora al ${usage.pct} %` : 'Aún sin medir';
-  node.querySelector('.tc-legend-at').textContent = `Se resume sola al ${pct} %`;
-  for (const b of node.querySelectorAll('.tc-preset')) b.classList.toggle('on', Number(b.dataset.v) === pct);
-  node.querySelector('.tc-reset').hidden = pct === DEFAULT_COMPACT;
+  node.querySelector('.tc-legend-at').textContent = auto ? 'La resume cuando decide Claude Code' : `Se resume sola al ${pct} %`;
+  for (const b of node.querySelectorAll('.tc-preset')) b.classList.toggle('on', b.dataset.v === 'auto' ? auto : Number(b.dataset.v) === pct);
+  node.querySelector('.tc-reset').hidden = auto;
   // ¿Hay algo que aplicar?
   const modelChanged = choice.model !== now.model || choice.effort !== now.effort || choice.saveDefault !== followsDefault(tab);
   const applied = view.started && !view.exited ? view.compactApplied : null;
@@ -134,13 +138,12 @@ function build(id) {
       <div class="tc-ac-top"><h4>Autocompactar</h4><b class="tc-ac-value"></b></div>
       <div class="tc-track">
         <div class="tc-rail"><i class="tc-used"></i><i class="tc-zone"></i></div>
-        <span class="tc-dflt" style="left:${DEFAULT_COMPACT}%" title="${DEFAULT_COMPACT} %, el de todos los proyectos"></span>
         <input class="tc-range" type="range" min="0" max="100" step="1" aria-label="Autocompactar al llegar a este porcentaje de la conversación">
       </div>
       <div class="tc-legend"><span class="tc-legend-now"></span><span class="tc-legend-at"></span></div>
-      <div class="tc-presets">${PRESETS.map((v) => `<button type="button" class="tc-preset" data-v="${v}">${v} %${v === DEFAULT_COMPACT ? '<small> · siempre</small>' : ''}</button>`).join('')}</div>
-      <p class="tc-note">Al llegar ahí, Claude resume la conversación y sigue. Más bajo gasta menos de tu límite semanal (cada mensaje lleva menos historia); más alto, recuerda más detalle. Solo esta pestaña.</p>
-      <button class="tc-reset" type="button">Volver al ${DEFAULT_COMPACT} % (el de todos los proyectos)</button>
+      <div class="tc-presets"><button type="button" class="tc-preset" data-v="auto">Automático<small> · de serie</small></button>${PRESETS.map((v) => `<button type="button" class="tc-preset" data-v="${v}">${v} %</button>`).join('')}</div>
+      <p class="tc-note">Al llenarse, Claude resume la conversación y sigue. «Automático» usa el punto que elige Claude Code (hoy, hacia los 400 000 tokens en las sesiones de 1 M), que gasta bastante menos que el antiguo 85 %. Con un porcentaje del contexto, más bajo gasta menos (cada mensaje lleva menos historia); más alto, recuerda más detalle. Solo esta pestaña.</p>
+      <button class="tc-reset" type="button">Volver a Automático (el de todos los proyectos)</button>
     </div>
     <div class="tc-apply" hidden><span class="tc-apply-text"></span><button class="btn btn-primary tc-apply-btn" type="button">Aplicar</button></div>
     <div class="tc-acts">
@@ -253,7 +256,9 @@ export function openTabCard(id, x, y) {
   node.querySelector('.tc-default').addEventListener('change', (e) => { choice.saveDefault = e.target.checked; paint(); });
   const range = node.querySelector('.tc-range');
   range.addEventListener('input', () => { choice.compact = clampPct(range.value); paint(); });
-  for (const b of node.querySelectorAll('.tc-preset')) b.addEventListener('click', () => { choice.compact = Number(b.dataset.v); paint(); });
+  // En Automático, pulsar en la barra elige ese punto aunque coincida con el valor que tenía (sin «input»).
+  range.addEventListener('pointerup', () => { if (choice.compact === null) { choice.compact = clampPct(range.value); paint(); } });
+  for (const b of node.querySelectorAll('.tc-preset')) b.addEventListener('click', () => { choice.compact = b.dataset.v === 'auto' ? null : Number(b.dataset.v); paint(); });
   node.querySelector('.tc-reset').addEventListener('click', () => { choice.compact = DEFAULT_COMPACT; paint(); });
   node.querySelector('.tc-apply-btn').addEventListener('click', () => {
     const picked = { ...choice };

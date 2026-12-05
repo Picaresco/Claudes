@@ -76,7 +76,8 @@ function trackTitle(tab, resting) {
 function createInterruptWatch({ tabs, stopped, options = {} }) {
   return async function check(tabId) {
     const tab = tabs.get(tabId);
-    if (!tab) return false;
+    // Con el hook Interrupt (Claude Code 2.1.335 o posterior) ya llega el aviso: no hace falta mirar.
+    if (!tab || tab.interruptHook) return false;
     const { transcript, turns } = tab;
     const since = Date.now();
     if (!(await watch(async () => wentQuiet(tab, since, options.settle) || isMarked(transcript, since), options))) return false;

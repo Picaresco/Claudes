@@ -48,6 +48,7 @@ const { createSuperpowers, powerEffort, powerEnv } = require('./superpowers');
 const { boot } = require('./boot');
 const { isFolder } = require('./open-file');
 const { createInterruptWatch, trackSession } = require('./interrupted');
+const { INTERRUPT_HOOK, atLeast, claudeVersion } = require('./claude-version');
 const { createCapture, hardenNetwork, CAPTURE_TOOL, tabDir, inside } = require('./capture');
 const { createIdeas } = require('./ideas');
 const { createPowerStats } = require('./power-stats');
@@ -91,6 +92,7 @@ let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (
 let loops = null; // la misma orden fallando una y otra vez (loops.js)
 let superpowers = null; // SuperPowers por pestaña: pasada final y cómo trabajar (superpowers.js)
 let maybeInterrupted = null; // ¿ha parado el usuario a Claude? (interrupted.js)
+let claudeProbe = { key: null, promise: Promise.resolve() }; // la última vez que se miró la versión de Claude Code
 let capture = null; // capturas de pantalla para la revisión visual de SuperPowers (capture.js)
 let ideas = null; // ideas para el proyecto de SuperPowers (ideas.js)
 let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stats.js)
@@ -152,6 +154,27 @@ const ptys = createPtys({
 // Las preguntas a Haiku («Optimiza» y el panel «Actividad») van siempre con la cuenta de
 // Claude del usuario (su plan), nunca con una clave de API ni a través de Bedrock o Vertex,
 // que se cobran aparte: sin la cuenta, no se pregunta y la app sigue sin Haiku.
+// ¿Conoce Claude Code el hook Interrupt? Se mira al abrir la app y otra vez si cambia el ejecutable
+// (otra ruta, fecha o tamaño) o pasa una hora: una vuelta atrás a una versión anterior a la 2.1.335
+// bloquearía el arranque de las pestañas con un evento que no conoce. Se lanza desde la carpeta de la
+// app y sin buscar programas en la carpeta de trabajo (como claudeCommand). Mientras se mira, sin él.
+function checkClaudeVersion() {
+  const exe = sessions.findClaude();
+  let stamp = '';
+  try { const st = fs.statSync(exe); stamp = `${st.mtimeMs}|${st.size}`; } catch { /* sin ejecutable */ }
+  const key = `${exe}|${stamp}|${Math.floor(Date.now() / 3600000)}`;
+  if (key === claudeProbe.key) return claudeProbe.promise;
+  if (hookServer) hookServer.interruptHook = false;
+  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1' });
+  const promise = claudeVersion(exe, env, { cwd: app.getPath('userData') }).then((version) => {
+    if (claudeProbe.promise !== promise || !hookServer) return;
+    hookServer.interruptHook = atLeast(version, INTERRUPT_HOOK);
+    appLog(`Claude Code ${version ? version.join('.') : 'de versión desconocida'}: ${hookServer.interruptHook ? 'con' : 'sin'} el hook Interrupt`);
+  }).catch(() => { /* sin versión: sigue el apaño de siempre */ });
+  claudeProbe = { key, promise };
+  return promise;
+}
+
 const haikuEnv = () => {
   // Como en claudeCommand: si Claude es un .cmd, no buscar «node» en la carpeta de trabajo.
   const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1', ...profileEnv() });
@@ -267,7 +290,10 @@ async function createPty(o) {
     const rule = readRule(tabDir(capturesDir(), o.id), true); // solo las de esta pestaña
     if (rule) allow.push(rule);
   }
+  // La primera pestaña espera a saber la versión de Claude Code (como mucho 3 s): si no, arrancaría sin el hook.
+  await Promise.race([checkClaudeVersion(), new Promise((resolve) => { setTimeout(resolve, 3000); })]);
   const args = [...chosen.args, '--settings', hookServer.settingsFile(o.id, sessionSettings(o.id, allow))];
+  tab.interruptHook = Boolean(hookServer.interruptHook); // con él, interrupted.js no mira (ya llega el aviso)
   // El modelo y el esfuerzo elegidos para esta pestaña (barra inferior): solo para esta sesión.
   if (typeof o.model === 'string' && /^[\w.[\]-]{2,60}$/.test(o.model)) args.push('--model', o.model);
   // Con SuperPowers, alto como mínimo.
@@ -294,13 +320,13 @@ async function createPty(o) {
   style.started(o.id, plugins);
   const extraEnv = { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDES_TAB_ID: o.id, ...(powers ? powerEnv() : {}) };
   if (ownTodo === undefined) extraEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
-  // Autocompactar (tarjeta del proyecto): al llegar la conversación a ese % del contexto, Claude
-  // Code la resume sola. 85 % de serie; cada pestaña puede tener el suyo. Claude Code lo lee al
-  // arrancar: un cambio con la sesión abierta se aplica al reiniciarla. Si el usuario ya tiene
-  // la variable puesta, manda la suya.
+  // Autocompactar (tarjeta del proyecto): de serie, «Automático» (null: no se pone la variable y
+  // decide Claude Code); con un porcentaje, al llegar la conversación a ese % del contexto Claude
+  // Code la resume sola. Lo lee al arrancar: un cambio con la sesión abierta se aplica al
+  // reiniciarla. Si el usuario ya tiene la variable puesta, manda la suya.
   const compact = compactTarget(o.compact);
   const ownCompact = process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE !== undefined;
-  if (!ownCompact) extraEnv.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = compactEnv(compact, Number(o.ctxSize));
+  if (!ownCompact && compact !== null) extraEnv.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = compactEnv(compact, Number(o.ctxSize));
 
   // Con Codex instalado, la sesión arranca con las herramientas de la app: «segunda_opinion»
   // (que se niega si no hay sesión de ChatGPT o el asesor está apagado: así sirve aunque se
@@ -327,7 +353,7 @@ async function createPty(o) {
   }
   appLog(`sesión ${tabLabel(o.id)} arranca: ${chosen.resumed ? 'retoma' : 'conversación nueva'} ${chosen.sessionId} en ${o.cwd}`
     + `${withMcp ? ` · con Codex (segunda opinión${withCodex ? ' e imágenes' : ''})` : ''}${ctx.text ? ` · con contexto (${ctx.allow.length} permisos de lectura)` : ''}`
-    + `${planOn ? ' · con lista de tareas' : ''} · autocompactar ${ownCompact ? 'con la variable del usuario' : `al ${compact} %`}`
+    + `${planOn ? ' · con lista de tareas' : ''} · autocompactar ${ownCompact ? 'con la variable del usuario' : compact === null ? 'automático (lo decide Claude Code)' : `al ${compact} %`}`
     + `${o.model || effort ? ` · modelo ${o.model || 'predeterminado'}${effort ? `, esfuerzo ${effort}` : ''}` : ''}`
     + `${powers ? ' · con SuperPowers' : ''}`
     + `${plugins.length ? ` · plugins: ${plugins.map((p) => p.name).join(', ')}` : ''}`
@@ -530,12 +556,29 @@ if (!app.requestSingleInstanceLock()) {
       enabled: store.get('activityEnabled', true) !== false,
     });
     planTracker = createPlanTracker({ send, folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null, log: appLog });
+    // El usuario ha parado a Claude (Esc o un permiso rechazado): con Claude Code 2.1.335 o posterior
+    // llega el hook Interrupt; con las anteriores, lo descubre interrupted.js. Se le dice a todo.
+    // `by`: quién lo ha parado según el hook (user, otra sesión o el sistema); sin hook, el usuario.
+    const userStopped = (tabId, { by = 'user', why = '' } = {}) => {
+      appLog(`${by === 'user' ? 'el usuario ha parado' : 'se ha parado'} a Claude en ${tabLabel(tabId)}${why ? ` (${why})` : ''}`);
+      turnsOpen.delete(tabId);
+      review.interrupted(tabId);
+      // En el orden de llegada, como los demás avisos: después del mensaje que se haya parado.
+      setImmediate(() => narrator.event(tabId, { event: 'Interrupted', by }));
+      planTracker.event(tabId, { event: 'Interrupted' });
+      send('hook', tabId, { event: 'Interrupted' });
+    };
     hookServer = new HookServer(path.join(app.getPath('userData'), 'hooks'), (tabId, event) => {
       if (DEV && process.env.CLAUDES_LOG_HOOKS) console.log('[hook]', event.event, event.prompt ? `«${event.prompt}»` : '');
       appLog(`hook de ${tabLabel(tabId)}: ${event.event}${event.toolName ? ` ${event.toolName}` : ''}${event.notificationType ? ` ${event.notificationType}` : ''}`);
       // El «Log» escribe en disco y puede leer la carpeta del proyecto: se hace después de
       // contestar al hook (setImmediate conserva el orden de llegada).
       if (netlog) setImmediate(() => netlog.fromHook(tabId, event));
+      // Un agente parado (p. ej. un permiso suyo rechazado) no para el turno principal.
+      if (event.event === 'Interrupt') {
+        if (!event.fromAgent) userStopped(tabId, { by: event.source || 'user', why: [event.source, event.reason].filter(Boolean).join(', ') });
+        return;
+      }
       // Lo que necesita la revisión de Codex: si el turno ha editado código y, al pararse,
       // si se va a revisar (la interfaz no lo da por terminado mientras tanto).
       // El informe de un agente (o el aviso de una tarea terminada) llega como un mensaje, pero no
@@ -635,18 +678,10 @@ if (!app.requestSingleInstanceLock()) {
       delete event.testRuns; // solo para la ficha del plan
       send('hook', tabId, event);
     });
-    // El usuario ha parado a Claude: no hay aviso de Claude Code, así que se le da uno a todo.
-    maybeInterrupted = createInterruptWatch({
-      tabs,
-      stopped: (tabId) => {
-        appLog(`el usuario ha parado a Claude en ${tabLabel(tabId)}`);
-        turnsOpen.delete(tabId);
-        review.interrupted(tabId);
-        narrator.event(tabId, { event: 'Interrupted' });
-        planTracker.event(tabId, { event: 'Interrupted' });
-        send('hook', tabId, { event: 'Interrupted' });
-      },
-    });
+    // Sin el hook Interrupt (Claude Code anterior a la 2.1.335) no hay aviso: se mira el registro y el título.
+    maybeInterrupted = createInterruptWatch({ tabs, stopped: (tabId) => userStopped(tabId) });
+    // ¿Conoce Claude Code el hook Interrupt? Mientras no se sabe, las pestañas arrancan sin él.
+    checkClaudeVersion();
     // Solo para pruebas: los mensajes se bloquean antes de llegar al modelo (no gastan tokens).
     hookServer.blockPrompts = DEV && Boolean(process.env.CLAUDES_BLOCK_PROMPTS);
     // Contexto del proyecto (context.js). Cada documento, carpeta o enlace lleva una ficha con lo que

@@ -5,7 +5,8 @@
 // con --model y --effort y retoma la misma conversación (y lo recuerda para las próximas veces).
 // Con la casilla, además se guardan como predeterminados de Claude Code para las sesiones nuevas
 // (~/.claude/settings.json, como hace /model), y la pestaña sigue ese predeterminado.
-// El autocompactar (85 % de serie) también se aplica al arrancar Claude: va en el mismo reinicio.
+// El autocompactar («Automático» de serie: lo decide Claude Code) también se aplica al arrancar
+// Claude: va en el mismo reinicio.
 // Si Claude está trabajando, se aplica cuando termine.
 import { AT_WORK, MODELS, EFFORT_LEVELS } from './constants.js';
 import { api } from './dom.js';
@@ -18,13 +19,14 @@ export const BUSY = [...AT_WORK, 'starting'];
 export const isBusy = (view) => BUSY.includes(view.status) || Boolean(view.closing) || codexWait.pending(view.tab.id);
 // Cuándo se aplicará un cambio que tiene que esperar.
 export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Codex conteste y Claude termine' : 'cuando Claude termine lo que está haciendo');
-export const DEFAULT_COMPACT = 85; // el de todos los proyectos (src/main/project-card.js)
+export const DEFAULT_COMPACT = null; // «Automático», el de todos los proyectos (src/main/project-card.js)
 
 export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;
 const effortName = (level) => (EFFORT_LEVELS.find((e) => e.level === level) || { label: level }).label;
 // ¿La pestaña sigue el predeterminado que se guardó desde la tarjeta? (la casilla, marcada)
 export const followsDefault = (tab) => Boolean(tab && tab.modelDefault && !tab.model && !tab.effort);
 export const compactOf = (tab) => (tab && Number.isFinite(tab.compact) ? tab.compact : DEFAULT_COMPACT);
+export const compactText = (pct) => (pct === null ? 'autocompactar automático' : `autocompactar al ${pct} %`);
 
 // Reinicia la sesión de la pestaña con lo elegido (retoma su conversación).
 function restartWith(view) {
@@ -60,8 +62,8 @@ export async function applyTabChoices(tabId, picked, changed) {
     what.push(`${modelName(picked.model)} con esfuerzo ${effortName(picked.effort)}`);
   }
   if (changed.compact) {
-    tab.compact = picked.compact === DEFAULT_COMPACT ? null : picked.compact;
-    what.push(`autocompactar al ${picked.compact} %`);
+    tab.compact = Number.isFinite(picked.compact) ? picked.compact : null;
+    what.push(compactText(tab.compact));
   }
   save();
   if (!what.length) return;

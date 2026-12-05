@@ -172,6 +172,18 @@ test('si el usuario para a Claude, el panel lo dice y deja de trabajar', (t) => 
   assert.match(JSON.stringify(last().entries), /Lo has parado/);
 });
 
+// El hook Interrupt dice quién lo ha parado: si no ha sido el usuario, no se le atribuye.
+test('si lo para el sistema u otra sesión, el panel no dice que lo has parado tú', (t) => {
+  const { last, ev, narrator } = setup(t);
+  ev('UserPromptSubmit', { request: 'Arregla el cálculo del IVA' });
+  ev('PreToolUse', { toolName: 'Read', toolUseId: 'u1', narr: { input: { file: 'a.js' } } });
+  narrator.event('t1', { event: 'Interrupted', by: 'system' });
+  assert.equal(last().now, null);
+  const text = JSON.stringify(last().entries);
+  assert.match(text, /Se ha parado/);
+  assert.doesNotMatch(text, /Lo has parado/);
+});
+
 test('cada paso sale al momento en gris y, a los pocos segundos, Haiku lo cuenta en su lugar', async (t) => {
   const { dir, asked, last, ev } = setup(t);
   ev('UserPromptSubmit', { request: 'Arregla el cálculo del IVA' });

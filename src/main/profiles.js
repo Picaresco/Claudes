@@ -149,7 +149,8 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
 
   // Una orden de Claude Code con el entorno de ese perfil (o de esa carpeta, si se da). → { code, stdout }
   function exec(exe, args, id, dir = null) {
-    const opts = { env: { ...env(), ...(dir ? { CLAUDE_CONFIG_DIR: dir } : envFor(id)) }, timeout: STATUS_MS, windowsHide: true };
+    // Como claudeCommand: nunca desde la carpeta de un proyecto ni buscando programas en ella.
+    const opts = { env: { ...env(), NoDefaultCurrentDirectoryInExePath: '1', ...(dir ? { CLAUDE_CONFIG_DIR: dir } : envFor(id)) }, cwd: os.homedir(), timeout: STATUS_MS, windowsHide: true };
     if (run) return run(exe, args, opts);
     const cmd = command(exe, args);
     return new Promise((resolve) => {
@@ -220,7 +221,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const browser = path.join(root, 'abrir-en-privado.cmd');
     let privateOk = false;
     try { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(browser, PRIVATE_BROWSER); privateOk = true; } catch (err) { log(`perfiles: no se ha podido preparar la ventana privada (${err.message})`); }
-    const opts = { env: { ...env(), CLAUDE_CONFIG_DIR: dir, ...(privateOk ? { BROWSER: browser } : {}) }, windowsHide: true, stdio: 'ignore' };
+    const opts = { env: { ...env(), NoDefaultCurrentDirectoryInExePath: '1', CLAUDE_CONFIG_DIR: dir, ...(privateOk ? { BROWSER: browser } : {}) }, cwd: os.homedir(), windowsHide: true, stdio: 'ignore' };
     const cmd = loginCommand(exe, args);
     const code = await new Promise((resolve) => {
       let child;

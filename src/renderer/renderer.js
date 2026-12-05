@@ -59,7 +59,7 @@ function restore(saved) {
       model: typeof raw.model === 'string' && /^[\w.[\]-]{2,60}$/.test(raw.model) ? raw.model : null,
       effort: EFFORT_LEVELS.some((e) => e.level === raw.effort) ? raw.effort : null,
       modelDefault: raw.modelDefault === true, // sigue el predeterminado que se guardó desde aquí
-      // Autocompactar de la pestaña (null: el 85 % de serie) y el tamaño de su contexto.
+      // Autocompactar de la pestaña (null: «Automático», lo decide Claude Code) y el tamaño de su contexto.
       compact: Number.isInteger(raw.compact) && raw.compact >= 30 && raw.compact <= 95 ? raw.compact : null,
       ctxSize: Number(raw.ctxSize) > 0 ? Number(raw.ctxSize) : null,
       superpowers: raw.superpowers === true, // SuperPowers en esta pestaña (apagado de serie)

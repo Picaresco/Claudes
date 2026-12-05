@@ -691,14 +691,16 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-rail i { position: absolute; top: 0; bottom: 0; }
 .tc-used { left: 0; background: linear-gradient(90deg, rgba(127, 212, 160, 0.5), rgba(127, 212, 160, 0.75)); }
 .tc-zone { right: 0; background: repeating-linear-gradient(135deg, rgba(224, 138, 104, 0.3) 0 5px, rgba(224, 138, 104, 0.14) 5px 10px); }
-.tc-dflt { position: absolute; top: 3px; width: 2px; height: 22px; margin-left: -1px; border-radius: 1px; background: #9AA1AB; pointer-events: none; }
+/* «Automático»: no hay porcentaje, así que no hay tirador; pulsar o arrastrar en la barra elige uno. */
+.tc-auto .tc-range::-webkit-slider-thumb { opacity: 0; }
+.tc-auto .tc-range:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .tc-range { position: absolute; inset: 0; width: 100%; height: 28px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
 .tc-range::-webkit-slider-runnable-track { height: 28px; background: transparent; }
 .tc-range::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: 4px; border: 3px solid var(--bg2); border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 2px rgba(224, 138, 104, 0.6), 0 2px 8px rgba(0, 0, 0, 0.5); cursor: grab; }
 .tc-range:focus-visible { outline: none; }
 .tc-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--focus), 0 2px 8px rgba(0, 0, 0, 0.5); }
 .tc-legend { display: flex; justify-content: space-between; margin-top: 2px; font-size: 11px; color: var(--mute); }
-.tc-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+.tc-presets { display: grid; grid-template-columns: 1.7fr repeat(4, 1fr); gap: 6px; margin-top: 10px; }
 .tc-preset { padding: 5px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg0); font-size: 12px; color: var(--dim); text-align: center; }
 .tc-preset small { font-size: 10px; color: var(--mute); }
 .tc-preset:hover { color: var(--txt); }

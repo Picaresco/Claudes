@@ -17,16 +17,21 @@ function userSettings() {
   }
 }
 
-// Cuánto ocupa la conversación, a partir de lo que Claude Code da a la línea de estado.
+// Cuánto ocupa la conversación, a partir de lo que Claude Code da a la línea de estado: siempre sobre
+// el contexto entero, la escala de «Se resume sola al X %». Se calcula con los tokens porque
+// `used_percentage` cambió en la 2.1.336: sin CLAUDE_AUTOCOMPACT_PCT_OVERRIDE se mide sobre una
+// ventana de autocompactar de unos 400 000 tokens (medido con la 2.1.337: 42 039 tokens, 11 %).
 function usageFrom(data) {
   const window = data && data.context_window;
   if (!window || !(window.context_window_size > 0)) return null;
   const current = window.current_usage;
+  // Sin current_usage no se deduce de total_input_tokens: en versiones anteriores era la suma de toda
+  // la sesión y podría pasar del 100 %.
   const used = current
     ? (current.input_tokens || 0) + (current.cache_creation_input_tokens || 0) + (current.cache_read_input_tokens || 0)
     : null;
-  let pct = typeof window.used_percentage === 'number' ? window.used_percentage : null;
-  if (pct === null && used !== null) pct = (used / window.context_window_size) * 100;
+  // Sin current_usage tampoco vale used_percentage: con «Automático» va sobre la ventana de autocompactar.
+  const pct = used !== null ? (used / window.context_window_size) * 100 : null;
   return { size: window.context_window_size, used, pct: pct === null ? null : Math.round(pct) };
 }
 

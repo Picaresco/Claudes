@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.43.0 — 2026-12-05
+- Autocompactar: de serie, «Automático». Lo decide Claude Code, que hoy resume la conversación hacia los 400 000 tokens en las sesiones de 1 M. Antes ClaudHome ponía el 85 % (unos 830 000), así que cada mensaje de una conversación larga llevaba casi el doble de historia y gastaba más de tu límite semanal. En la tarjeta del proyecto puedes seguir eligiendo 50, 70, 85 o 95 %; las pestañas con un porcentaje propio lo conservan.
+- Al parar a Claude con Esc, o al rechazar un permiso, la pestaña deja de estar «Trabajando» al momento: ClaudHome usa el aviso nuevo de Claude Code (desde su versión 2.1.335). Con versiones anteriores sigue funcionando como antes.
+- Si quien para a Claude no eres tú (el sistema u otra sesión), el panel «Actividad» dice «Se ha parado» en vez de «Lo has parado». Un agente parado ya no da por terminado el trabajo principal.
+- El llenado de la conversación se calcula con los tokens: Claude Code cambió en su 2.1.336 el porcentaje que da.
+- Las órdenes de Claude Code que lanza ClaudHome por su cuenta (versión, cuentas) ya no se ejecutan desde la carpeta de un proyecto.
+
 ## 0.42.1 — 2026-12-04
 - Arreglado: «Añadir otra cuenta» no abría nada y se quedaba esperando. Ahora se abre la página de Anthropic en una ventana InPrivate de Edge, para que no entre sola la cuenta que ya tengas abierta en el navegador, y una ventana de Claude Code que se cierra sola al terminar.
 - Si entras con una cuenta que ya está en ClaudHome, se cierra esa sesión repetida y te dice cómo entrar con la otra.

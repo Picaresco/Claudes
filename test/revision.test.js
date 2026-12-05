@@ -1071,7 +1071,10 @@ test('al parar a Claude, la revisión que iba a la vez se para y lo que llegue t
   review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /stopped: \(tabId\) => \{[\s\S]{0,160}review\.interrupted\(tabId\);/);
+  // Tanto con el hook Interrupt como con el apaño de interrupted.js, al parar se avisa a la revisión.
+  assert.match(main, /const userStopped = \(tabId[^)]*\) => \{[\s\S]{0,200}review\.interrupted\(tabId\);/);
+  assert.match(main, /stopped: \(tabId\) => userStopped\(tabId\)/);
+  assert.match(main, /event\.event === 'Interrupt'\) \{\s*if \(!event\.fromAgent\) userStopped\(/); // un agente parado no para el turno
 });
 
 test('una segunda opinión larga tiene su tiempo y, si aun así no acaba, se dice por qué', async (t) => {

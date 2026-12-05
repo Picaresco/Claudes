@@ -175,13 +175,16 @@ test('la instrucción del plan va delante del contexto y no se pierde al cambiar
   assert.doesNotMatch(told, /TaskCreate/);
 });
 
-test('autocompactar: el porcentaje de la pestaña, corregido por lo que reserva Claude Code', () => {
-  assert.equal(DEFAULT_COMPACT, 85);
+test('autocompactar: de serie lo decide Claude Code; un porcentaje, corregido por lo que reserva', () => {
+  assert.equal(DEFAULT_COMPACT, null); // «Automático»: no se pone la variable
+  assert.equal(compactEnv(null, null), null);
+  assert.equal(compactEnv(undefined, 1000000), null);
   assert.equal(compactEnv(85, 1000000), '86.7'); // 86,7 % de 980 000 = 85 % de 1 000 000
-  assert.equal(compactEnv(null, null), '86.7'); // sin dato: el 85 % y una ventana de 1 M
+  assert.equal(compactEnv(85, null), '86.7'); // sin dato del tamaño: una ventana de 1 M
   assert.equal(compactEnv(95, 200000), '100'); // con ventanas pequeñas no pasa de 100
   assert.equal(compactEnv(50, 1000000), '51');
-  assert.equal(compactTarget(20), 85); // fuera de 30–95: el de siempre
+  assert.equal(compactTarget(20), null); // fuera de 30–95: Automático
+  assert.equal(compactTarget(null), null);
   assert.equal(compactTarget('70'), 70);
 });
 

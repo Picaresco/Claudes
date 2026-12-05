@@ -625,9 +625,10 @@ function createNarrator({
         addStep(tabId, st, { kind: 'plan', show: 'Resumiendo la conversación para hacer sitio', info: 'Resume la conversación para hacer sitio (se le está llenando la memoria)' });
         setNow(st, 'think', 'Resumiendo la conversación…');
         break;
-      case 'Interrupted': // lo ha parado el usuario (interrupted.js)
+      case 'Interrupted': { // lo ha parado el usuario (hook Interrupt o interrupted.js), otra sesión o el sistema
         if (!st.busy) break;
-        addStep(tabId, st, { kind: 'wait', show: 'Lo has parado', info: 'El usuario para a Claude antes de que termine' });
+        const mine = !ev.by || ev.by === 'user';
+        addStep(tabId, st, { kind: 'wait', show: mine ? 'Lo has parado' : 'Se ha parado', info: mine ? 'El usuario para a Claude antes de que termine' : 'Claude se para antes de terminar (no lo has parado tú)' });
         closeTurn(st, 'stopped');
         st.reviewing = null;
         st.tools.clear();
@@ -636,6 +637,7 @@ function createNarrator({
         st.hurry = true;
         schedule(tabId, st);
         break;
+      }
       case 'StopFailure':
         addStep(tabId, st, { kind: 'error', show: 'Se ha detenido por un error', info: 'Se detiene por un error del servicio de Anthropic' });
         closeTurn(st, 'error');

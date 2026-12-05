@@ -27,6 +27,8 @@ const EVENTS = [
   'PreCompact',
   'PostCompact',
 ];
+// Al parar a Claude (Esc o un permiso rechazado). Solo si la versión de Claude Code lo conoce
+// (claude-version.js): un evento desconocido bloquea el arranque. Ver `interruptHook`.
 
 const HEAD_LIMIT = 64 * 1024; // de cada aviso solo interesa el principio
 const PLAN_HEAD_LIMIT = 1024 * 1024; // salvo del plan que presenta Claude (PlanReview), que se lee entero
@@ -518,8 +520,10 @@ class HookServer {
         cwd: typeof payload.cwd === 'string' ? payload.cwd : null,
         // En Stop: Claude ya sigue por una respuesta anterior a este mismo hook.
         stopHookActive: payload.stop_hook_active === true,
-        // En ContextStart: por qué empieza (o sigue) la conversación.
+        // En ContextStart: por qué empieza (o sigue) la conversación. En Interrupt: quién lo ha parado
+        // (user, otra sesión o el sistema) y por qué (stop, permission_denied).
         source: typeof payload.source === 'string' ? payload.source.slice(0, 20) : null,
+        reason: typeof payload.reason === 'string' ? payload.reason.slice(0, 40) : null,
         readCut: readCut(eventName, payload),
       };
       // Primero se avisa a la app, en el orden en que llegan los avisos: si se esperara a
@@ -578,7 +582,8 @@ class HookServer {
     const hooks = {};
     const urlOf = (event) => `http://127.0.0.1:${this.port}/hook/${this.token}/${tabId}/${event}`;
     const call = (event, timeout = 5) => ({ type: 'http', url: urlOf(event), timeout });
-    for (const event of EVENTS) hooks[event] = [{ hooks: [call(event, event === 'Stop' ? STOP_TIMEOUT : undefined)] }];
+    const events = this.interruptHook ? [...EVENTS, 'Interrupt'] : EVENTS;
+    for (const event of events) hooks[event] = [{ hooks: [call(event, event === 'Stop' ? STOP_TIMEOUT : undefined)] }];
     // Al presentar un plan, Codex lo critica antes (review.js): este aviso va aparte, con
     // su propia espera larga (a la app ya le llega el PreToolUse normal).
     hooks.PreToolUse.push({ matcher: 'ExitPlanMode', hooks: [call('PlanReview', STOP_TIMEOUT)] });

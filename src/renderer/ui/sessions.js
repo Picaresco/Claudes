@@ -164,7 +164,7 @@ export async function startClaude(view) {
     model: tab.model || null, effort: tab.effort || null, // los elegidos para la pestaña (su tarjeta)
     superpowers: tab.superpowers === true, // el botón «SuperPowers» de la barra (ui/superpowers.js)
     initGit, // recién encendido con Codex: git local si la carpeta no tiene (src/main/git-init.js)
-    // Autocompactar (null: el 85 % de siempre) y el tamaño del contexto que se vio la última vez.
+    // Autocompactar (null: «Automático») y el tamaño del contexto que se vio la última vez.
     compact: Number.isFinite(tab.compact) ? tab.compact : null, ctxSize: tab.ctxSize || null,
     cols: view.term.cols, rows: view.term.rows,
   });
