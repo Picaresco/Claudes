@@ -1,5 +1,6 @@
-// Contexto del proyecto de cada pestaña: una nota del usuario y una lista de documentos, carpetas y
-// enlaces que Claude tiene presentes en todas las sesiones.
+// Contexto del proyecto de cada pestaña: las instrucciones del usuario para ese proyecto (la nota) y
+// una lista de documentos, carpetas y enlaces que Claude tiene presentes en todas las sesiones. Delante
+// van sus instrucciones para todos los proyectos (instructions.js), que se cuentan igual al cambiar.
 //
 // - Al arrancar una sesión, la nota y la lista se escriben en un archivo de
 //   <datos>\contexto\<pestaña> y se pasan a Claude con --append-system-prompt-file. Cada elemento
@@ -26,6 +27,12 @@ const { createProbe } = require('./probe');
 const { within } = require('./within');
 
 const MAX_NOTE = 8000;
+// Delante de las instrucciones para todos los proyectos: de dónde vienen y cuál manda si chocan. Van
+// después del contexto del proyecto (where: dónde están las del proyecto) y el aviso se repite junto a
+// las del proyecto. Medido con Haiku en una contradicción directa: así siguió las del proyecto 20 de 20
+// veces; con las generales delante, cerca de 1 de cada 10 seguía las generales.
+const GENERAL_INTRO = (where = '') => `Las ha escrito en ClaudHome y valen en todas sus pestañas. Si chocan con las de este proyecto${where}, mandan las del proyecto.`;
+const PROJECT_FIRST = 'Si chocan con sus instrucciones para todos los proyectos, mandan estas.';
 const MAX_ITEMS = 100;
 const MAX_COUNT = 2000; // archivos que se cuentan como mucho en una carpeta
 const MAX_OFFICE = 60 * 1024 * 1024; // bytes de un documento de Office que se pasa a texto
@@ -124,14 +131,21 @@ function cardLine(known, room) {
 }
 
 // Lo que sabe Claude del contexto (o lo que hay): la nota y lo que se le dice de cada elemento.
-const snapshot = ({ note, entries }) => ({ note, entries });
-const isEmpty = ({ note, entries }) => !note && !entries.size;
-const markOf = (snap) => (isEmpty(snap) ? 'vacío' : digest(JSON.stringify([snap.note, [...snap.entries].map(([key, entry]) => [key, entry.text])])));
+const snapshot = ({ general = '', note, entries }) => ({ general, note, entries });
+const isEmpty = ({ general = '', note, entries }) => !general && !note && !entries.size;
+const projectEmpty = ({ note, entries }) => !note && !entries.size;
+// Huella del contexto del proyecto (la misma que antes de la 0.44). Las instrucciones para todos los
+// proyectos no entran: van en las instrucciones del arranque, que una conversación retomada recibe
+// nuevas. Solo cuentan si le llegaron por la conversación (con la sesión abierta): entonces la huella
+// lleva detrás `|g:` y la de esas instrucciones.
+const markOf = (snap) => (projectEmpty(snap) ? 'vacío' : digest(JSON.stringify([snap.note, [...snap.entries].map(([key, entry]) => [key, entry.text])])));
+const GENERAL_MARK = '|g:';
+const generalMark = (text) => digest(text || '');
 
 // cards: context-cards.js (sin él, la lista va sin fichas) · store: para recordar qué contexto sabía
 // cada conversación · wait: lo que se espera a las fichas que falten · onWait(pestaña, sí o no): la
-// espera se nota (showAfter) y cuándo acaba.
-function createContext({ app, log, cards = null, store = null, onWait = () => {}, wait = CARDS_WAIT, showAfter = SHOW_WAIT, lookTimeout = LOOK_TIMEOUT, textTimeout = TEXT_TIMEOUT, now = Date.now }) {
+// espera se nota (showAfter) y cuándo acaba. generalText(): las instrucciones para todos los proyectos.
+function createContext({ app, log, generalText = () => '', cards = null, store = null, onWait = () => {}, wait = CARDS_WAIT, showAfter = SHOW_WAIT, lookTimeout = LOOK_TIMEOUT, textTimeout = TEXT_TIMEOUT, now = Date.now }) {
   const baseDir = () => path.join(app.getPath('userData'), 'contexto');
   const dirFor = (tabId) => path.join(baseDir(), String(tabId).replace(/[^\w-]/g, '_'));
   // Pestaña con la sesión abierta → { base (lo que sabe Claude por las instrucciones con las que
@@ -149,6 +163,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   // último que se ha pedido.
   const inOrder = createOrder();
   const extracted = new Map(); // texto de un documento de Office → de qué versión salió
+  const generalNow = () => String(generalText() || '').trim().slice(0, MAX_NOTE);
 
   // Datos de cada elemento para el panel: si existe, qué es, tamaño, archivos…
   // limit: ms que se espera a cada uno (0: lo que haga falta) · skip(elemento): no se le pregunta ·
@@ -226,6 +241,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   // que tiene ficha de antes (se ha movido o borrado) y lo que no contesta (no hay conexión con su
   // carpeta). A una unidad que no contesta no se le vuelve a preguntar: cada pregunta ocupa un hilo.
   async function build(tabId, tabName, context) {
+    const general = generalNow();
     const note = String((context && context.note) || '').trim().slice(0, MAX_NOTE);
     const items = activeItems(context);
     const infos = (await describe(items, { limit: lookTimeout, skip: unreachable }))
@@ -262,16 +278,18 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
     }
     // Los textos de documentos que ya no están en el contexto: Claude puede leer la carpeta.
     await clear(tabId, (name) => name.endsWith('.md') && !OWN_FILE.test(name) && !texts.has(name));
-    const result = { note, entries, folders, allow, text: '' };
+    const result = { general, note, entries, folders, allow, text: '' };
     if (isEmpty(result)) return result;
     const list = (link) => [...entries.values()].filter((e) => e.link === link).map((e) => e.text).join('\n');
+    const project = Boolean(note || entries.size);
     result.text = `${[
-      `# Contexto del proyecto «${tabName || 'sin nombre'}»`,
-      'El usuario ha preparado este contexto en ClaudHome para esta pestaña. Tenlo presente durante toda la sesión. Si cambia, ClaudHome te lo dirá en la conversación.',
-      note && `## Nota del usuario\n${note}`,
+      project && `# Contexto del proyecto «${tabName || 'sin nombre'}»`,
+      project && 'El usuario ha preparado este contexto en ClaudHome para esta pestaña. Tenlo presente durante toda la sesión. Si cambia, ClaudHome te lo dirá en la conversación.',
+      note && `## Instrucciones del usuario para este proyecto\n${general ? `${PROJECT_FIRST}\n\n` : ''}${note}`,
       entries.size && `## Cómo usar sus documentos y enlaces\n${RULES}`,
       list(false) && `## Documentos y carpetas\n${list(false)}`,
       list(true) && `## Enlaces\n${list(true)}`,
+      general && `# Instrucciones del usuario para todos sus proyectos\n${GENERAL_INTRO(note ? ' (más arriba)' : '')}\n\n${general}`,
     ].filter(Boolean).join('\n\n')}\n`;
     return result;
   }
@@ -283,18 +301,27 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
     store.set('contextSeen', Object.fromEntries([...others, [session, mark]].slice(-MAX_SEEN)));
   }
   function noteSeen(state) {
-    if (!store || !state.session || (state.noted === state.known && state.notedFor === state.session)) return;
+    // chatGeneral: la huella de las generales que quedan dichas en la conversación (null si no hay o si
+    // lo último que se le dijo es que solo valen las del arranque). Se conserva aunque al retomarla
+    // coincidan con las del arranque: siguen escritas en ella.
+    const chat = state.chatGeneral || null;
+    if (!store || !state.session || (state.noted === state.known && state.notedFor === state.session && state.notedChat === chat)) return;
     state.noted = state.known;
     state.notedFor = state.session;
-    const mark = markOf(state.known);
+    state.notedChat = chat;
+    const mark = markOf(state.known) + (chat ? GENERAL_MARK + chat : '');
     const before = seenBy(state.session);
-    if (mark !== before && (before || !isEmpty(state.known))) setSeen(state.session, mark); // si nunca ha tenido, no hace falta
+    if (mark !== before && (before || chat || !projectEmpty(state.known))) setSeen(state.session, mark); // si nunca ha tenido, no hace falta
   }
   // ¿Puede haber en una conversación de antes otro contexto que no es este?
   function hasOther(session, snap) {
     const before = seenBy(session);
-    return before ? before !== markOf(snap) : !isEmpty(snap);
+    if (!before) return !projectEmpty(snap);
+    const [project, general] = before.split(GENERAL_MARK);
+    return project !== markOf(snap) || (general !== undefined && general !== generalMark(snap.general));
   }
+  // Las generales que quedan dichas en una conversación de antes (lo que va tras `|g:`), o null.
+  const chatOf = (session) => { const before = session ? seenBy(session) : null; return before && before.includes(GENERAL_MARK) ? before.split(GENERAL_MARK)[1] : null; };
 
   function remember(tabId, name, context) {
     latest.set(tabId, { name, context });
@@ -342,7 +369,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
       }
       const base = snapshot(built);
       const told = resumed && hasOther(session, base);
-      sessions.set(tabId, { base, known: base, current: base, offer: null, session, told, stale: told, folders: built.folders });
+      sessions.set(tabId, { base, known: base, current: base, offer: null, session, told, stale: told, folders: built.folders, chatGeneral: resumed ? chatOf(session) : null });
       return { promptFile, allow: built.allow, text: built.text };
     });
   }
@@ -393,15 +420,25 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
     const changed = [...current.entries].filter(([key, entry]) => (known.entries.get(key) || {}).text !== entry.text).map(([, entry]) => entry.text);
     const removed = [...known.entries].filter(([key]) => !current.entries.has(key)).map(([, entry]) => `- ${entry.name}`);
     const newNote = known.note !== current.note;
-    const same = !changed.length && !removed.length && !newNote;
+    const newGeneral = (known.general || '') !== (current.general || '');
+    const same = !changed.length && !removed.length && !newNote && !newGeneral;
     if (same && !stale) return '';
-    if (isEmpty(current)) return `ClaudHome: el usuario ha quitado el contexto del proyecto. Ya no valen la nota, los documentos ni los enlaces que aparezcan en tus instrucciones o en esta conversación. ${QUIET}`;
-    const only = 'ClaudHome: de todo lo que haya en esta conversación sobre el contexto del proyecto (nota, documentos y enlaces), solo vale lo que dicen tus instrucciones';
-    if (same) return `${only}. ${QUIET}`;
+    // Lo que se anula es solo lo que ha contado ClaudHome: lo que el usuario pida en la conversación sigue.
+    const chat = 'Lo que el usuario te haya pedido directamente en la conversación sigue valiendo.';
+    if (isEmpty(current)) return `ClaudHome: el usuario ha quitado el contexto del proyecto y sus instrucciones. Ya no vale nada de lo que ClaudHome te haya dado de ellos (instrucciones, nota, documentos y enlaces), ni al empezar ni en esta conversación. ${chat} ${QUIET}`;
+    const only = 'ClaudHome: de lo que ClaudHome te haya contado en esta conversación sobre las instrucciones del usuario y el contexto del proyecto (nota, documentos y enlaces), solo vale lo que dicen tus instrucciones';
+    if (same) return `${only}. ${chat} ${QUIET}`;
+    // Las del proyecto van otra vez, con el aviso de que mandan, si han cambiado o si al empezar no había
+    // generales (entonces no lo llevaban). Como al arrancar, delante de las generales.
+    const noteAgain = Boolean(current.note && (newNote || (newGeneral && current.general && !known.general)));
     return [
-      `${stale ? `${only}, con estos cambios.` : 'ClaudHome: el contexto del proyecto ha cambiado con la sesión abierta. Lo que no aparece aquí sigue igual.'}`
-        + ` Si un documento nuevo no se puede leer, pide permiso al usuario. ${QUIET}`,
-      newNote && (current.note ? `## Nota del usuario (sustituye a la anterior)\n${current.note}` : 'El usuario ha quitado su nota: ya no la tengas en cuenta.'),
+      `${stale ? `${only}, con estos cambios. ${chat}` : 'ClaudHome: las instrucciones del usuario o el contexto del proyecto han cambiado con la sesión abierta. Lo que no aparece aquí sigue igual.'}`
+        + `${changed.length ? ' Si un documento nuevo no se puede leer, pide permiso al usuario.' : ''} ${QUIET}`,
+      newNote && !current.note && 'El usuario ha quitado su nota (sus instrucciones para este proyecto): ya no la tengas en cuenta.',
+      noteAgain && `## Instrucciones del usuario para este proyecto (${newNote ? 'sustituyen a las anteriores' : 'siguen igual'})\n${current.general ? `${PROJECT_FIRST}\n\n` : ''}${current.note}`,
+      newGeneral && (current.general
+        ? `## Instrucciones del usuario para todos sus proyectos (sustituyen a las anteriores)\n${GENERAL_INTRO(noteAgain ? ' (más arriba)' : '')}\n\n${current.general}`
+        : 'El usuario ha quitado sus instrucciones para todos los proyectos: ya no las tengas en cuenta.'),
       changed.length && !base.entries.size && `## Cómo usar sus documentos y enlaces\n${RULES}`,
       changed.length && `## Añadido o cambiado (sustituye a lo que supieras de cada uno)\n${changed.join('\n')}`,
       removed.length && `## Quitado (ya no lo tengas en cuenta)\n${removed.join('\n')}`,
@@ -414,8 +451,8 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
   function restarted(tabId, { source = 'compact', session = null } = {}) {
     const state = sessions.get(tabId);
     if (!state) return;
-    if (source === 'clear') state.told = false;
-    else if (session && state.session && session !== state.session) state.told = hasOther(session, state.base);
+    if (source === 'clear') Object.assign(state, { told: false, chatGeneral: null });
+    else if (session && state.session && session !== state.session) Object.assign(state, { told: hasOther(session, state.base), chatGeneral: chatOf(session) });
     if (session) state.session = session;
     Object.assign(state, { known: state.base, stale: state.told, offer: null });
   }
@@ -432,6 +469,10 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
     // parte de lo seguro: lo del arranque, y que nada de lo demás vale.
     if (state.offer && !(state.offer.signal && state.offer.signal.aborted)) Object.assign(state, { known: state.base, stale: true });
     state.offer = null;
+    // Las instrucciones para todos los proyectos, las de ahora mismo: si se acaban de guardar en la
+    // rueda, este mensaje ya las lleva (sin esperar a volver a mirar los documentos).
+    const general = generalNow();
+    if ((state.current.general || '') !== general) state.current = { ...state.current, general };
     const text = difference(state);
     if (!text) return null;
     let additionalContext = text;
@@ -450,8 +491,12 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
       }
       additionalContext = `ClaudHome: el contexto del proyecto ha cambiado y los cambios no caben aquí. Antes de responder, lee enteros y por orden estos archivos con Read (sin offset ni limit) y tenlos presentes:\n${unread.map((file) => `- ${file}`).join('\n')}`;
     }
+    // Qué generales quedarán dichas en la conversación cuando le llegue: las nuevas si van en el aviso;
+    // ninguna si el aviso es que solo valen las del arranque; si no, las que ya hubiera.
+    const newGeneral = (state.known.general || '') !== (state.current.general || '');
+    const chat = newGeneral ? generalMark(state.current.general) : (state.stale ? null : undefined);
     state.told = true;
-    state.offer = { next: state.current, signal, unread: new Set(unread.map(sameFile)) };
+    state.offer = { next: state.current, signal, unread: new Set(unread.map(sameFile)), chat };
     // Si se cerrara ahora, al retomar la conversación habría que decirle qué vale.
     state.noted = null;
     if (store && state.session && seenBy(state.session) !== UNSURE) setSeen(state.session, UNSURE);
@@ -472,6 +517,7 @@ function createContext({ app, log, cards = null, store = null, onWait = () => {}
       if (event.event === 'PostToolUse' && event.toolName === 'Read' && typeof input.file === 'string' && !input.offset && !input.limit && !event.readCut) offer.unread.delete(sameFile(input.file));
       if (offer.unread.size) return;
       Object.assign(state, { known: offer.next, stale: false, offer: null });
+      if (offer.chat !== undefined) state.chatGeneral = offer.chat;
     }
     if (!state.stale) noteSeen(state);
   }

@@ -20,6 +20,7 @@ import {
 import { activate, cycle, closeTab, startRename, moveTab } from './tabs.js';
 import { openTabCard } from './tabcard.js';
 import { closeSettings, toggleSettings } from './settings.js';
+import { closeInstructions } from './instructions.js';
 import { toggleBrief, toggleReview, toggleVoice } from './toggles.js';
 import { clickUpdate } from './update.js';
 import { queueFit, focusTerminal, setZoom, toggleExtra } from './views.js';
@@ -243,6 +244,7 @@ export function wireKeyboard() {
   window.addEventListener('keydown', (e) => {
     if (dialogOpen()) return;
     if (e.key === 'Escape' && !$('#plus-menu').hidden) { closePlusMenu(); focusTerminal(); e.preventDefault(); e.stopPropagation(); return; }
+    if (e.key === 'Escape' && closeInstructions()) { e.preventDefault(); e.stopPropagation(); return; } // primero, de vuelta a la lista
     if (e.key === 'Escape' && closeSettings()) { $('#btn-settings').focus(); e.preventDefault(); e.stopPropagation(); return; }
     // En un campo de texto de la app las teclas son suyas. En la terminal no, aunque escribir en
     // ella sea escribir en un <textarea> de xterm.

@@ -16,6 +16,7 @@ const codex = require('./codex');
 const { Updater } = require('./updater');
 const { createPreview } = require('./preview');
 const { createContext, readRule } = require('./context');
+const { createInstructions } = require('./instructions');
 const { createCards, savedItems } = require('./context-cards');
 const { createReader, shrinkWith, windowsPdf } = require('./context-read');
 const { createWeb } = require('./web-page');
@@ -78,6 +79,7 @@ let hookServer = null;
 let updater = null;
 let previewer = null;
 let contexts = null; // contexto del proyecto de cada pestaña (context.js)
+let instructions = null; // instrucciones para todos los proyectos (instructions.js)
 let stopCards = () => {}; // corta lo que esté preparando las fichas del contexto
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
@@ -718,8 +720,9 @@ if (!app.requestSingleInstanceLock()) {
     };
     setTimeout(pruneCards, 60 * 1000).unref();
     setInterval(pruneCards, 6 * 3600 * 1000).unref();
+    instructions = createInstructions({ store });
     contexts = createContext({
-      app, log: appLog, cards, store,
+      app, log: appLog, cards, store, generalText: () => instructions.text(),
       // Mientras la sesión espera a sus fichas, se dice en su terminal; se borra antes de que arranque Claude.
       onWait: (tabId, waiting) => send('pty:data', tabId, waiting ? '\x1b[2m  Preparando el contexto del proyecto…\x1b[0m' : '\r\x1b[2K'),
     });
@@ -911,7 +914,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions,
     });
     limits.start();
     systemUsage.start();

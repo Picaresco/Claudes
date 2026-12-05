@@ -13,7 +13,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -273,6 +273,18 @@ function registerIpc({
     return true;
   });
   ipcMain.handle('context:link', (_e, url) => web.linkInfo(url));
+
+  // Instrucciones para todos los proyectos (rueda › Instrucciones para Claude). Al cambiarlas, cada
+  // pestaña con la sesión abierta se las cuenta a Claude con su siguiente mensaje (context.js las lee
+  // al momento en cada uno).
+  const instructionsChanged = () => {
+    const now = instructions.get();
+    send('instructions:changed', now);
+    return now;
+  };
+  ipcMain.handle('instructions:get', () => instructions.get());
+  ipcMain.handle('instructions:set', (_e, text) => { instructions.set(text); return instructionsChanged(); });
+  ipcMain.handle('instructions:reset', () => { instructions.reset(); return instructionsChanged(); });
 
   // «Log»: lo que ha visto Claude y lo que sale hacia internet.
   ipcMain.handle('netlog:get', () => (netlog ? netlog.entries() : []));

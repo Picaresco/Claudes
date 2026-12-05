@@ -6,6 +6,7 @@ import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
 import { wireAccounts } from './ui/accounts.js';
+import { wireInstructions } from './ui/instructions.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
 import { EFFORT_LEVELS } from './ui/constants.js';
@@ -197,6 +198,7 @@ async function init() {
   wireIdeas();
   wireZoom();
   wireAccounts();
+  wireInstructions().catch((err) => api.log(`instrucciones: ${err.message}`));
   wireSystem();
   wireTabCard();
   wireTabs();

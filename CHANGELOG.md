@@ -4,6 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.44.0 — 2026-12-05
+- Instrucciones para todos los proyectos: en la rueda de opciones, «Instrucciones para Claude › Para todos los proyectos» abre un cuadro con lo que Claude debe tener en cuenta en todas tus pestañas. De serie traen unas pautas para que lo que construya sea fácil de usar: guiar con tarjetas de ayuda horizontales cuando haya dos pasos o más, pedirte solo lo imprescindible, instaladores con los menos clics y palabras sencillas. Puedes cambiarlas, vaciarlas o volver a las de partida.
+- En el panel «Contexto», la nota pasa a llamarse «Instrucciones para este proyecto». Encima, plegadas, puedes leer las de todos los proyectos e ir a cambiarlas. Si chocan, mandan las del proyecto.
+- Si cambias las instrucciones con sesiones abiertas, cada una se entera con su siguiente mensaje.
+- La rueda de opciones se puede desplazar cuando no cabe en la ventana.
+
 ## 0.43.0 — 2026-12-05
 - Autocompactar: de serie, «Automático». Lo decide Claude Code, que hoy resume la conversación hacia los 400 000 tokens en las sesiones de 1 M. Antes ClaudHome ponía el 85 % (unos 830 000), así que cada mensaje de una conversación larga llevaba casi el doble de historia y gastaba más de tu límite semanal. En la tarjeta del proyecto puedes seguir eligiendo 50, 70, 85 o 95 %; las pestañas con un porcentaje propio lo conservan.
 - Al parar a Claude con Esc, o al rechazar un permiso, la pestaña deja de estar «Trabajando» al momento: ClaudHome usa el aviso nuevo de Claude Code (desde su versión 2.1.335). Con versiones anteriores sigue funcionando como antes.

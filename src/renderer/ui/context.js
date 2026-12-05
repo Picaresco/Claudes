@@ -6,6 +6,7 @@ import { SVG, colorHex } from './constants.js';
 import { buttonOf, dropText, hintOf, leafOf, sheetsOf, textOf } from './context-look.js';
 import { createWatch } from './context-watch.js';
 import { api, $, el } from './dom.js';
+import { buildGeneralStrip } from './instructions.js';
 import { imageLabelCounts, learnImageLabels, formatSize } from './preview.js';
 import { renderToolbar } from './render.js';
 import { S, views, byId, save, toast } from './state.js';
@@ -223,17 +224,22 @@ export function buildContextPanel(view) {
 
   const body = el('div', 'ctx-body');
   view.ctxBody = body;
-  const noteLabel = el('label', 'ctx-label', 'Nota para Claude');
+  // Las instrucciones para todos los proyectos (se escriben en la rueda) y, debajo, las de este.
+  const general = buildGeneralStrip();
+  view.ctxGeneral = general;
+  const noteLabel = el('label', 'ctx-label ctx-label-row');
+  noteLabel.append(el('span', '', 'Instrucciones para este proyecto'), el('small', '', 'solo aquí'));
   view.ctxNote = el('textarea', 'ctx-note');
   view.ctxNote.id = `ctx-note-${view.tab.id}`;
   noteLabel.htmlFor = view.ctxNote.id;
-  view.ctxNote.placeholder = 'De qué va el proyecto, normas, cómo quieres que responda…';
+  view.ctxNote.placeholder = 'De qué va el proyecto, sus normas, cómo quieres que responda…';
+  const noteHint = el('p', 'ctx-hint', 'Si chocan con las de todos los proyectos, mandan estas.');
   view.ctxNote.maxLength = 8000;
   view.ctxNote.addEventListener('input', () => {
     ensureContext(view.tab).note = view.ctxNote.value;
     contextChanged(view, false);
   });
-  view.ctxDocsLabel = el('div', 'ctx-label', 'Documentos y enlaces');
+  view.ctxDocsLabel = el('div', 'ctx-label ctx-docs-label', 'Documentos y enlaces');
   view.ctxItems = el('div', 'ctx-items');
   // Sin nada todavía, los botones van con la carpeta en grande; después, siempre a la vista, al pie.
   const add = el('div', 'ctx-add');
@@ -276,7 +282,7 @@ export function buildContextPanel(view) {
   ask.append(folderArt(view, FAN), el('h3', '', '¿Qué debe saber Claude?'),
     el('p', '', 'Arrastra aquí documentos, carpetas o enlaces. También puedes elegirlos:'));
   add.append(ask, row, linkForm);
-  body.append(noteLabel, view.ctxNote, view.ctxDocsLabel, view.ctxItems, add);
+  body.append(general, noteLabel, view.ctxNote, noteHint, view.ctxDocsLabel, view.ctxItems, add);
 
   // Vista alternativa: el texto exacto que recibe Claude.
   const sent = el('div', 'ctx-body');
@@ -360,6 +366,7 @@ export function toggleContext(view = views.get(S.activeId), open) {
   const wasOpen = Boolean(view.tab.contextOpen);
   view.tab.contextOpen = open === undefined ? !wasOpen : Boolean(open);
   syncContextPanel(view);
+  if (view.tab.contextOpen && view.ctxPromptStale && !view.ctxSent.hidden) refreshContextPrompt(view);
   if (view.tab.contextOpen && !wasOpen) {
     // Las hojas salen de la carpeta solo al abrir el panel, no cada vez que se cambia de pestaña.
     view.ctxEl.classList.add('opening');
@@ -375,10 +382,21 @@ export function toggleContext(view = views.get(S.activeId), open) {
 }
 
 async function refreshContextPrompt(view) {
+  view.ctxPromptStale = false;
   let text = '';
   try { text = await api.contextPrompt(view.tab.id, view.tab.name, ensureContext(view.tab)); } catch { /* sin vista */ }
   view.ctxPrompt.textContent = text || 'Esta pestaña no tiene contexto: Claude no recibe nada adicional.';
 }
+
+// Al cambiar las instrucciones para todos los proyectos (rueda), lo que recibe Claude, si se está
+// viendo; con el panel cerrado, al abrirlo (cada vista vuelve a mirar los documentos y carpetas).
+window.addEventListener('claudhome:instructions', () => {
+  for (const view of views.values()) {
+    if (!view.ctxSent || view.ctxSent.hidden) continue;
+    if (view.tab.contextOpen) refreshContextPrompt(view);
+    else view.ctxPromptStale = true;
+  }
+});
 
 const contextTimers = new Map();
 

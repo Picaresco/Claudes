@@ -58,6 +58,9 @@ contextBridge.exposeInMainWorld('api', {
   contextPrompt: (tabId, name, context) => ipcRenderer.invoke('context:prompt', tabId, name, context),
   contextPick: (kind) => ipcRenderer.invoke('context:pick', kind),
   contextLink: (url) => ipcRenderer.invoke('context:link', url),
+  instructionsGet: () => ipcRenderer.invoke('instructions:get'),
+  instructionsSet: (text) => ipcRenderer.invoke('instructions:set', text),
+  instructionsReset: () => ipcRenderer.invoke('instructions:reset'),
 
   // Registro de llamadas al exterior («Log»).
   netlogGet: () => ipcRenderer.invoke('netlog:get'),
@@ -84,6 +87,7 @@ contextBridge.exposeInMainWorld('api', {
   profilesLogin: (id) => ipcRenderer.invoke('profiles:login', String(id)),
   profilesRemove: (id) => ipcRenderer.invoke('profiles:remove', String(id)),
   onProfilesUpdate: on('profiles:update'),
+  onInstructionsChanged: on('instructions:changed'),
   onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, undo, first, error })
   // SuperPowers: ideas para el proyecto (src/main/ideas.js).
   ideasGet: (tabId) => ipcRenderer.invoke('ideas:get', String(tabId)),

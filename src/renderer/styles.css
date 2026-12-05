@@ -335,6 +335,40 @@ h1, p { margin: 0; }
 .opt-row[aria-checked="true"] .brief-switch i, .opt-row[aria-pressed="true"] .brief-switch i { transform: translateX(11px); background: var(--focus); }
 #codex-chip[data-state="busy"] .opt-desc { color: var(--ok); }
 .opt-row.opt-warn .opt-desc { color: var(--warn); }
+.settings-menu { max-height: calc(100vh - 64px); overflow-y: auto; }
+/* Instrucciones para todos los proyectos: su fila y su editor, dentro de la rueda. */
+.instr-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: rgba(224, 138, 104, 0.14); color: var(--claude); }
+.instr-hint { padding: 0 10px 4px 54px; font-size: 12px; color: var(--mute); }
+.settings-menu.editing { width: 400px; }
+.settings-menu.editing > :not(#instr-editor) { display: none !important; }
+.instr-editor { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px 6px; animation: instr-in 0.22s ease-out; }
+.instr-head { display: flex; align-items: center; gap: 6px; }
+.instr-back { width: 30px; height: 30px; }
+.instr-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.instr-label { font-size: 12px; color: var(--dim); }
+#instr-text {
+  height: clamp(120px, calc(100vh - 340px), 300px);
+  padding: 10px 12px;
+  resize: none;
+  background: var(--bg1);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  color: var(--txt);
+  font: 12.5px/1.5 var(--sans);
+  user-select: text;
+}
+#instr-text:focus { outline: none; border-color: var(--claude); }
+#instr-text::placeholder { color: var(--mute); }
+.instr-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--mute); }
+.instr-meta .instr-dirty { color: var(--warn); }
+.instr-count { flex: none; font-family: var(--mono); }
+.instr-note { padding: 8px 10px; border-radius: 8px; background: rgba(141, 187, 250, 0.08); border: 1px solid rgba(141, 187, 250, 0.3); font-size: 12px; color: #C9D9F2; }
+.instr-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.instr-reset { margin-right: auto; font-size: 12px; color: var(--focus); }
+.instr-reset:hover { text-decoration: underline; }
+@keyframes instr-in { from { opacity: 0; transform: translateX(14px); } }
+@media (prefers-reduced-motion: reduce) { .instr-editor { animation: none; } }
+@media (max-height: 520px) { .instr-note, .instr-label { display: none; } }
 
 /* El interruptor de cada opción de la rueda: a la derecha encendido, a la izquierda apagado. */
 .brief-switch { position: relative; flex: none; width: 26px; height: 15px; border-radius: 8px; background: var(--line2); transition: background 0.15s; }
@@ -969,6 +1003,21 @@ body.dragging #workspace * { pointer-events: none; }
 }
 .ctx-note:focus { outline: none; border-color: var(--focus); }
 .ctx-note::placeholder { color: var(--mute); }
+/* Instrucciones: las de todos los proyectos (tira plegable, de solo lectura) y las de este. */
+.ctx-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ctx-label-row small { font-size: 12px; font-weight: 400; color: var(--mute); }
+.ctx-hint { flex: none; margin-top: -4px; font-size: 12px; color: var(--mute); }
+.ctx-general { flex: none; border-radius: 10px; border: 1px solid rgba(141, 187, 250, 0.32); background: rgba(141, 187, 250, 0.06); }
+.ctx-general-toggle { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 36px; padding: 7px 11px; border-radius: 10px; color: #C9D9F2; font-size: 12.5px; }
+.ctx-general-toggle:hover { background: rgba(141, 187, 250, 0.08); }
+.ctx-general-toggle > svg { flex: none; }
+.ctx-general-label { flex: 1 1 auto; min-width: 0; }
+.ctx-general-label b { font-weight: 600; }
+.ctx-general-chev { display: grid; place-items: center; flex: none; transition: transform 0.2s; }
+.ctx-general-toggle[aria-expanded="true"] .ctx-general-chev { transform: rotate(180deg); }
+.ctx-general-body { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 10px; }
+.ctx-general-text { max-height: 168px; overflow-y: auto; font-size: 12px; line-height: 1.5; color: #A9B6CB; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ctx-general-text.empty { color: var(--mute); }
 /* La carpeta con sus hojas en abanico. */
 .ctx-folder { position: relative; flex: none; width: 260px; height: 212px; }
 .ctx-folder-back, .ctx-folder-front { position: absolute; bottom: 0; left: 10px; width: 240px; border-radius: 14px; }
@@ -981,7 +1030,7 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-sheet::after, .ctx-leaf::after { content: ''; position: absolute; top: 0; right: 0; width: 18px; height: 18px; border-bottom-left-radius: 6px; background: color-mix(in srgb, var(--c) 58%, #000); }
 /* Los elementos: una hoja del color de su tipo, con su miniatura si la tiene. */
 .ctx-items { display: flex; flex-direction: column; gap: 8px; }
-.is-empty :is(.ctx-tiny, .ctx-items, .ctx-note + .ctx-label) { display: none; }
+.is-empty :is(.ctx-tiny, .ctx-items, .ctx-docs-label) { display: none; }
 .ctx-item { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 12px; background: var(--bg1); transition: background 0.18s; }
 .ctx-item:hover { background: var(--bg2); }
 .ctx-item.missing { box-shadow: inset 0 0 0 1px rgba(255, 138, 101, 0.45); }
@@ -1082,7 +1131,8 @@ body.dragging #workspace * { pointer-events: none; }
 }
 @container ctx (max-height: 450px) {
   .ctx-head { padding: 8px 8px 6px 18px; }
-  .ctx-sub, .ctx-foot span, .is-empty .ctx-ask, .ctx-dropping .ctx-folder { display: none; }
+  .ctx-sub, .ctx-foot span, .is-empty .ctx-ask, .ctx-dropping .ctx-folder, .ctx-hint { display: none; }
+  .ctx-general-text { max-height: 54px; }
   .ctx-foot { padding: 6px 18px 8px; }
   .is-empty .ctx-note { max-height: 240px; }
   .is-empty .ctx-add { position: sticky; flex: none; margin: auto -18px -14px; padding: 8px 18px 14px; border-radius: 0; background: var(--bg0); }

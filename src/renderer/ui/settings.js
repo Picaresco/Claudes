@@ -12,7 +12,7 @@ export function focusAfterToggle(button) {
   else focusTerminal();
 }
 
-function openSettings() {
+export function openSettings() {
   const menu = $('#settings-menu');
   menu.hidden = false;
   $('#btn-settings').setAttribute('aria-expanded', 'true');
@@ -24,6 +24,10 @@ export function closeSettings() {
   const menu = $('#settings-menu');
   if (menu.hidden) return false;
   menu.hidden = true;
+  // Con el editor de las instrucciones abierto, se vuelve a la lista (lo escrito se queda en el
+  // cuadro hasta guardarlo o cancelarlo: instructions.js).
+  menu.classList.remove('editing');
+  $('#instr-editor').hidden = true;
   $('#btn-settings').setAttribute('aria-expanded', 'false');
   return true;
 }

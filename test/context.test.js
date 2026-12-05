@@ -175,7 +175,7 @@ test('parado con Esc a mitad de la respuesta, puede haberlo visto: si después s
     await ctx.update('t1', 'Proyecto', { note: 'nota', items: [...items, b] });
     assert.ok(told().includes(b.path));
     await ctx.update('t1', 'Proyecto', { note: '', items }); // igual que al arrancar
-    assert.match(told() || '', items.length ? /solo vale lo que dicen tus instrucciones\. No/ : /ha quitado el contexto/);
+    assert.match(told() || '', items.length ? /solo vale lo que dicen tus instrucciones\. Lo que el usuario te haya pedido directamente en la conversación sigue valiendo\. No/ : /ha quitado el contexto/);
     works();
     assert.equal(told(), null);
   }
@@ -259,7 +259,7 @@ test('al resumirse la conversación, se vuelve a contar lo que cambió desde el 
   assert.match(told(), /## Quitado[\s\S]*b\.txt/);
   works();
   ctx.restarted('t1', { source: 'compact', session: 's1' });
-  assert.match(told(), /solo vale lo que dicen tus instrucciones\. No hace falta/);
+  assert.match(told(), /solo vale lo que dicen tus instrucciones\. Lo que el usuario te haya pedido directamente en la conversación sigue valiendo\. No hace falta/);
   works();
   assert.equal(told(), null);
 });
@@ -273,7 +273,7 @@ test('tras /clear solo se cuenta lo que cambió; en otra conversación, también
   works();
   ctx.restarted('t1', { source: 'clear', session: 's2' });
   const cleared = told({ session: 's2' });
-  assert.match(cleared, /ha cambiado con la sesión abierta[\s\S]*b\.txt/);
+  assert.match(cleared, /han cambiado con la sesión abierta[\s\S]*b\.txt/);
   assert.doesNotMatch(cleared, /solo vale/);
   works(); // un aviso rezagado de la conversación de antes no cuenta
   assert.ok(told({ session: 's2' }));
@@ -304,7 +304,7 @@ test('al retomar una conversación, se le dice que su contexto de antes no vale 
   same.told();
   same.works();
   const less = await start([a]);
-  assert.match(less.told(), /solo vale lo que dicen tus instrucciones\. No hace falta/);
+  assert.match(less.told(), /solo vale lo que dicen tus instrucciones\. Lo que el usuario te haya pedido directamente en la conversación sigue valiendo\. No hace falta/);
   const cut = await start([a]); // se le cuenta, pero no le llega
   const controller = new AbortController();
   assert.ok(cut.told({ signal: controller.signal }));
@@ -344,7 +344,7 @@ test('si se cerró sin saber si le llegó lo último, al retomarla se le dice qu
   assert.ok(first.told().includes(b.path)); // Esc a mitad, se quita «b» y se cierra
   await first.ctx.update('t1', 'Proyecto', { note: '', items: [a] });
   const again = await start();
-  assert.match(again.told() || '', /solo vale lo que dicen tus instrucciones\. No/);
+  assert.match(again.told() || '', /solo vale lo que dicen tus instrucciones\. Lo que el usuario te haya pedido directamente en la conversación sigue valiendo\. No/);
   again.works();
   assert.equal((await start()).told(), null);
   // Al resumirse se le vuelve a decir y, si sigue trabajando, queda apuntado que lo sabe.
@@ -757,4 +757,132 @@ test('reabrir una pestaña justo después de cerrarla no se queda sin sus instru
     assert.ok(fs.existsSync(again.promptFile), `intento ${i}: han desaparecido las instrucciones`);
     assert.match(fs.readFileSync(again.promptFile, 'utf8'), new RegExp(`nota nueva ${i}`));
   }
+});
+
+// Instrucciones para todos los proyectos (rueda › Instrucciones para Claude).
+test('las instrucciones para todos los proyectos van después de las del proyecto, que mandan si chocan', async (t) => {
+  let general = 'Explica cada paso con palabras sencillas.';
+  const { ctx, tabDir } = makeContext(t, { generalText: () => general });
+  // Sin nada del proyecto: solo las generales, sin la cabecera del proyecto.
+  const alone = await ctx.prepare('t1', 'Facturación', { note: '', items: [] });
+  const text = fs.readFileSync(alone.promptFile, 'utf8');
+  assert.match(text, /^# Instrucciones del usuario para todos sus proyectos\n[^\n]*mandan las del proyecto\.\n\nExplica cada paso/);
+  assert.doesNotMatch(text, /Contexto del proyecto/);
+  assert.ok(alone.promptFile.startsWith(tabDir));
+  // Con las del proyecto: primero las suyas (con el aviso de que mandan) y después las generales, que
+  // dicen dónde están las del proyecto.
+  const both = await ctx.build('t2', 'Facturación', { note: 'Usa euros.', items: [] });
+  assert.ok(both.text.startsWith('# Contexto del proyecto «Facturación»'));
+  assert.match(both.text, /## Instrucciones del usuario para este proyecto\nSi chocan con sus instrucciones para todos los proyectos, mandan estas\.\n\nUsa euros\.\n\n# Instrucciones del usuario para todos sus proyectos\n[^\n]*las de este proyecto \(más arriba\), mandan las del proyecto\.\n\nExplica cada paso/);
+  general = '';
+  const onlyProject = await ctx.build('t4', 'Facturación', { note: 'Usa euros.', items: [] });
+  assert.match(onlyProject.text, /## Instrucciones del usuario para este proyecto\nUsa euros\./); // sin generales, sin el aviso
+  // Vacías: ni rastro.
+  general = '';
+  const none = await ctx.build('t3', 'Otro', { note: '', items: [] });
+  assert.equal(none.text, '');
+});
+
+test('si cambian con la sesión abierta, Claude se entera con el siguiente mensaje de cada pestaña', async (t) => {
+  let general = 'Regla uno.';
+  const { ctx, told, works } = makeContext(t, { generalText: () => general });
+  await ctx.prepare('t1', 'Proyecto', { note: 'Nota del proyecto.', items: [] }, '', { session: 's1' });
+  assert.equal(told(), null);
+  general = 'Regla dos.';
+  const changed = told();
+  assert.match(changed, /## Instrucciones del usuario para todos sus proyectos \(sustituyen a las anteriores\)[\s\S]*mandan las del proyecto[\s\S]*Regla dos\./);
+  assert.doesNotMatch(changed, /Nota del proyecto/); // lo del proyecto no ha cambiado
+  works();
+  assert.equal(told(), null);
+  // Si las quita: se le dice que ya no valen; lo del proyecto sigue.
+  general = '';
+  assert.match(told(), /ha quitado sus instrucciones para todos los proyectos/);
+  works();
+  // Sin nada de nada: todo fuera.
+  await ctx.update('t1', 'Proyecto', { note: '', items: [] });
+  assert.match(told(), /ha quitado el contexto del proyecto y sus instrucciones/);
+});
+
+test('sin generales al empezar, al añadirlas se repiten las del proyecto con el aviso de que mandan', async (t) => {
+  let general = '';
+  const { ctx, told } = makeContext(t, { generalText: () => general });
+  await ctx.prepare('t1', 'Proyecto', { note: 'Nota del proyecto.', items: [] }, '', { session: 's1' });
+  general = 'Regla uno.';
+  const text = told();
+  assert.match(text, /## Instrucciones del usuario para este proyecto \(siguen igual\)\nSi chocan con sus instrucciones para todos los proyectos, mandan estas\.\n\nNota del proyecto\.\n\n## Instrucciones del usuario para todos sus proyectos \(sustituyen a las anteriores\)\n[^\n]*\(más arriba\)[\s\S]*Regla uno\./);
+  assert.doesNotMatch(text, /pide permiso/); // ningún documento ha cambiado
+});
+
+test('al retomar una conversación, las generales cuentan solo si le llegaron por la conversación', async (t) => {
+  const store = fakeStore();
+  let general = 'Regla uno.';
+  const start = async (resumed = true) => {
+    const run = makeContext(t, { store, generalText: () => general });
+    await run.ctx.prepare('t1', 'Proyecto', { note: 'Nota.', items: [] }, '', { session: 's1', resumed });
+    return run;
+  };
+  const first = await start(false);
+  first.works(); // Claude ha trabajado con las de entonces (en las instrucciones del arranque)
+  const mark = store.data.contextSeen.s1;
+  assert.ok(!mark.includes('|g:')); // la misma huella que antes de la 0.44
+  // Otras generales al retomarla: van en las instrucciones nuevas del arranque, no hay nada que decir.
+  general = 'Regla dos.';
+  assert.equal((await start()).told(), null);
+  // Una conversación sin huella y sin contexto del proyecto: tampoco.
+  const bare = makeContext(t, { store: fakeStore(), generalText: () => general });
+  await bare.ctx.prepare('t1', 'Proyecto', { note: '', items: [] }, '', { session: 's9', resumed: true });
+  assert.equal(bare.told({ session: 's9' }), null);
+  // Si le llegaron con la sesión abierta, quedan en la conversación: al retomarla con otras, se le dice.
+  const live = await start();
+  general = 'Regla tres.';
+  assert.match(live.told(), /Regla tres\./);
+  live.works();
+  assert.ok(store.data.contextSeen.s1.includes('|g:'));
+  assert.equal((await start()).told(), null); // con las mismas, nada
+  general = 'Regla cuatro.';
+  assert.match((await start()).told(), /solo vale lo que dicen tus instrucciones/);
+});
+
+test('lo dicho en la conversación se recuerda aunque al retomarla coincida con lo del arranque', async (t) => {
+  const store = fakeStore();
+  let general = 'Regla uno.';
+  const start = async (resumed = true) => {
+    const run = makeContext(t, { store, generalText: () => general });
+    await run.ctx.prepare('t1', 'Proyecto', { note: 'Nota.', items: [] }, '', { session: 's1', resumed });
+    return run;
+  };
+  const first = await start(false);
+  general = 'Regla dos.';
+  assert.match(first.told(), /Regla dos/);
+  first.works();
+  // Se retoma con las mismas: nada que decir, pero siguen escritas en la conversación.
+  const again = await start();
+  assert.equal(again.told(), null);
+  again.works();
+  assert.ok(store.data.contextSeen.s1.includes('|g:'));
+  // Las quita con la pestaña cerrada: al retomarla, se le dice qué vale.
+  general = '';
+  const cleared = await start();
+  assert.match(cleared.told(), /solo vale lo que dicen tus instrucciones/);
+  cleared.works();
+  // Tras ese aviso, lo dicho antes en la conversación ya no cuenta: con otras, nada que decir.
+  assert.ok(!store.data.contextSeen.s1.includes('|g:'));
+  general = 'Regla tres.';
+  assert.equal((await start()).told(), null);
+});
+
+test('tras /clear, lo dicho en la conversación de antes no cuenta', async (t) => {
+  const store = fakeStore();
+  let general = 'Regla uno.';
+  const { ctx, told, works } = makeContext(t, { store, generalText: () => general });
+  await ctx.prepare('t1', 'Proyecto', { note: 'Nota.', items: [] }, '', { session: 's1' });
+  general = 'Regla dos.';
+  told();
+  works();
+  assert.ok(store.data.contextSeen.s1.includes('|g:'));
+  ctx.restarted('t1', { source: 'clear', session: 's2' });
+  const after = told({ session: 's2' });
+  assert.match(after, /Regla dos/); // en la conversación nueva aún no están: se le cuentan
+  works({ sessionId: 's2' });
+  assert.ok(store.data.contextSeen.s2.includes('|g:'));
 });
