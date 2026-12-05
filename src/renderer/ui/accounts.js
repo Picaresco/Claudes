@@ -42,7 +42,7 @@ function ring(u) {
 function card(acc, index) {
   const u = usageOf(acc, whenText);
   const canUse = acc.loggedIn || acc.principal;
-  const box = el('div', `acct-card${acc.active ? ' acct-active' : ''}`);
+  const box = el('div', `acct-card${acc.active ? ' acct-active' : ''}${canUse ? '' : ' acct-off'}`);
   box.dataset.id = acc.id;
   const pick = el('button', 'acct-pick');
   pick.type = 'button';
@@ -59,7 +59,7 @@ function card(acc, index) {
     el('span', 'acct-wait', 'Cambiando…'),
   );
   text.append(
-    el('span', 'acct-email', acc.email || (acc.principal ? 'Cuenta principal' : 'Cuenta sin sesión iniciada')),
+    el('span', 'acct-email', acc.email || (acc.principal ? 'Cuenta principal' : 'Cuenta sin terminar de añadir')),
     meta,
     el('span', 'acct-renew', u.text),
   );

@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.44.1 — 2026-12-05
+- Cuentas de Claude: si una cuenta se queda sin sesión, su tarjeta sigue mostrando su correo con «Sesión cerrada», y al pulsarla la página de inicio de sesión viene con ese correo. Antes, si fallaba el reintento, ClaudHome olvidaba de quién era.
+- Una cuenta que nunca llegó a entrar (por ejemplo, de un intento con la 0.42.0) sale como «Cuenta sin terminar de añadir», con la × para quitarla siempre a la vista.
+
 ## 0.44.0 — 2026-12-05
 - Instrucciones para todos los proyectos: en la rueda de opciones, «Instrucciones para Claude › Para todos los proyectos» abre un cuadro con lo que Claude debe tener en cuenta en todas tus pestañas. De serie traen unas pautas para que lo que construya sea fácil de usar: guiar con tarjetas de ayuda horizontales cuando haya dos pasos o más, pedirte solo lo imprescindible, instaladores con los menos clics y palabras sencillas. Puedes cambiarlas, vaciarlas o volver a las de partida.
 - En el panel «Contexto», la nota pasa a llamarse «Instrucciones para este proyecto». Encima, plegadas, puedes leer las de todos los proyectos e ir a cambiarlas. Si chocan, mandan las del proyecto.

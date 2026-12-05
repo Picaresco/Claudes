@@ -178,7 +178,9 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const p = principalInfo();
     return [
       { id: PRINCIPAL, principal: true, email: p.email || null, plan: p.plan || null, active: activeId === PRINCIPAL, loggedIn: p.loggedIn !== false },
-      ...saved().map((x) => ({ id: x.id, principal: false, email: x.email || null, plan: x.plan || null, active: activeId === x.id, loggedIn: Boolean(x.email) && x.loggedIn !== false })),
+      // El correo se recuerda aunque se cierre la sesión: si es así, loggedIn lo dice (los guardados
+      // antes de la 0.44.1 sin ese dato, por el correo).
+      ...saved().map((x) => ({ id: x.id, principal: false, email: x.email || null, plan: x.plan || null, active: activeId === x.id, loggedIn: typeof x.loggedIn === 'boolean' ? x.loggedIn && Boolean(x.email) : Boolean(x.email) })),
     ];
   }
 
@@ -216,7 +218,9 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     if (!p || !p.dir || !exe) return { ok: false, reason: p ? 'No se encuentra Claude Code.' : 'Ese perfil ya no está.', id };
     // Siempre con la carpeta del perfil: si faltara, Claude Code usaría la de la cuenta principal.
     const { dir } = p;
-    const args = ['auth', 'login', '--claudeai', ...(email && EMAIL.test(email) ? ['--email', email] : [])];
+    // Para volver a entrar, la página viene con el correo que tenía (si no se pide otro).
+    const fill = email || p.email || null;
+    const args = ['auth', 'login', '--claudeai', ...(fill && EMAIL.test(fill) ? ['--email', fill] : [])];
     // Sin consola, Claude Code no abre el navegador ni puede pedir el código: va en una ventana propia.
     const browser = path.join(root, 'abrir-en-privado.cmd');
     let privateOk = false;
@@ -237,7 +241,8 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     });
     const s = await status(id, dir);
     if (!find(id)) return { ok: false, reason: 'Ese perfil se ha quitado mientras se iniciaba sesión.', id };
-    save(saved().map((x) => (x.id === id ? { ...x, email: s.email || null, plan: s.plan || null, org: s.org || null, loggedIn: s.loggedIn } : x)));
+    // Si no se ha entrado, se queda con lo que tenía (el correo sigue diciendo de quién es).
+    save(saved().map((x) => (x.id === id ? (s.loggedIn ? { ...x, email: s.email || null, plan: s.plan || null, org: s.org || null, loggedIn: true } : { ...x, loggedIn: false }) : x)));
     if (!s.loggedIn) return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
     // Repetida: otra cuenta con ese correo y la sesión iniciada (una caducada no cuenta: esta la sustituye).
     const twin = list().find((x) => x.id !== id && x.loggedIn && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());

@@ -31,6 +31,7 @@ test('el anillo: el uso de la semana, agotada, renovada o sin datos', async () =
 
 test('una cuenta sin sesión pide iniciarla; la principal nunca', async () => {
   const { usageOf } = await load();
-  assert.deepEqual(usageOf({ loggedIn: false, principal: false, limits: { seven_day: { pct: 5, resetsAt: 5000 } } }, when, NOW), { pct: null, label: '', text: 'Hay que iniciar sesión' });
+  assert.deepEqual(usageOf({ loggedIn: false, principal: false, limits: { seven_day: { pct: 5, resetsAt: 5000 } } }, when, NOW), { pct: null, label: '', text: 'No llegó a entrar ninguna cuenta: inicia sesión o quítala con ×' });
+  assert.equal(usageOf({ loggedIn: false, principal: false, email: 'a@ejemplo.invalid' }, when, NOW).text, 'Sesión cerrada: vuelve a entrar con esta cuenta');
   assert.equal(usageOf({ loggedIn: false, principal: true, limits: { seven_day: { pct: 5, resetsAt: 5000 } } }, when, NOW).pct, 5);
 });

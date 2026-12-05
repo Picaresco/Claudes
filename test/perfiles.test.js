@@ -57,7 +57,7 @@ function setup(t, { logins = {}, logoutFails = false, plans = {} } = {}) {
   };
   const root = path.join(dir, 'cuentas');
   const profiles = createProfiles({ store, findClaude: () => 'claude.exe', env: () => ({}), root, run, open });
-  return { dir, principal, root, profiles, data, calls };
+  return { dir, principal, root, profiles, data, calls, loggedIn, logins };
 }
 
 test('añadir una cuenta: su inicio de sesión es el de Claude Code y el contexto se comparte', async (t) => {
@@ -169,6 +169,29 @@ test('si se entra con una cuenta que ya está, se cierra esa sesión y se explic
   const fresh = s.profiles.list().find((p) => p.id === 'cuenta-2');
   assert.deepEqual([fresh.email, fresh.loggedIn], [null, false], 'el perfil queda para volver a iniciar sesión');
   assert.equal(s.profiles.setActive('cuenta-2').ok, false);
+});
+
+test('si una cuenta cierra sesión, se recuerda su correo y al volver a entrar viene rellenado', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  assert.equal((await s.profiles.add()).ok, true);
+  // Se le cierra la sesión (caduca o se cierra fuera de ClaudHome).
+  s.loggedIn.delete(path.join(s.root, 'cuenta-2').toLowerCase());
+  await s.profiles.refresh();
+  let card = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([card.email, card.loggedIn], ['techsupport@ejemplo.invalid', false]);
+  // El reintento no se termina: sigue diciendo de quién es, y la página venía con su correo.
+  delete s.logins['cuenta-2'];
+  const again = await s.profiles.login('cuenta-2');
+  assert.equal(again.ok, false);
+  assert.deepEqual(s.calls.filter((c) => c.login).at(-1).args, ['auth', 'login', '--claudeai', '--email', 'techsupport@ejemplo.invalid']);
+  card = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([card.email, card.loggedIn], ['techsupport@ejemplo.invalid', false]);
+  assert.equal(s.profiles.setActive('cuenta-2').ok, false); // sin sesión no se puede usar
+  // Una cuenta que nunca llegó a entrar no tiene correo.
+  const never = await s.profiles.add();
+  assert.equal(never.ok, false);
+  card = s.profiles.list().find((p) => p.id === never.id);
+  assert.deepEqual([card.email, card.loggedIn], [null, false]);
 });
 
 test('si se entra con otra cuenta que no es la pedida, se añade y se dice cuál', async (t) => {

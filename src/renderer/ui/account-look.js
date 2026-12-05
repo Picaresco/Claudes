@@ -12,7 +12,8 @@ export const initialOf = (email) => {
 // El último límite conocido de una cuenta: el porcentaje del anillo, su ventana y una frase.
 // when: cómo se dice una fecha («el lunes 7 a las 13:42», whenText de ui/limits.js).
 export function usageOf(acc, when, now = Date.now()) {
-  if (!acc.loggedIn && !acc.principal) return { pct: null, label: '', text: 'Hay que iniciar sesión' };
+  // Sin sesión: con correo, se cerró (caducó o se cerró fuera); sin él, nunca llegó a entrar ninguna.
+  if (!acc.loggedIn && !acc.principal) return { pct: null, label: '', text: acc.email ? 'Sesión cerrada: vuelve a entrar con esta cuenta' : 'No llegó a entrar ninguna cuenta: inicia sesión o quítala con ×' };
   const limits = acc.limits;
   const w = limits && (limits.seven_day || limits.five_hour);
   if (!w) return { pct: null, label: '', text: 'Sin datos de uso todavía: llegan con la primera respuesta' };

@@ -856,7 +856,7 @@ body.dragging #workspace * { pointer-events: none; }
 .acct-ring-num { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--mono); font-size: 12px; font-weight: 500; line-height: 1.1; }
 .acct-ring-num small { font-size: 9px; font-weight: 400; color: var(--mute); }
 .acct-drop { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--mute); opacity: 0; transition: opacity 0.15s; }
-.acct-card:hover .acct-drop, .acct-drop:focus-visible { opacity: 1; }
+.acct-card:hover .acct-drop, .acct-drop:focus-visible, .acct-off .acct-drop { opacity: 1; } /* sin sesión, la × siempre a la vista */
 .acct-drop:hover { color: var(--txt); background: rgba(255, 255, 255, 0.08); }
 .acct-active .acct-drop { display: none; }
 .acct-note { padding: 9px 11px; border: 1px solid var(--line2); border-radius: 9px; font-size: 12px; color: var(--dim); background: var(--bg2); animation: acct-rise 0.3s ease-out; }
