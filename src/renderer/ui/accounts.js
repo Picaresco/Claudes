@@ -41,7 +41,7 @@ function ring(u) {
 function card(acc, index) {
   const u = usageOf(acc, whenText);
   const canUse = acc.loggedIn || acc.principal;
-  const box = el('div', `acct-card${acc.active ? ' acct-active' : ''}${canUse ? '' : ' acct-off'}`);
+  const box = el('div', `acct-card${acc.active ? ' acct-active' : ''}${canUse ? '' : ' acct-off'}${acc.repeated ? ' acct-dup' : ''}`);
   box.dataset.id = acc.id;
   const pick = el('button', 'acct-pick');
   pick.type = 'button';
@@ -223,22 +223,68 @@ async function useFromWizard(acc) {
   }
 }
 
+const removing = new Set(); // tarjetas que se quitan en cuanto las sesiones las dejen
+
+// Lo que pasa al quitar, en la lista si está abierta o en un aviso.
+async function told(note) {
+  if (!$('#acct-menu').hidden) paint(await api.profilesList(), note);
+  else toast(note, 8000);
+}
+
 async function removeAccount(acc) {
-  if (busy) return;
+  if (busy || removing.has(acc.id)) return;
+  const twin = acc.twin === 'principal' ? 'la cuenta principal' : 'la otra tarjeta';
   const ok = await api.confirm({
-    message: `¿Quitar ${acc.email || 'esta cuenta'} de ClaudHome?`,
-    detail: 'Se cierra su sesión de Claude Code en este equipo. Las conversaciones, las habilidades y los ajustes se quedan: son los de la cuenta principal.',
+    message: acc.repeated ? `¿Quitar la tarjeta repetida de ${acc.email}?` : `¿Quitar ${acc.email || 'esta cuenta'} de ClaudHome?`,
+    detail: acc.repeated
+      ? `Es la misma cuenta que ${twin}, que se queda.${acc.active ? ` Pasas a trabajar con ${twin}, y las sesiones siguen su conversación.` : ''} Las conversaciones, las habilidades y los ajustes son los de la cuenta principal.`
+      : 'Se cierra su sesión de Claude Code en este equipo. Las conversaciones, las habilidades y los ajustes se quedan: son los de la cuenta principal.',
     confirmLabel: 'Quitar',
   });
   if (!ok) return;
-  busy = true;
-  let note = 'No se ha podido quitar.';
+  removing.add(acc.id);
   try {
-    const result = await api.profilesRemove(acc.id);
-    note = result.ok ? 'Cuenta quitada.' : (result.reason || note);
+    // Una repetida se comprueba al momento: si la otra tarjeta ya no es la misma cuenta (cambió fuera
+    // de ClaudHome), no se quita. Y lo de «en uso», de ahora (no de cuando se pintó la tarjeta).
+    const fresh = async () => (acc.repeated ? api.profilesRecheck(acc.id) : api.profilesList());
+    let all = await fresh();
+    let now = all.find((a) => a.id === acc.id);
+    if (!now) { await told('Esa cuenta ya no está.'); return; }
+    if (acc.repeated && !now.repeated) { await told('Ya no es la misma cuenta que la otra tarjeta: no se ha quitado. Revisa las tarjetas.'); return; }
+    if (now.active && !now.repeated) { await told('Es la cuenta que estás usando: cambia antes a otra.'); return; }
+    // La que está en uso: antes se pasa a la otra tarjeta (la misma cuenta).
+    if (now.active && now.repeated) {
+      const other = all.find((a) => a.id === now.twin) || { id: now.twin, email: now.email };
+      busy = true;
+      let moved;
+      try { moved = await activate(other); } finally { busy = false; }
+      if (!moved.ok) { await told(moved.note); return; }
+    }
+    // Ninguna sesión puede seguir con su carpeta cuando se borra: se espera a las que la usan (las que
+    // trabajan cambian de cuenta al terminar).
+    if (await api.profilesInUse(acc.id)) {
+      await told(now.active && now.repeated
+        ? `Ahora trabajas con ${twin}. La tarjeta repetida se quita cuando terminen las sesiones que la usan.`
+        : 'Se quita cuando terminen las sesiones que la usan.');
+      while (await api.profilesInUse(acc.id)) await new Promise((resolve) => { setTimeout(resolve, 2000); });
+      // Ha pasado un rato: se vuelve a comprobar que sigue siendo la misma cuenta.
+      if (acc.repeated) {
+        all = await fresh();
+        now = all.find((a) => a.id === acc.id);
+        if (!now || !now.repeated) { await told(now ? 'Ya no es la misma cuenta que la otra tarjeta: no se ha quitado. Revisa las tarjetas.' : 'Esa cuenta ya no está.'); return; }
+      }
+    }
+    busy = true;
+    let note = 'No se ha podido quitar.';
+    try {
+      const result = await api.profilesRemove(acc.id);
+      note = result.ok ? (acc.repeated ? 'Tarjeta repetida quitada.' : 'Cuenta quitada.') : (result.reason || note);
+    } finally {
+      busy = false;
+    }
+    await told(note);
   } finally {
-    busy = false;
-    paint(await api.profilesList(), note);
+    removing.delete(acc.id);
   }
 }
 

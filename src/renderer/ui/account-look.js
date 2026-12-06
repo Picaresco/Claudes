@@ -16,6 +16,13 @@ export const initialOf = (email) => {
 // El último límite conocido de una cuenta: el porcentaje del anillo, su ventana y una frase.
 // when: cómo se dice una fecha («el lunes 7 a las 13:42», whenText de ui/limits.js).
 export function usageOf(acc, when, now = Date.now()) {
+  const u = usageNow(acc, when, now);
+  // La misma cuenta que otra tarjeta: lo que importa es quitarla (el uso es el de la otra).
+  if (acc.repeated) u.text = `Repetida: es la misma que ${acc.twin === 'principal' ? 'la cuenta principal' : 'otra tarjeta'}. Quítala con ×`;
+  return u;
+}
+
+function usageNow(acc, when, now) {
   // Sin sesión: con correo, se cerró (caducó o se cerró fuera); sin él, nunca llegó a entrar ninguna.
   if (!acc.loggedIn && !acc.principal) return { pct: null, label: '', text: acc.email ? 'Sesión cerrada: vuelve a entrar con esta cuenta' : 'No llegó a entrar ninguna cuenta: inicia sesión o quítala con ×' };
   const limits = acc.limits;

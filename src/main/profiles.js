@@ -21,7 +21,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const { configDir } = require('./claude-config');
-const { removeTree } = require('./fs-tree');
+const fsTree = require('./fs-tree');
 const { command } = require('./haiku');
 
 const PRINCIPAL = 'principal';
@@ -118,6 +118,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   // reserva antes de crear el perfil: un doble clic no crea dos, y cancelar un intento no toca otro.
   let attempt = null;
   const BUSY = 'Ya hay un inicio de sesión en marcha: termínalo o cancélalo antes.';
+  const edits = new Map(); // perfil → veces que ha cambiado su sesión (refresh no pisa lo más nuevo)
   if (activeId !== PRINCIPAL && !saved().some((p) => p.id === activeId)) activeId = PRINCIPAL;
 
   const find = (id) => saved().find((p) => p.id === id) || null;
@@ -199,20 +200,41 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   }
 
   // Lo que sabe ClaudHome de cada perfil, para la interfaz (nunca rutas de claves).
+  // repeated: la misma cuenta (correo) que otra tarjeta con la sesión iniciada (twin; la principal va
+  // primero). Pasaba si se añadía cuando aún no se sabía el correo de la principal.
   function list() {
     const p = principalInfo();
-    return [
+    const all = [
       { id: PRINCIPAL, principal: true, email: p.email || null, plan: p.plan || null, planLabel: p.planLabel || null, active: activeId === PRINCIPAL, loggedIn: p.loggedIn !== false },
       // El correo se recuerda aunque se cierre la sesión: si es así, loggedIn lo dice (los guardados
       // antes de la 0.44.1 sin ese dato, por el correo).
       ...saved().map((x) => ({ id: x.id, principal: false, email: x.email || null, plan: x.plan || null, planLabel: x.planLabel || null, active: activeId === x.id, loggedIn: typeof x.loggedIn === 'boolean' ? x.loggedIn && Boolean(x.email) : Boolean(x.email) })),
     ];
+    // La que se queda es la primera con la sesión iniciada; las demás añadidas con ese correo (también
+    // una con la sesión cerrada) sobran. La principal nunca: no se puede quitar.
+    const keep = new Map();
+    for (const acc of all) if (acc.email && acc.loggedIn && !keep.has(acc.email.toLowerCase())) keep.set(acc.email.toLowerCase(), acc);
+    for (const acc of all) {
+      const twin = acc.email && keep.get(acc.email.toLowerCase());
+      if (acc.principal || !twin || twin === acc) continue;
+      acc.repeated = true;
+      acc.twin = twin.id;
+    }
+    return all;
+  }
+
+  // El correo de la principal al momento: al arrancar aún no se sabe, y puede haber cambiado de cuenta
+  // fuera de ClaudHome. Si Claude Code no contesta, se queda lo último que se supo.
+  async function principalNow() {
+    const main = await status(PRINCIPAL);
+    if (!main.error) store.set('claudePrincipal', { email: main.email, plan: main.plan, planLabel: main.planLabel, org: main.org, loggedIn: main.loggedIn });
   }
 
   // Al arrancar: el correo de cada perfil y los perfiles al día con el principal.
   async function refresh() {
-    const main = await status(PRINCIPAL);
-    if (!main.error) store.set('claudePrincipal', { email: main.email, plan: main.plan, planLabel: main.planLabel, org: main.org, loggedIn: main.loggedIn });
+    // Lo que se lea de un perfil que entra mientras tanto ya es viejo: no deshace ese inicio de sesión.
+    const before = new Map(saved().map((p) => [p.id, edits.get(p.id) || 0]));
+    await principalNow();
     const fresh = new Map();
     for (const p of saved()) {
       try { prepare(p.dir); } catch (err) { log(`perfil ${p.id}: no se ha podido preparar (${err.message})`); }
@@ -220,7 +242,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
       if (!s.error) fresh.set(p.id, { email: s.email || p.email || null, plan: s.plan || p.plan || null, planLabel: s.planLabel || p.planLabel || null, org: s.org || p.org || null, loggedIn: s.loggedIn });
     }
     // Sobre la lista de ahora: un perfil añadido o quitado mientras se miraba se queda como está.
-    save(saved().map((p) => (fresh.has(p.id) ? { ...p, ...fresh.get(p.id) } : p)));
+    save(saved().map((p) => (fresh.has(p.id) && (edits.get(p.id) || 0) === before.get(p.id) ? { ...p, ...fresh.get(p.id) } : p)));
     return list();
   }
 
@@ -307,13 +329,17 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const s = await status(id, dir);
     if (!find(id)) return { ok: false, reason: 'Ese perfil se ha quitado mientras se iniciaba sesión.', id };
     // Si no se ha entrado, se queda con lo que tenía (el correo sigue diciendo de quién es).
+    edits.set(id, (edits.get(id) || 0) + 1);
     save(saved().map((x) => (x.id === id ? (s.loggedIn ? { ...x, email: s.email || null, plan: s.plan || null, planLabel: s.planLabel || null, org: s.org || null, loggedIn: true } : { ...x, loggedIn: false }) : x)));
     if (!s.loggedIn) {
       if (own.cancelled) return { ok: false, cancelled: true, reason: 'Inicio de sesión cancelado.', id };
       return { ok: false, reason: code === null ? 'No se ha terminado de iniciar sesión.' : 'No se ha iniciado sesión.', id };
     }
     // Repetida: otra cuenta con ese correo y la sesión iniciada (una caducada no cuenta: esta la sustituye).
-    const twin = list().find((x) => x.id !== id && x.loggedIn && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase());
+    // El de la principal, al momento: si aún no se sabía (recién abierta la app), se colaba repetida.
+    await principalNow();
+    const same = (x) => x.id !== id && x.email && s.email && x.email.toLowerCase() === s.email.toLowerCase();
+    const twin = list().find((x) => same(x) && x.loggedIn);
     if (twin) {
       // Pasa si se autoriza en un navegador que ya tenía abierta esa cuenta en claude.ai (sin Edge, o
       // copiando el enlace a otra ventana). Una cuenta repetida no sirve de nada: se cierra esa sesión y
@@ -349,26 +375,65 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   }
 
   // Quitar un perfil añadido: se cierra su sesión (Claude Code) y se borra su carpeta, sin tocar lo
-  // compartido (primero se quitan las uniones). → { ok, reason }
+  // compartido (primero se quitan las uniones). Nunca el que está en uso: la interfaz pasa antes a otro
+  // y espera a que las sesiones lo dejen. → { ok, reason }
   async function remove(id) {
     const p = find(id);
     if (!p) return { ok: false, reason: 'Ese perfil ya no está.' };
     if (activeId === id) return { ok: false, reason: 'Es el perfil que estás usando: cambia antes a otro.' };
+    // Solo se cierra y se borra la carpeta que le tocó al crearlo (root\<id>), de verdad (no una unión
+    // o un enlace a otra), y nunca la de la principal: si el registro apuntara a otra, se quita de la
+    // lista sin tocarla.
+    const key = (d) => path.resolve(d).toLowerCase().replace(/[\\/]+$/, '');
+    const dir = typeof p.dir === 'string' && p.dir ? path.resolve(p.dir) : null;
+    let link = false;
+    try { link = Boolean(dir) && fs.lstatSync(dir).isSymbolicLink(); } catch { /* no está */ }
+    if (!dir || link || key(dir) !== key(path.join(root, id)) || key(dir) === key(principalDir())) {
+      save(saved().filter((x) => x.id !== id));
+      log(`perfil ${id} quitado de la lista; su carpeta (${dir}) no es la suya y no se toca`);
+      return { ok: true, reason: null };
+    }
     const exe = findClaude();
-    if (exe && p.dir) await exec(exe, ['auth', 'logout'], id, p.dir);
+    const out = exe ? await exec(exe, ['auth', 'logout'], id, dir) : null;
+    const loggedOut = Boolean(out && out.code === 0);
     try {
       for (const name of SHARED) {
-        const link = path.join(p.dir, name);
+        const link = path.join(dir, name);
         try { if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link); } catch { /* no estaba */ }
       }
-      try { if (fs.lstatSync(path.join(p.dir, 'history.jsonl')).nlink > 1) fs.unlinkSync(path.join(p.dir, 'history.jsonl')); } catch { /* no estaba */ }
-      removeTree(p.dir);
+      try { if (fs.lstatSync(path.join(dir, 'history.jsonl')).nlink > 1) fs.unlinkSync(path.join(dir, 'history.jsonl')); } catch { /* no estaba */ }
+      fsTree.removeTree(dir);
     } catch (err) {
-      log(`perfil ${id}: no se ha podido borrar su carpeta (${err.message})`);
+      // La tarjeta se queda para volver a probar: si no, una cuenta nueva podría acabar en esa carpeta a
+      // medio borrar. Sin sesión solo si Claude Code ha confirmado que la ha cerrado.
+      log(`perfil ${id}: no se ha podido borrar su carpeta (${err.message})${loggedOut ? '' : '; tampoco se ha confirmado el cierre de sesión'}`);
+      if (loggedOut) {
+        edits.set(id, (edits.get(id) || 0) + 1);
+        save(saved().map((x) => (x.id === id ? { ...x, loggedIn: false } : x)));
+      }
+      return { ok: false, reason: loggedOut
+        ? 'Se ha cerrado su sesión, pero no se ha podido borrar su carpeta (puede que algo la esté usando). Vuelve a probar en un momento.'
+        : 'No se ha podido quitar: ni cerrar su sesión ni borrar su carpeta (puede que algo la esté usando). Vuelve a probar en un momento.' };
     }
     save(saved().filter((x) => x.id !== id));
     log(`perfil ${id} quitado`);
     return { ok: true, reason: null };
+  }
+
+  // La tarjeta id y las de su misma cuenta (correo), al momento: antes de quitar una repetida o de
+  // decir en el asistente que una cuenta ya está (lo guardado puede ser de cuando se abrió la app).
+  async function recheck(id) {
+    await principalNow();
+    const card = list().find((x) => x.id === id);
+    const email = card && card.email ? card.email.toLowerCase() : null;
+    for (const p of saved()) {
+      if (p.id !== id && !(email && p.email && p.email.toLowerCase() === email)) continue;
+      const before = edits.get(p.id) || 0;
+      const s = await status(p.id, p.dir);
+      if (s.error || (edits.get(p.id) || 0) !== before) continue; // sin respuesta, o ha entrado mientras
+      save(saved().map((x) => (x.id === p.id ? { ...x, email: s.email || x.email || null, plan: s.plan || x.plan || null, planLabel: s.planLabel || x.planLabel || null, loggedIn: s.loggedIn } : x)));
+    }
+    return list();
   }
 
   // Al arrancar, antes de que empiece ninguna sesión: las carpetas de los perfiles al día.
@@ -378,7 +443,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     }
   }
 
-  return { list, refresh, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
+  return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
 }
 
 module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };

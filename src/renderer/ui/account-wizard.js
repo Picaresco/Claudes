@@ -164,17 +164,46 @@ function tick() {
 }
 
 // Abre la página de Anthropic (Claude Code) y espera a que se entre o a que se cancele.
+function badEmail(text) {
+  $('#wz-email-hint').textContent = text;
+  $('#wz-email-hint').classList.add('wz-bad');
+  $('#wz-email').setAttribute('aria-invalid', 'true');
+  $('#wz-email').focus();
+}
+
 async function start() {
-  if (!st || st.phase === 'waiting') return;
+  if (!st || st.phase === 'waiting' || st.checking) return;
   if (st.mode === 'add' && !st.id && st.phase === 'form') {
     const typed = $('#wz-email').value.trim();
     // Opcional, pero si se escribe tiene que ser un correo (si no, la página no lo rellenaría).
-    if (typed && !EMAIL.test(typed)) {
-      $('#wz-email-hint').textContent = 'Ese correo no parece completo: revísalo o déjalo en blanco.';
-      $('#wz-email-hint').classList.add('wz-bad');
-      $('#wz-email').setAttribute('aria-invalid', 'true');
-      $('#wz-email').focus();
-      return;
+    if (typed && !EMAIL.test(typed)) { badEmail('Ese correo no parece completo: revísalo o déjalo en blanco.'); return; }
+    // Una cuenta que ya está no se añade otra vez: con la sesión iniciada se usa su tarjeta; con la
+    // sesión cerrada, se vuelve a entrar en ella (no sale otra tarjeta con el mismo correo).
+    if (typed) {
+      const mine = st;
+      mine.checking = true;
+      let all = [];
+      try { all = await api.profilesList(); } catch { /* lo comprueba también profiles.js al entrar */ }
+      mine.checking = false;
+      if (st !== mine) return;
+      const matching = (list) => list.filter((a) => a.email && a.email.toLowerCase() === typed.toLowerCase());
+      let same = matching(all);
+      let ready = same.find((a) => a.loggedIn);
+      // Antes de decir que ya está, se mira al momento: puede habérsele cerrado la sesión desde que se
+      // abrió la app (entonces se vuelve a entrar en su tarjeta).
+      if (ready) {
+        mine.checking = true;
+        try { same = matching(await api.profilesRecheck(ready.id)); } catch { /* se queda lo de antes */ }
+        mine.checking = false;
+        if (st !== mine) return;
+        ready = same.find((a) => a.loggedIn);
+      }
+      if (ready) {
+        badEmail(`Esa cuenta ya está en ClaudHome${ready.principal ? ' (es la principal)' : ''}: púlsala en la lista de cuentas para usarla.`);
+        return;
+      }
+      const closed = same.find((a) => !a.principal);
+      if (closed) Object.assign(st, { mode: 'login', id: closed.id });
     }
     st.email = typed;
   }

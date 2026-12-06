@@ -29,6 +29,14 @@ test('el anillo: el uso de la semana, agotada, renovada o sin datos', async () =
   assert.match(usageOf(acc(null), when, NOW).text, /Sin datos de uso/);
 });
 
+test('una tarjeta repetida dice de cuál y que se quite con ×', async () => {
+  const { usageOf } = await load();
+  const limits = { seven_day: { pct: 5, resetsAt: 5000 } };
+  const dup = usageOf({ loggedIn: true, principal: false, repeated: true, twin: 'principal', limits }, when, NOW);
+  assert.deepEqual(dup, { pct: 5, label: 'semana', text: 'Repetida: es la misma que la cuenta principal. Quítala con ×' });
+  assert.match(usageOf({ loggedIn: true, principal: false, repeated: true, twin: 'cuenta-2', limits }, when, NOW).text, /misma que otra tarjeta/);
+});
+
 test('una cuenta sin sesión pide iniciarla; la principal nunca', async () => {
   const { usageOf } = await load();
   assert.deepEqual(usageOf({ loggedIn: false, principal: false, limits: { seven_day: { pct: 5, resetsAt: 5000 } } }, when, NOW), { pct: null, label: '', text: 'No llegó a entrar ninguna cuenta: inicia sesión o quítala con ×' });

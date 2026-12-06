@@ -124,7 +124,13 @@ function registerIpc({
     return { ...result, accounts: accounts() };
   });
   ipcMain.handle('profiles:cancelLogin', (_e, key) => { const k = attemptKey(key); return k ? profiles.cancelLogin(k) : false; });
+  // Lo de esa tarjeta y las de su misma cuenta, al momento (no lo guardado al abrir la app).
+  ipcMain.handle('profiles:recheck', async (_e, id) => { await profiles.recheck(profileId(id)); return accounts(); });
+  const inUse = (id) => Boolean(profiles.inUse && profiles.inUse(id));
+  ipcMain.handle('profiles:inUse', (_e, id) => inUse(profileId(id)));
   ipcMain.handle('profiles:remove', async (_e, id) => {
+    // Nunca con una sesión que aún la usa (la interfaz espera antes; esto es por si acaso).
+    if (inUse(profileId(id))) return { ok: false, inUse: true, reason: 'Una sesión todavía la está usando: se podrá quitar cuando termine.', accounts: accounts() };
     const result = await profiles.remove(profileId(id));
     if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
     return { ...result, accounts: accounts() };

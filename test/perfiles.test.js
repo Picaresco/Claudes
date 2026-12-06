@@ -15,7 +15,7 @@ const { tempDir } = require('./helpers');
 const MARK = ['NO', 'SE', 'COPIA'].join('-');
 
 // hold: perfiles cuyo inicio de sesión se queda abierto hasta release(nombre, correo) o hasta matarlo.
-function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [] } = {}) {
+function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [], delay = {} } = {}) {
   const dir = fs.realpathSync.native(tempDir(t));
   const principal = path.join(dir, 'principal');
   fs.mkdirSync(path.join(principal, 'projects', 'C--proyecto'), { recursive: true });
@@ -39,6 +39,7 @@ function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [] } = 
   const run = async (exe, args, opts) => {
     const cfg = (opts.env.CLAUDE_CONFIG_DIR || principal).toLowerCase();
     calls.push({ args, cfg });
+    if (delay[path.basename(cfg)]) await new Promise((r) => { setTimeout(r, delay[path.basename(cfg)]); });
     if (args[1] === 'logout') { if (logoutFails) return { code: 1, stdout: '' }; loggedIn.delete(cfg); return { code: 0, stdout: '' }; }
     const email = loggedIn.get(cfg);
     return { code: 0, stdout: JSON.stringify(email ? { loggedIn: true, authMethod: 'claude.ai', email, subscriptionType: 'max', planTier: 'max_20x', orgName: 'Org', ...(plans[email] || {}) } : { loggedIn: false }) };
@@ -310,13 +311,126 @@ test('el correo para la página de inicio de sesión: sin espacios ni comillas d
   for (const bad of ['a"b@x.com', 'a b@x.com', 'a@x', '@x.com', 'a@b.com --sso']) assert.ok(!EMAIL.test(bad), bad);
 });
 
-test('una cuenta caducada con el mismo correo no cuenta como repetida: la nueva la sustituye', async (t) => {
+test('una cuenta caducada con el mismo correo no cuenta como repetida al entrar; la vieja queda marcada para quitarla', async (t) => {
   const s = setup(t, { logins: { 'cuenta-2': 'otra@ejemplo.invalid', 'cuenta-3': 'otra@ejemplo.invalid' } });
   assert.equal((await s.profiles.add()).ok, true);
   s.data.claudeProfiles = s.data.claudeProfiles.map((p) => ({ ...p, loggedIn: false })); // su sesión caducó
   const again = await s.profiles.add();
   assert.equal(again.ok, true);
   assert.equal(again.email, 'otra@ejemplo.invalid');
+  // No se borra nada sola: la vieja dice que está repetida (la que se queda es la que tiene sesión).
+  const old = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([old.repeated, old.twin], [true, 'cuenta-3']);
+  assert.ok(fs.existsSync(path.join(s.root, 'cuenta-2')));
+  assert.ok(!s.profiles.list().find((p) => p.id === 'cuenta-3').repeated);
+});
+
+// Pasó en otro equipo: recién abierta la app aún no se sabía el correo de la principal, y la misma
+// cuenta se añadió otra vez como tarjeta aparte.
+test('aunque aún no se sepa el correo de la principal, entrar con ella se detecta como repetida', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'marketing@ejemplo.invalid' } });
+  assert.equal(s.data.claudePrincipal, undefined); // sin refresh(): como al abrir la app
+  const added = await s.profiles.add({ email: 'marketing@ejemplo.invalid' });
+  assert.equal(added.ok, false);
+  assert.match(added.reason, /Has entrado con marketing@ejemplo\.invalid, que ya está en ClaudHome/);
+  assert.ok(!s.calls.some((c) => c.cfg === s.principal.toLowerCase() && c.args[1] === 'logout'), 'la principal no se toca');
+  assert.ok(!s.profiles.list().some((p) => p.repeated));
+});
+
+test('una tarjeta repetida que ya estaba se marca y se quita sin tocar la principal; en uso, no', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.add();
+  // Como en ese equipo: el perfil acabó con la misma cuenta que la principal (y en uso).
+  s.loggedIn.set(path.join(s.root, 'cuenta-2').toLowerCase(), 'marketing@ejemplo.invalid');
+  await s.profiles.refresh();
+  s.profiles.setActive('cuenta-2');
+  const cards = s.profiles.list();
+  assert.deepEqual(cards.map((p) => [p.id, Boolean(p.repeated), p.twin || null]), [['principal', false, null], ['cuenta-2', true, 'principal']]);
+  // En uso no se quita: la interfaz pasa antes a la otra y espera a que las sesiones la dejen.
+  assert.equal((await s.profiles.remove('cuenta-2')).ok, false);
+  assert.equal(s.profiles.setActive('principal').ok, true);
+  assert.equal((await s.profiles.remove('cuenta-2')).ok, true);
+  assert.equal(fs.existsSync(path.join(s.root, 'cuenta-2')), false);
+  assert.ok(fs.existsSync(path.join(s.principal, 'projects', 'C--proyecto', 'conv.jsonl')));
+  assert.ok(!s.calls.some((c) => c.cfg === s.principal.toLowerCase() && c.args[1] === 'logout'), 'la principal sigue con su sesión');
+});
+
+test('quitar nunca cierra ni borra una carpeta que no sea de las cuentas añadidas', async (t) => {
+  const s = setup(t);
+  s.data.claudeProfiles = [
+    { id: 'cuenta-2', dir: s.principal, email: 'marketing@ejemplo.invalid', loggedIn: true },
+    { id: 'cuenta-3', dir: path.join(s.dir, 'fuera', 'cuenta-3'), email: null, loggedIn: false },
+  ];
+  fs.mkdirSync(path.join(s.dir, 'fuera', 'cuenta-3'), { recursive: true });
+  assert.equal((await s.profiles.remove('cuenta-2')).ok, true);
+  assert.equal((await s.profiles.remove('cuenta-3')).ok, true);
+  assert.ok(!s.calls.some((c) => c.args[1] === 'logout'), 'ningún logout');
+  assert.ok(fs.existsSync(path.join(s.principal, '.credentials.json')) && fs.existsSync(path.join(s.dir, 'fuera', 'cuenta-3')));
+  assert.deepEqual(s.profiles.list().map((p) => p.id), ['principal']);
+});
+
+test('quitar no toca la carpeta de otro perfil aunque el registro apunte a ella', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.add();
+  s.data.claudeProfiles = [...s.data.claudeProfiles, { id: 'cuenta-4', dir: path.join(s.root, 'cuenta-2'), email: 'x@ejemplo.invalid', loggedIn: true }];
+  assert.equal((await s.profiles.remove('cuenta-4')).ok, true);
+  assert.ok(!s.calls.some((c) => c.args[1] === 'logout'), 'ningún logout');
+  assert.ok(fs.existsSync(path.join(s.root, 'cuenta-2')), 'la carpeta de cuenta-2 sigue');
+  assert.deepEqual(s.profiles.list().map((p) => p.id), ['principal', 'cuenta-2']);
+});
+
+test('si no se puede cerrar su sesión ni borrar su carpeta, no se dice que se ha cerrado', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' }, logoutFails: true });
+  await s.profiles.add();
+  t.mock.method(require('../src/main/fs-tree'), 'removeTree', () => { throw Object.assign(new Error('ocupada'), { code: 'EBUSY' }); });
+  const removed = await s.profiles.remove('cuenta-2');
+  assert.equal(removed.ok, false);
+  assert.match(removed.reason, /ni cerrar su sesión ni borrar su carpeta/);
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').loggedIn, true);
+});
+
+test('al momento: una sesión cerrada fuera o una principal que cambió de cuenta dejan de contar como repetidas', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.add();
+  s.loggedIn.set(path.join(s.root, 'cuenta-2').toLowerCase(), 'marketing@ejemplo.invalid');
+  await s.profiles.refresh();
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').repeated, true);
+  // La principal entra con otra cuenta fuera de ClaudHome: cuenta-2 ya no es la misma.
+  s.loggedIn.set(s.principal.toLowerCase(), 'otra@ejemplo.invalid');
+  assert.equal((await s.profiles.recheck('cuenta-2')).find((p) => p.id === 'cuenta-2').repeated, undefined);
+  // Y a una añadida se le cierra la sesión fuera: lo sabe al momento.
+  s.loggedIn.delete(path.join(s.root, 'cuenta-2').toLowerCase());
+  assert.equal((await s.profiles.recheck('cuenta-2')).find((p) => p.id === 'cuenta-2').loggedIn, false);
+});
+
+test('si no se puede borrar su carpeta, la tarjeta se queda para volver a probar', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.add();
+  t.mock.method(require('../src/main/fs-tree'), 'removeTree', () => { throw Object.assign(new Error('ocupada'), { code: 'EBUSY' }); });
+  const removed = await s.profiles.remove('cuenta-2');
+  assert.equal(removed.ok, false);
+  assert.match(removed.reason, /no se ha podido borrar su carpeta/);
+  const card = s.profiles.list().find((p) => p.id === 'cuenta-2');
+  assert.deepEqual([Boolean(card), card.loggedIn], [true, false]);
+  // Una cuenta nueva no acaba en esa carpeta a medio borrar.
+  t.mock.restoreAll();
+  s.logins['cuenta-3'] = 'otra@ejemplo.invalid';
+  assert.equal((await s.profiles.add()).id, 'cuenta-3');
+});
+
+test('al arrancar, lo leído antes de que una cuenta entre no deshace ese inicio de sesión', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid', 'cuenta-3': 'otra@ejemplo.invalid' }, hold: ['cuenta-2'], delay: { 'cuenta-3': 80 } });
+  s.data.claudeProfiles = ['cuenta-2', 'cuenta-3'].map((id) => ({ id, dir: path.join(s.root, id), email: id === 'cuenta-2' ? 'techsupport@ejemplo.invalid' : 'otra@ejemplo.invalid', loggedIn: false }));
+  s.loggedIn.set(path.join(s.root, 'cuenta-3').toLowerCase(), 'otra@ejemplo.invalid');
+  const login = s.profiles.login('cuenta-2');
+  await new Promise((r) => { setImmediate(r); });
+  const refreshing = s.profiles.refresh(); // lee cuenta-2 sin sesión y se queda esperando a cuenta-3
+  await new Promise((r) => { setTimeout(r, 20); });
+  s.release('cuenta-2', 'techsupport@ejemplo.invalid');
+  assert.equal((await login).ok, true);
+  await refreshing;
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-2').loggedIn, true);
+  assert.equal(s.profiles.list().find((p) => p.id === 'cuenta-3').loggedIn, true);
 });
 
 test('si no se puede cerrar la sesión repetida, no se da por cerrada', async (t) => {

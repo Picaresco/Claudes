@@ -88,6 +88,8 @@ contextBridge.exposeInMainWorld('api', {
   profilesCancelLogin: (attempt) => ipcRenderer.invoke('profiles:cancelLogin', String(attempt || '')),
   onProfilesLoginStarted: on('profiles:loginStarted'), // ({ attempt, id, until, privateWindow })
   profilesRemove: (id) => ipcRenderer.invoke('profiles:remove', String(id)),
+  profilesRecheck: (id) => ipcRenderer.invoke('profiles:recheck', String(id)),
+  profilesInUse: (id) => ipcRenderer.invoke('profiles:inUse', String(id)),
   onProfilesUpdate: on('profiles:update'),
   onInstructionsChanged: on('instructions:changed'),
   onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, undo, first, error })

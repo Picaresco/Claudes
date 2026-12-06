@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.45.1 — 2026-12-06
+- Cuentas de Claude: ya no se puede añadir dos veces la misma cuenta. Antes se colaba si se añadía nada más abrir ClaudHome, cuando aún no sabía el correo de la cuenta principal.
+- Si ya tenías una cuenta repetida, su tarjeta lo dice («Repetida: es la misma que la cuenta principal») y se quita con su ×, aunque sea la que estás usando: se pasa a la otra tarjeta, que es la misma cuenta, y las sesiones siguen su conversación. Si alguna está trabajando, la tarjeta se quita cuando termine.
+- En el asistente, si escribes el correo de una cuenta que ya está, te lo dice; si esa cuenta tenía la sesión cerrada, vuelve a entrar en su tarjeta en vez de crear otra.
+
 ## 0.45.0 — 2026-12-05
 - Cuentas de Claude: «Añadir otra cuenta» abre un asistente que te guía paso a paso (correo, ventana privada, código, autorizar y listo), con un dibujo de la página que resalta lo que hay que pulsar. Cuando autorizas, pasa solo al último paso y desde ahí puedes usar la cuenta.
 - Mientras espera, el asistente dice cuánto queda. Esc, la × o «Cancelar» cancelan el inicio de sesión y cierran la ventana de Claude Code.

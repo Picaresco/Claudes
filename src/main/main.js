@@ -743,6 +743,9 @@ if (!app.requestSingleInstanceLock()) {
     limits.setProfile(profiles.active(), accountInfo());
     profiles.refresh().then(() => { limits.setProfile(profiles.active(), accountInfo()); send('profiles:update', profiles.list()); }).catch((err) => appLog(`perfiles: ${err.message}`));
     profiles.accountInfo = accountInfo;
+    // ¿Sigue abierta alguna sesión que arrancó con ese perfil? (también una pestaña que se está
+    // cerrando, o una que no ha salido al pararla): mientras tanto, su carpeta no se borra.
+    profiles.inUse = (id) => [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId));
     systemUsage = new SystemUsage({ send });
     hookServer.onStatus = (tabId, data) => {
       const tab = tabs.get(tabId);
