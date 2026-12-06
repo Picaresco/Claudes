@@ -4,9 +4,17 @@
 // la vista dividida, y se conecta el Ctrl+B automático con las terminales.
 import { $, api, el } from './dom.js';
 import { views, S, toast } from './state.js';
-import { createBackgroundTasks, createAutoBackground } from './background-tasks.js';
+import { createBackgroundTasks, createAutoBackground, wrapUpNote } from './background-tasks.js';
 
 export const bgTasks = createBackgroundTasks();
+// Lo que se añade al resumen de cierre de esa pestaña (vacío si no sigue nada en segundo plano).
+export const backgroundWrapUp = (tabId) => wrapUpNote(bgTasks.list(tabId));
+// Para los avisos de cerrar: «Sigue en segundo plano «python …»: …» (vacío si no sigue nada).
+export function backgroundLost(tabId, what) {
+  const list = bgTasks.list(tabId);
+  if (!list.length) return '';
+  return `Sigue${list.length === 1 ? '' : 'n'} en segundo plano ${list.slice(0, 3).map((t) => `«${t.label}»`).join(', ')}${list.length > 3 ? '…' : ''}: si ${what} sin guardar, se corta${list.length === 1 ? '' : 'n'}. `;
+}
 const pushed = new Map(); // pestaña → la orden que ClaudHome ha pasado a segundo plano (para el aviso)
 
 // Las filas de la pantalla viva de una pestaña (sin el historial), con las partidas unidas.
@@ -87,7 +95,8 @@ export function headChip(tabId) {
   return chip;
 }
 
-// Con cada aviso de Claude Code de esa pestaña (session-events.js).
+// Con cada aviso de Claude Code de esa pestaña (session-events.js). → true si ha cambiado lo que sigue
+// en segundo plano (la barra inferior vuelve a contar lo que hay en marcha, para el aviso de cerrar).
 export function backgroundHook(tabId, ev) {
   autoBackground.hook(tabId, ev);
   if (ev && ev.event === 'PostToolUse' && ev.backgroundStart && pushed.get(tabId) === ev.toolUseId) {
@@ -95,7 +104,9 @@ export function backgroundHook(tabId, ev) {
     const view = views.get(tabId);
     toast(`Tu mensaje pasa delante: «${ev.backgroundStart.label}» sigue en segundo plano${view && S.activeId !== tabId ? ` en «${view.tab.name}»` : ''}. Claude te avisa al terminar.`, 7000);
   }
-  if (bgTasks.hook(tabId, ev)) paintBackground();
+  if (!bgTasks.hook(tabId, ev)) return false;
+  paintBackground();
+  return true;
 }
 
 // La sesión se cierra o se reinicia: lo que tuviera en segundo plano se va con ella.

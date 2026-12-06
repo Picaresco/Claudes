@@ -285,7 +285,9 @@ test('nada reinicia ni cierra sin preguntar una pestaña con algo de Codex, aunq
   assert.match(sessions, /export function restartSession[^]*?codexWait\.forget\(id\);[^]*?return restart\(/);
   // Al cerrar la pestaña o la app.
   const tabs = read('tabs.js');
-  assert.match(tabs, /const working = \(view\) => AT_WORK\.includes\(view\.status\) \|\| codexWait\.pending\(view\.tab\.id\);/);
+  assert.match(tabs, /const claudeBusy = \(view\) => AT_WORK\.includes\(view\.status\) \|\| codexWait\.pending\(view\.tab\.id\);\s+const working = \(view\) => claudeBusy\(view\) \|\| bgTasks\.count\(view\.tab\.id\) > 0;/);
+  // Y una conversación nueva (reinicia la sesión) no se empieza con algo en segundo plano.
+  assert.match(tabs, /export async function newConversation[^]*?if \(bgTasks\.count\(id\)\) \{[^]*?return;/);
   assert.equal(tabs.match(/AT_WORK\.includes/g).length, 1);
   assert.equal(tabs.match(/\bworking\(view\)/g).length, 2);
   assert.match(tabs, /function removeTab[^]*?codexWait\.forget\(id\);/);

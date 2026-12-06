@@ -94,7 +94,9 @@ export function acknowledge() {
 export function onHook(tabId, ev) {
   const view = views.get(tabId);
   if (!view || !view.started || !ev) return;
-  backgroundHook(tabId, ev); // el chip «En segundo plano» y el Ctrl+B por ti (background.js)
+  // El chip «En segundo plano» y el Ctrl+B por ti (background.js). Si cambia lo que sigue en segundo
+  // plano, se vuelve a contar lo que hay en marcha (el aviso al cerrar), aunque no cambie el estado.
+  if (backgroundHook(tabId, ev)) renderStatusbar();
   if (ev.background && !view.keepAwake) {
     view.keepAwake = true; // ha dejado algo en marcha: esta sesión no se duerme
     api.log(`«${view.tab.name}» deja ${ev.toolName || 'una tarea en segundo plano'} en marcha: no se dormirá`);

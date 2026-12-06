@@ -5,7 +5,7 @@ import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
 import { codexWait } from './session-events.js';
-import { forgetBackground } from './background.js';
+import { forgetBackground, bgTasks, backgroundLost } from './background.js';
 import { createView, restartSession } from './sessions.js';
 import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru, folders } from './state.js';
 
@@ -14,8 +14,10 @@ const folderContext = (cwd, legacy) => { if (legacy) folders.adopt(cwd, legacy);
 import { wrapUp, askFailed, cancelWrapUp, gracefulExit } from './status.js';
 import { focusTerminal } from './views.js';
 
-// ¿Hay algo a medias en esa sesión? De Claude, o de Codex para ella (aunque Claude se haya parado).
-const working = (view) => AT_WORK.includes(view.status) || codexWait.pending(view.tab.id);
+// ¿Hay algo a medias en esa sesión? De Claude, de Codex para ella (aunque Claude se haya parado) o
+// en segundo plano (eso solo lo corta cerrar, y se pregunta).
+const claudeBusy = (view) => AT_WORK.includes(view.status) || codexWait.pending(view.tab.id);
+const working = (view) => claudeBusy(view) || bgTasks.count(view.tab.id) > 0;
 const codexLost = (id, what) => (codexWait.pending(id) ? `Codex está trabajando para ella: si ${what}, se para y su respuesta se pierde. ` : '');
 
 export function activate(id, side) {
@@ -104,8 +106,8 @@ export async function closeTab(id) {
   }
   if (working(view)) {
     const choice = await api.choose({
-      message: `Claude está trabajando en «${tab.name}»`,
-      detail: `${codexLost(id, 'la cierras')}«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al reabrir la sesión desde Recientes. `
+      message: claudeBusy(view) ? `Claude está trabajando en «${tab.name}»` : `«${tab.name}» tiene algo trabajando en segundo plano`,
+      detail: `${codexLost(id, 'la cierras')}${backgroundLost(id, 'la cierras')}«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al reabrir la sesión desde Recientes. `
         + '«Cerrar ya» interrumpe el trabajo en el punto en que esté; la conversación queda guardada igualmente.',
       buttons: ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'],
     });
@@ -190,12 +192,22 @@ function removeTab(id) {
 export async function newConversation(id = S.activeId) {
   const view = views.get(id);
   if (!view) return;
+  // Empezar otra reinicia la sesión y cortaría lo que sigue en segundo plano: eso solo lo corta cerrar.
+  if (bgTasks.count(id)) {
+    toast(`«${view.tab.name}» tiene algo trabajando en segundo plano: podrás empezar una conversación nueva cuando termine.`, 8000);
+    return;
+  }
   const ok = await api.confirm({
     message: `¿Empezar una conversación nueva en «${view.tab.name}»?`,
     detail: `${codexLost(id, 'empiezas otra')}La conversación actual queda guardada: puedes volver a ella con /resume dentro de Claude.`,
     confirmLabel: 'Empezar nueva',
   });
   if (!ok || !views.has(id)) return;
+  // Puede haber pasado algo a segundo plano mientras se preguntaba.
+  if (bgTasks.count(id)) {
+    toast(`«${view.tab.name}» tiene algo trabajando en segundo plano: podrás empezar una conversación nueva cuando termine.`, 8000);
+    return;
+  }
   await restartSession(view, { prepare: () => { view.mode = 'new'; view.tab.sessionId = null; save(); } });
 }
 

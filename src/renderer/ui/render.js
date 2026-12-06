@@ -21,7 +21,7 @@ import {
 } from './state.js';
 import { showView, focusTerminal } from './views.js';
 import { paintOptimize } from './optimize.js';
-import { paintBackground, headChip } from './background.js';
+import { paintBackground, headChip, bgTasks } from './background.js';
 
 // Los elementos de cada pestaña se conservan de un pintado a otro: así, aunque algo cambie a mitad, no
 // se corta la animación al elegir otra.
@@ -270,8 +270,9 @@ export function renderStatusbar() {
     : 'Ctrl+Tab cambia de pestaña · Ctrl+1…9 va directa';
   fitStatusbar();
 
-  // El proceso principal lo usa para avisar antes de cerrar con trabajo en curso.
-  const busy = [...views.values()].filter((view) => AT_WORK.includes(view.status) || view.status === 'closing' || codexWait.pending(view.tab.id)).length;
+  // El proceso principal lo usa para avisar antes de cerrar con trabajo en curso (también lo que
+  // sigue en segundo plano: cerrar la app es lo único que lo corta, y se pregunta).
+  const busy = [...views.values()].filter((view) => AT_WORK.includes(view.status) || view.status === 'closing' || codexWait.pending(view.tab.id) || bgTasks.count(view.tab.id) > 0).length;
   if (busy !== lastBusy) {
     setLastBusy(busy);
     api.setSummary({ working: busy });

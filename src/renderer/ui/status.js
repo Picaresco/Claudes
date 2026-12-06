@@ -8,6 +8,7 @@ import { renderPowerButton } from './superpowers.js';
 import { showPendingIdea } from './ideas.js';
 import { showOptimizeCard } from './optimize.js';
 import { sleep } from './state.js';
+import { backgroundWrapUp } from './background.js';
 
 export function setStatus(view, status) {
   // Mientras guarda su estado para cerrar, la pestaña se queda en ese estado.
@@ -39,7 +40,8 @@ export function wrapUp(view) {
       api.ptyWrite(view.tab.id, '\x1b'); // Esc interrumpe el turno en curso (o rechaza el permiso pendiente)
       api.maybeInterrupted(view.tab.id); // y eso no manda ningún aviso
     },
-    paste: () => view.term.paste(WRAPUP_PROMPT),
+    // Con algo en segundo plano, también que lo pare y apunte cómo seguir (background.js).
+    paste: () => view.term.paste(WRAPUP_PROMPT + backgroundWrapUp(view.tab.id)),
     enter: () => api.ptyWrite(view.tab.id, '\r'),
     after: (ms, fn) => { const timer = setTimeout(fn, ms); return () => clearTimeout(timer); },
   });

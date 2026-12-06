@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.46.1 — 2026-12-06
+- Lo que trabaja en segundo plano está protegido: solo lo corta salir de ClaudHome (o cerrar su pestaña). Al hacerlo, ClaudHome pregunta aunque Claude esté parado, y con «Guardar estado y cerrar» Claude para esas órdenes y deja anotado en qué punto iban y cómo volver a lanzarlas, para seguir cuando vuelvas.
+- Mientras algo sigue en segundo plano no se puede empezar una conversación nueva en esa pestaña, y los cambios de modelo, de cuenta o de SuperPowers esperan a que termine.
+
 ## 0.46.0 — 2026-12-06
 - Tu mensaje ya no espera a una orden larga: si escribes mientras Claude ejecuta una orden (un script, unas pruebas…), ClaudHome la pasa a segundo plano por ti, como al pulsar Ctrl+B, y Claude te contesta enseguida. La orden sigue trabajando y Claude te avisa cuando termine. Solo pasa con lo que escribes tú, y solo si Claude Code ofrece esa opción en la pantalla.
 - Mientras algo sigue en segundo plano, la cabecera de la sesión lo dice: «En segundo plano», la orden y el tiempo que lleva, con dos puntos que giran y se van pasando los colores. Al pasar el ratón ves todo lo que sigue en marcha, y al terminar desaparece.

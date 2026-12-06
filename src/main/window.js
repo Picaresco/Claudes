@@ -141,7 +141,7 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCr
       ask({
         type: 'question',
         message: n === 1 ? 'Claude está trabajando en una sesión' : `Claude está trabajando en ${n} sesiones`,
-        detail: '«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba, para retomarlo al volver. '
+        detail: '«Guardar estado y cerrar» pide a Claude que pare y deje anotado por dónde iba (también lo que siga en segundo plano), para retomarlo al volver. '
           + '«Cerrar ya» interrumpe el trabajo en el punto en que esté; la conversación queda guardada igualmente.',
         buttons: CLOSE_BUTTONS,
         defaultId: 0,

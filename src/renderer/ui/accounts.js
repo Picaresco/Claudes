@@ -189,7 +189,8 @@ async function activate(acc) {
   restartAll();
   const waiting = pending.size;
   const who = acc.email || 'la cuenta principal';
-  const later = waiting === 1 ? 'Una sesión que está trabajando cambia al terminar.' : `${waiting} sesiones que están trabajando cambian al terminar.`;
+  // Las que trabajan (o tienen algo en segundo plano, que no se corta) cambian al terminar.
+  const later = waiting === 1 ? 'Una sesión que está trabajando (o con algo en segundo plano) cambia al terminar.' : `${waiting} sesiones que están trabajando (o con algo en segundo plano) cambian al terminar.`;
   renderPlanLimits();
   return { ok: true, note: `Ahora trabajas con ${who}. ${waiting ? later : 'Las sesiones se reinician con esta cuenta y siguen su conversación.'}`, toast: waiting ? `Cuenta de Claude: ${who}. ${later}` : null };
 }

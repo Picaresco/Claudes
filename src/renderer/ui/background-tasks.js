@@ -53,6 +53,15 @@ export function createBackgroundTasks(now = () => Date.now()) {
   return { hook, list, count, any, forget };
 }
 
+// Al cerrar con «Guardar estado y cerrar» (lo único que corta lo que sigue en segundo plano): lo que se
+// añade a la petición de resumen para que Claude pare lo que tiene en segundo plano y deje anotado cómo
+// seguir. Un texto fijo, sin los nombres de las órdenes (salen de lo que se ejecutó y no deben llegar
+// como instrucción) y para todas, no solo las que sepa ClaudHome: Claude conoce sus tareas.
+export function wrapUpNote(list) {
+  if (!list || !list.length) return '';
+  return ' Además, tienes órdenes o tareas en segundo plano que se cortarán al cerrar: páralas todas y apunta en el resumen qué era cada una, en qué punto iba y cómo volver a lanzarla para seguir cuando vuelva.';
+}
+
 // screenOf(tabId) → filas de la pantalla viva · onWrite(tabId, fn) → cómo dejar de escuchar lo que
 // pinta la terminal · request(tabId, toolUseId) → pide el Ctrl+B · after(ms, fn) → cómo cancelarlo.
 export function createAutoBackground({ now = () => Date.now(), screenOf, onWrite, request, after }) {
