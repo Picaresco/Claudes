@@ -13,7 +13,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions, autoBackground,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -54,6 +54,8 @@ function registerIpc({
     }
   });
   ipcMain.on('pty:write', (_e, id, data) => ptys.write(id, data));
+  // Has escrito con una orden larga en marcha: Ctrl+B solo si sigue siendo esa misma (auto-background.js).
+  ipcMain.handle('pty:autoBackground', (_e, id, toolUseId) => (typeof id === 'string' && typeof toolUseId === 'string' ? autoBackground.push(id, toolUseId) : false));
   ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.resize(id, cols, rows));
   ipcMain.handle('pty:kill', (_e, id) => {
     const isSession = typeof id === 'string' && !id.includes(':'); // y no una terminal extra

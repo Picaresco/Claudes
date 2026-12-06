@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
 
   ptyCreate: (options) => ipcRenderer.invoke('pty:create', options),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
+  ptyAutoBackground: (id, toolUseId) => ipcRenderer.invoke('pty:autoBackground', String(id), String(toolUseId)),
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.invoke('pty:kill', id),
   onPtyData: on('pty:data'),

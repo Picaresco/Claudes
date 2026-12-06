@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.46.0 — 2026-12-06
+- Tu mensaje ya no espera a una orden larga: si escribes mientras Claude ejecuta una orden (un script, unas pruebas…), ClaudHome la pasa a segundo plano por ti, como al pulsar Ctrl+B, y Claude te contesta enseguida. La orden sigue trabajando y Claude te avisa cuando termine. Solo pasa con lo que escribes tú, y solo si Claude Code ofrece esa opción en la pantalla.
+- Mientras algo sigue en segundo plano, la cabecera de la sesión lo dice: «En segundo plano», la orden y el tiempo que lleva, con dos puntos que giran y se van pasando los colores. Al pasar el ratón ves todo lo que sigue en marcha, y al terminar desaparece.
+- Una sesión con algo en segundo plano no se reinicia (por cambiar de modelo o de cuenta) ni se cierra sin preguntar: esperaría a que termine.
+
 ## 0.45.1 — 2026-12-06
 - Cuentas de Claude: ya no se puede añadir dos veces la misma cuenta. Antes se colaba si se añadía nada más abrir ClaudHome, cuando aún no sabía el correo de la cuenta principal.
 - Si ya tenías una cuenta repetida, su tarjeta lo dice («Repetida: es la misma que la cuenta principal») y se quita con su ×, aunque sea la que estás usando: se pasa a la otra tarjeta, que es la misma cuenta, y las sesiones siguen su conversación. Si alguna está trabajando, la tarjeta se quita cuando termine.

@@ -398,6 +398,27 @@ h1, p { margin: 0; }
 #tb-name { font-size: 15px; font-weight: 600; white-space: nowrap; }
 #tb-path { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 .tb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* En segundo plano (ui/background.js): dos puntos que giran y se pasan los colores (lila de lo que
+   corre en segundo plano, naranja de Claude, verde agua de Codex). La ruta se recorta antes. */
+.bg-chip { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 150px; padding: 4px 11px 4px 8px; border-radius: 999px; background: rgba(154, 167, 255, 0.12); border: 1px solid rgba(154, 167, 255, 0.38); font-size: 12px; white-space: nowrap; cursor: default; }
+.bg-chip[hidden] { display: none; }
+#tb-path { flex: 0 100 auto; min-width: 60px; }
+.bg-title { font-weight: 600; color: #C9D0FF; }
+.bg-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.bg-what[hidden], .bg-more[hidden] { display: none; }
+.bg-more { color: #C9D0FF; font-weight: 600; }
+.bg-time { color: #C9D0FF; font-variant-numeric: tabular-nums; }
+.bg-dots { position: relative; width: 16px; height: 16px; flex: none; animation: bg-orbit 1.6s linear infinite; }
+.bg-dots i { position: absolute; left: 34%; top: 0; width: 32%; height: 32%; border-radius: 50%; animation: bg-col-a 3.2s linear infinite, bg-beat 1.6s ease-in-out infinite; }
+.bg-dots i + i { top: auto; bottom: 0; animation: bg-col-b 3.2s linear infinite, bg-beat 1.6s ease-in-out 0.8s infinite; }
+@keyframes bg-orbit { to { transform: rotate(360deg); } }
+@keyframes bg-col-a { 0%, 100% { background: var(--wf-back); } 33% { background: var(--claude); } 66% { background: var(--codex); } }
+@keyframes bg-col-b { 0%, 100% { background: var(--claude); } 33% { background: var(--codex); } 66% { background: var(--wf-back); } }
+@keyframes bg-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.6); } }
+/* En la cabecera de cada lado de la vista dividida: los puntos y el tiempo. */
+.bg-mini { min-width: 0; padding: 2px 8px 2px 6px; gap: 6px; font-size: 11px; }
+.bg-mini .bg-title { display: none; }
+@media (prefers-reduced-motion: reduce) { .bg-dots, .bg-dots i, .bg-dots i + i { animation: none; } .bg-dots i { background: var(--wf-back); } .bg-dots i + i { background: var(--claude); } }
 .btn {
   display: inline-flex;
   align-items: center;

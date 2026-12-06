@@ -11,14 +11,17 @@
 import { AT_WORK, MODELS, EFFORT_LEVELS } from './constants.js';
 import { api } from './dom.js';
 import { codexWait } from './session-events.js';
+import { bgTasks } from './background.js';
 import { restartSession } from './sessions.js';
 import { views, byId, save, toast } from './state.js';
 
 export const BUSY = [...AT_WORK, 'starting'];
-// ¿Cortaría algo reiniciar su sesión? También lo que Codex tenga a medias para ella.
-export const isBusy = (view) => BUSY.includes(view.status) || Boolean(view.closing) || codexWait.pending(view.tab.id);
+// ¿Cortaría algo reiniciar su sesión? También lo que Codex tenga a medias para ella y lo que siga en
+// segundo plano (una orden que se corta al reiniciar).
+export const isBusy = (view) => BUSY.includes(view.status) || Boolean(view.closing) || codexWait.pending(view.tab.id) || bgTasks.count(view.tab.id) > 0;
 // Cuándo se aplicará un cambio que tiene que esperar.
-export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Codex conteste y Claude termine' : 'cuando Claude termine lo que está haciendo');
+export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Codex conteste y Claude termine'
+  : bgTasks.count(view.tab.id) && !BUSY.includes(view.status) ? 'cuando termine lo que sigue en segundo plano' : 'cuando Claude termine lo que está haciendo');
 export const DEFAULT_COMPACT = null; // «Automático», el de todos los proyectos (src/main/project-card.js)
 
 export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;

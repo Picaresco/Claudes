@@ -7,6 +7,7 @@ import { restart, afterStart, keyAfterExit } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
 import { renderToolbar } from './render.js';
 import { codexWait } from './session-events.js';
+import { autoBackground, forgetBackground } from './background.js';
 import { S, views, terms, info, clamp, visibleIds, save, startDrag, toast } from './state.js';
 import { setStatus } from './status.js';
 import { makeTerminal, wireKeys, wireHost } from './terminals.js';
@@ -38,6 +39,7 @@ export function createView(tab, mode) {
     view.lastActive = Date.now();
     if (view.started) {
       api.ptyWrite(tab.id, data);
+      autoBackground.key(tab.id, data); // tu Intro (para el Ctrl+B por ti, background.js)
       if (['\x1b', '\x03'].includes(data) && [...AT_WORK, 'closing'].includes(view.status)) api.maybeInterrupted(tab.id); // Esc o Ctrl+C
     } else {
       const what = keyAfterExit(view, data);
@@ -215,6 +217,7 @@ export function gitNotice(tab, git) {
 export function restartSession(view, { prepare, rest = 'asleep' } = {}) {
   const id = view.tab.id;
   codexWait.forget(id);
+  forgetBackground(id);
   return restart(view, {
     kill: () => api.ptyKill(id),
     exists: () => views.has(id),

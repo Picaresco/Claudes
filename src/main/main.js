@@ -45,6 +45,7 @@ const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
 const { createPlanTracker, savedTasks, PLAN_NOTE } = require('./plan');
 const { isAgentReport } = require('./turns');
+const { createAutoBackground } = require('./auto-background');
 const { createSuperpowers, powerEffort, powerEnv } = require('./superpowers');
 const { boot } = require('./boot');
 const { isFolder } = require('./open-file');
@@ -147,11 +148,17 @@ const ptys = createPtys({
       narrator.exited(args[0]);
       planTracker.exited(args[0]); // y el tiempo de su punto deja de correr
       turnsOpen.delete(args[0]); // ni trabaja ya (para «Optimiza»)
+      autoBackground.forget(args[0]); // ni tiene una orden en marcha
     }
     send(channel, ...args);
   },
   log: appLog,
   label: tabLabel,
+});
+// Ctrl+B por el usuario cuando escribe con una orden larga en marcha (auto-background.js).
+const autoBackground = createAutoBackground({
+  write: (tabId, data) => ptys.write(tabId, data),
+  log: (tabId) => appLog(`${tabLabel(tabId)}: has escrito con una orden en marcha; ClaudHome la pasa a segundo plano (Ctrl+B)`),
 });
 // Las preguntas a Haiku («Optimiza» y el panel «Actividad») van siempre con la cuenta de
 // Claude del usuario (su plan), nunca con una clave de API ni a través de Bedrock o Vertex,
@@ -362,6 +369,7 @@ async function createPty(o) {
     + `${logFile ? ` · registro ${path.basename(logFile)}` : ''} · ${path.basename(exe)}`);
   tab.profile = profiles ? profiles.active() : 'principal';
   const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...profileEnv() }));
+  autoBackground.forget(o.id);
   ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
@@ -577,6 +585,7 @@ if (!app.requestSingleInstanceLock()) {
       // El «Log» escribe en disco y puede leer la carpeta del proyecto: se hace después de
       // contestar al hook (setImmediate conserva el orden de llegada).
       if (netlog) setImmediate(() => netlog.fromHook(tabId, event));
+      autoBackground.hook(tabId, event); // antes que nada: también el Interrupt, que vuelve aquí abajo
       // Un agente parado (p. ej. un permiso suyo rechazado) no para el turno principal.
       if (event.event === 'Interrupt') {
         if (!event.fromAgent) userStopped(tabId, { by: event.source || 'user', why: [event.source, event.reason].filter(Boolean).join(', ') });
@@ -918,7 +927,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions, autoBackground,
     });
     limits.start();
     systemUsage.start();

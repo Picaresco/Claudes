@@ -8,6 +8,7 @@ import { applyPendingModel } from './model.js';
 import { renderStatusbar } from './render.js';
 import { setStatus } from './status.js';
 import { isSandboxMissing, sandboxFix } from './toggles.js';
+import { backgroundHook, forgetBackground } from './background.js';
 
 // Las pestañas que esperan a Codex con el turno terminado (codex.js le dice lo que hace Codex).
 export const codexWait = createCodexWait({
@@ -93,6 +94,7 @@ export function acknowledge() {
 export function onHook(tabId, ev) {
   const view = views.get(tabId);
   if (!view || !view.started || !ev) return;
+  backgroundHook(tabId, ev); // el chip «En segundo plano» y el Ctrl+B por ti (background.js)
   if (ev.background && !view.keepAwake) {
     view.keepAwake = true; // ha dejado algo en marcha: esta sesión no se duerme
     api.log(`«${view.tab.name}» deja ${ev.toolName || 'una tarea en segundo plano'} en marcha: no se dormirá`);
@@ -238,6 +240,7 @@ export function onPtyExit(id, code) {
   view.started = false;
   view.exited = true;
   codexWait.forget(id);
+  forgetBackground(id);
   if (view.onExit) { const notify = view.onExit; view.onExit = null; notify(); }
   if (view.closing) view.closing.finish('failed', 'gone'); // ha salido antes de terminar el resumen
   if (view.expectExit) return; // salida pedida por la app al cerrar

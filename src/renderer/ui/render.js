@@ -21,6 +21,7 @@ import {
 } from './state.js';
 import { showView, focusTerminal } from './views.js';
 import { paintOptimize } from './optimize.js';
+import { paintBackground, headChip } from './background.js';
 
 // Los elementos de cada pestaña se conservan de un pintado a otro: así, aunque algo cambie a mitad, no
 // se corta la animación al elegir otra.
@@ -138,6 +139,7 @@ export function renderToolbar() {
   $('#tb-name').textContent = tab.name;
   $('#tb-path').textContent = tab.cwd;
   $('#tb-path').title = tab.cwd;
+  paintBackground(); // «En segundo plano · <orden> · 1:47», si sigue algo trabajando
   $('#btn-terminal').setAttribute('aria-pressed', String(Boolean(tab.extraOpen)));
   renderPowerButton();
   const logCount = logEntriesOf(tab).length;
@@ -169,6 +171,7 @@ export function renderHeads() {
       swatch(view.tab.color),
       el('span', 'ph-name', view.tab.name),
       el('span', 'ph-path', view.tab.cwd),
+      headChip(view.tab.id),
       status,
     );
   }

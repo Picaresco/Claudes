@@ -274,7 +274,9 @@ test('nada reinicia ni cierra sin preguntar una pestaña con algo de Codex, aunq
   assert.match(read('superpowers.js'), /if \(isBusy\(view\)\) \{\n {4}view\.pendingModel = true;/);
   assert.match(read('tabcard.js'), /isBusy\(view\) \? `Se aplicará cuando \$\{codexWait\.pending\(card\.id\) \? 'Codex conteste' : 'Claude termine'\}\.`/);
   // Y se dice a qué se espera.
-  assert.match(model, /whenFree = \(view\) => \(codexWait\.pending\(view\.tab\.id\) \? 'cuando Codex conteste y Claude termine' : 'cuando Claude termine lo que está haciendo'\)/);
+  assert.match(model, /whenFree = \(view\) => \(codexWait\.pending\(view\.tab\.id\) \? 'cuando Codex conteste y Claude termine'\s+: bgTasks\.count\(view\.tab\.id\) && !BUSY\.includes\(view\.status\) \? 'cuando termine lo que sigue en segundo plano' : 'cuando Claude termine lo que está haciendo'\)/);
+  // Lo que sigue en segundo plano (una orden pasada con Ctrl+B) tampoco se corta (background.js).
+  assert.match(model, /\|\| codexWait\.pending\(view\.tab\.id\) \|\| bgTasks\.count\(view\.tab\.id\) > 0;/);
   for (const file of ['model.js', 'superpowers.js']) assert.ok(read(file).includes('${whenFree(view)}'), file);
   assert.match(read('codex.js'), /\['idle', 'done', 'failed'\]\.includes\(v\.status\) && !isBusy\(v\)/);
   // Arranca ya con lo elegido: no queda un reinicio pendiente para más tarde.

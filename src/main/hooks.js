@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WRAPUP_START, OPINION_TIMEOUT } = require('./review');
 const { finishedTasks } = require('./turns');
+const { redact } = require('./redact');
 
 // SessionStart no admite hooks HTTP, así que el identificador de la conversación se toma de los
 // demás eventos, que también lo llevan (para el contexto del proyecto, ver settingsFile).
@@ -281,6 +282,34 @@ function backgroundTask(eventName, payload) {
   return match ? match[1] : null;
 }
 
+// Lo que la interfaz enseña en la cabecera mientras algo sigue en segundo plano («En segundo
+// plano · <orden> · 1:47»). El nombre, de una línea, con las claves tapadas antes de recortarlo.
+const BG_LABEL_MAX = 80;
+const CODEX_LABELS = { segunda_opinion: 'Codex · segunda opinión', generar_imagen: 'Codex · imagen' };
+const bgLabel = (text) => redact(String(text || '').split(/\r?\n/).find((line) => line.trim()) || '').trim().slice(0, BG_LABEL_MAX);
+// Al pasar a segundo plano una orden del hilo principal (Ctrl+B, run_in_background o su límite de
+// tiempo) o una llamada a Codex: { id, label }.
+function backgroundStart(eventName, payload) {
+  if (eventName !== 'PostToolUse' || typeof payload.agent_id === 'string') return null;
+  const response = payload.tool_response;
+  const shellId = response && typeof response === 'object' && typeof response.backgroundTaskId === 'string' ? response.backgroundTaskId.slice(0, 100) : null;
+  const id = shellId || backgroundTask(eventName, payload);
+  if (!id) return null;
+  const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
+  const codex = CODEX_CALL.exec(payload.tool_name || '');
+  const label = codex ? CODEX_LABELS[codex[1]] : bgLabel(input.command || input.description || payload.tool_name);
+  return { id, label: label || 'Una tarea' };
+}
+// Al pararse, lo que sigue en marcha: [{ id, label }]. null si no se sabe (el campo no ha llegado,
+// p. ej. en un aviso demasiado grande): entonces no se quita nada de lo que se sabía.
+function backgroundList(eventName, payload) {
+  if (eventName !== 'Stop' || !Array.isArray(payload.background_tasks)) return null;
+  return payload.background_tasks
+    .filter((t) => t && typeof t.id === 'string' && (t.status === undefined || t.status === 'running'))
+    .slice(0, 50)
+    .map((t) => ({ id: t.id.slice(0, 100), label: bgLabel(t.command || t.description || t.type) || 'Una tarea' }));
+}
+
 // Valor de una clave de un JSON que puede venir cortado (de los avisos grandes solo
 // se lee el principio): busca «"clave":» y lee el valor si está entero.
 function jsonField(text, key) {
@@ -496,6 +525,8 @@ class HookServer {
         toolInput: toolInputSummary(payload.tool_name, payload.tool_input),
         background: leavesRunning(payload.tool_name, payload.tool_input) || leftInBackground(eventName, payload),
         backgroundTask: backgroundTask(eventName, payload),
+        backgroundStart: backgroundStart(eventName, payload),
+        backgroundList: backgroundList(eventName, payload),
         finishedTasks: eventName === 'UserPromptSubmit' ? finishedTasks({ request: payload.prompt }) : [],
         stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,
         // Para emparejar el antes y el después de una misma llamada.
@@ -626,4 +657,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts, backgroundStart, backgroundList };

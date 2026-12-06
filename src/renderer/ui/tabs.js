@@ -5,6 +5,7 @@ import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
 import { codexWait } from './session-events.js';
+import { forgetBackground } from './background.js';
 import { createView, restartSession } from './sessions.js';
 import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru, folders } from './state.js';
 
@@ -162,6 +163,7 @@ function removeTab(id) {
   views.delete(id);
   forgetActivity(id);
   codexWait.forget(id);
+  forgetBackground(id);
   terms.delete(id);
   terms.delete(`${id}:sh`);
   api.ptyKill(id);
