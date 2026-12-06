@@ -101,6 +101,9 @@ contextBridge.exposeInMainWorld('api', {
   onIdeaClear: on('ideas:clear'), // (tabId, id): respondida o aplazada
   powerStats: (tabId) => ipcRenderer.invoke('superpowers:stats', String(tabId)), // o null
   powerGit: (tabId) => ipcRenderer.invoke('superpowers:git', String(tabId)), // { state, reason, excluded, repo }
+  // «Codex no puede revisar aquí» (src/main/review-git.js): ¿se ofrece crear git en ese proyecto?, y la respuesta.
+  reviewGitOffer: (tabId) => ipcRenderer.invoke('review:gitOffer', String(tabId)), // { show, quiet, reason }
+  reviewGitAnswer: (tabId, choice) => ipcRenderer.invoke('review:gitAnswer', String(tabId), String(choice)), // 'crear' | 'luego' | 'nunca'
   onCodexChanged: on('codex:changed'),
 
   // Botón «Workflow»: el mapa del proyecto de una pestaña (lo dibuja un modelo aparte).
@@ -108,7 +111,6 @@ contextBridge.exposeInMainWorld('api', {
   workflowClose: (tabId) => ipcRenderer.send('workflow:close', String(tabId)),
   workflowRedo: (tabId) => ipcRenderer.invoke('workflow:redo', String(tabId)),
   workflowReveal: (tabId, rel) => ipcRenderer.send('workflow:reveal', String(tabId), String(rel || '')), // un archivo del proyecto, en el Explorador
-  workflowEnter: (tabId, cwd) => ipcRenderer.send('workflow:enter', String(tabId), String(cwd || '')), // se entra en un proyecto
   onWorkflow: on('workflow:update'), // ({ key, folder, map, status, at, engine, error, next… })
 
   // Panel «Actividad»: lo que va haciendo Claude en cada pestaña, contado por Haiku.

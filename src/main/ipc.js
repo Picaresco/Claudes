@@ -3,7 +3,6 @@
 // updater.js, context.js…). Se registran una vez, al arrancar, con todo ya creado.
 const fs = require('fs');
 const os = require('os');
-const path = require('path');
 const { saveDefaultModel } = require('./claude-config');
 const { repoUrl } = require('./project-card');
 const { openAction, revealTarget, isFolder } = require('./open-file');
@@ -13,7 +12,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions, autoBackground,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -144,6 +143,9 @@ function registerIpc({
   ipcMain.handle('superpowers:stats', (_e, tabId) => powerStats.get((tabs.get(String(tabId)) || {}).folder));
   // «Crear git aquí»: git local para que Codex pueda revisar (main.js, gitHere; git-init.js).
   ipcMain.handle('superpowers:git', (_e, tabId) => gitHere(String(tabId)));
+  // «Codex no puede revisar aquí» (review-git.js): ¿se ofrece crear git?, y la respuesta a la tarjeta.
+  ipcMain.handle('review:gitOffer', (_e, tabId) => reviewGit.offer(String(tabId)));
+  ipcMain.handle('review:gitAnswer', (_e, tabId, choice) => (['crear', 'luego', 'nunca'].includes(choice) ? reviewGit.answer(String(tabId), choice) : { state: 'failed', reason: 'respuesta desconocida', repo: false }));
   ipcMain.handle('ideas:act', (_e, tabId, id, action) => (['try', 'later', 'no'].includes(action) ? ideas.act(String(tabId), String(id), action) : { ok: false }));
 
   // Botón «Workflow» (workflow.js): el mapa del proyecto de la pestaña, aparte de su sesión.
@@ -155,13 +157,6 @@ function registerIpc({
   ipcMain.on('workflow:reveal', (_e, tabId, rel) => {
     const target = revealTarget(optimizeFolder(String(tabId)), rel);
     if (target) shell.showItemInFolder(target);
-  });
-  // Al entrar en un proyecto, el mapa se prepara solo. Si la sesión aún no ha arrancado, vale
-  // la carpeta de la pestaña (una carpeta que exista).
-  ipcMain.on('workflow:enter', async (_e, tabId, cwd) => {
-    let folder = optimizeFolder(String(tabId));
-    if (!folder && typeof cwd === 'string' && path.isAbsolute(cwd) && await isFolder(cwd)) folder = cwd;
-    if (folder) workflow.enter(folder, String(tabId));
   });
 
   // Micrófono para dictar: la interfaz lo aplica a las teclas; aquí solo se recuerda.

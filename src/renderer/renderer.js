@@ -22,6 +22,7 @@ import { wireLog } from './ui/log.js';
 import { wireWorkflow } from './ui/workflow.js';
 import { baseName } from './ui/newtab.js';
 import { wireRainbow } from './ui/rainbow.js';
+import { startSlowMotion } from './ui/slow-motion.js';
 import { renderTabs, renderStatusbar, layout } from './ui/render.js';
 import { onHook, onPtyExit, onReviewResult } from './ui/session-events.js';
 import { createView } from './ui/sessions.js';
@@ -200,6 +201,7 @@ async function init() {
 
   wireChrome();
   wireRainbow();
+  startSlowMotion(); // las animaciones que no paran, a 8 saltos por segundo (gastan mucho menos)
   wireLog();
   wireWorkflow();
   wireActivity();

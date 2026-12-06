@@ -506,3 +506,56 @@ test('«Guardar el estado»: un clic a la vez, y nada si se retira el permiso mi
   await s.hints.settled();
   assert.deepEqual(s.kept, ['save']);
 });
+
+test('un error de ClaudHome al preparar no cuenta como intento: se vuelve a probar al día siguiente, tres veces como mucho', async (t) => {
+  // Lo ya guardado por una versión anterior (el error del 2 de diciembre): deja de bloquear una semana.
+  const old = rec({ edits: EDITS, ai: yes(), attempt: { at: T0 + 10, edits: EDITS, reason: 'error (Invalid package C:/x/default_app.asar)' } });
+  assert.deepEqual([evaluate(old, T0 + 20).recommended, evaluate(old, T0 + 20).needsCheck], [false, false]); // el mismo día, no
+  const next = evaluate(old, T0 + DAY + 20);
+  assert.deepEqual([next.recommended, next.needsCheck, next.hypothesis.tipo], [true, false, 'estructura']); // la misma propuesta, sin volver a preguntar
+  // Un «no hay mejora» sigue esperando como antes.
+  const lost = rec({ edits: EDITS, ai: yes(), attempt: { at: T0 + 10, edits: EDITS, reason: 'sin mejora' } });
+  assert.equal(evaluate(lost, T0 + DAY + 20).recommended, false);
+  // Con la app: falla por dentro, al día siguiente se prepara otra vez sin preguntar a Haiku; a la tercera, ya cuenta.
+  let fails = 0;
+  const s = setup(t, { prep: () => { fails += 1; if (fails === 1) return { offer: false, reason: 'error (EBUSY: algo de la app)', internal: true }; throw new Error('EBUSY: algo de la app'); } });
+  s.write('a.js', 10);
+  await s.edits('a.js', EDITS);
+  await s.hints.consent('t1', 'si');
+  await s.hints.settled();
+  const saved = () => s.data.optimizeHints[Object.keys(s.data.optimizeHints)[0]].attempt;
+  assert.deepEqual([fails, saved().internal, saved().tries], [1, true, 1]);
+  assert.match(saved().reason, /^error \(EBUSY/);
+  await s.edits('a.js', 1);
+  assert.equal(fails, 1, 'el mismo día no se repite');
+  s.tick(DAY);
+  await s.edits('a.js', 1);
+  assert.deepEqual([fails, saved().tries, s.asked.length], [2, 2, 1]);
+  s.tick(DAY);
+  await s.edits('a.js', 1);
+  assert.deepEqual([fails, saved().tries], [3, 3]);
+  s.tick(DAY);
+  await s.edits('a.js', 1);
+  assert.equal(fails, 3, 'tres errores seguidos: ya cuenta como intento y se espera como con un «no»');
+});
+
+test('«Parar» y después un error al mirar el proyecto: cuenta la parada, no se reintenta al día siguiente', async (t) => {
+  const s = setup(t);
+  s.write('a.js', BIG + 10);
+  await s.edits('a.js', 1);
+  let fail;
+  s.hold = new Promise((_resolve, reject) => { fail = reject; });
+  s.hold.catch(() => {});
+  await s.hints.consent('t1', 'si');
+  assert.equal(s.hints.hint('t1').preparing, true);
+  s.hints.stop('t1'); // lo para el usuario mientras aún se mira el proyecto…
+  fail(new Error('EPERM: algo se ha roto')); // …y lo que se miraba acaba en error
+  await s.hints.settled();
+  const key = Object.keys(s.data.optimizeHints)[0];
+  assert.match(s.data.optimizeHints[key].attempt.reason, /parada por el usuario/);
+  assert.equal(s.data.optimizeHints[key].attempt.internal, undefined);
+  s.hold = null;
+  s.tick(DAY + 1000);
+  await s.edits('a.js', 1);
+  assert.equal(s.prepared.filter(([what]) => what === 'prepare').length, 0, 'no se pone a preparar por su cuenta');
+});

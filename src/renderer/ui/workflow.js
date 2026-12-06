@@ -430,7 +430,7 @@ function renderStatus() {
     else if (snap.next) parts.push(`busca cambios en ${mmss(snap.next - now)}`);
   }
   if (snap.map && snap.partial) parts.push('proyecto grande: hecho con la parte principal del código');
-  if (snap.map && snap.oldGuide && !working) parts.push('hecho con una guía anterior: se completa solo al entrar en el proyecto');
+  if (snap.map && snap.oldGuide && !working) parts.push('hecho con una guía anterior: se completa al abrir el mapa');
   $('#wf-status').textContent = parts.join(' · ');
   $('#wf-status').hidden = !parts.length;
   $('#wf-redo').disabled = working;
@@ -469,16 +469,6 @@ function show(snap) {
     renderStack(snap.map.stack || []);
   }
   renderStatus();
-}
-
-// Al entrar en un proyecto (la pestaña activa cambia, también al arrancar), el mapa se
-// prepara en segundo plano: así, al pulsar «Workflow», ya está. Lo llama layout().
-let entered = null;
-export function enterProject() {
-  const tab = byId(S.activeId);
-  if (!tab || tab.id === entered) return;
-  entered = tab.id;
-  api.workflowEnter(tab.id, tab.cwd);
 }
 
 async function openWorkflow() {

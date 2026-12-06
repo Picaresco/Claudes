@@ -11,7 +11,9 @@
 //    más han cambiado y el medidor estructural, propone una mejora concreta (de rendimiento o de
 //    estructura) o dice que no la ve. Si dice que no, o la mejora no sale, no se vuelve a mirar
 //    hasta pasados RECHECK_DAYS días y RECHECK_EDITS cambios más. Si no se le puede preguntar,
-//    no pasa nada y se vuelve a intentar al día siguiente.
+//    no pasa nada y se vuelve a intentar al día siguiente. Un error de ClaudHome al prepararla
+//    (no un «no hay mejora») tampoco cuenta: se vuelve a preparar al día siguiente, sin
+//    preguntar otra vez a Haiku, hasta MAX_INTERNAL veces seguidas.
 // 3. Permiso, una vez por proyecto: la primera vez que hay una propuesta, la interfaz pregunta
 //    si ClaudHome puede prepararla en segundo plano («Sí» / «Ahora no» / «Nunca aquí»).
 // 4. Con permiso, optimize-prep.js la prepara y la comprueba. Solo si gana de verdad se ofrece:
@@ -31,6 +33,9 @@ const SNOOZE_DAYS = 7;
 const RECHECK_DAYS = 7;
 const RECHECK_EDITS = 30;
 const DAY = 24 * 60 * 60 * 1000;
+const MAX_INTERNAL = 3; // errores de ClaudHome seguidos al preparar: después ya cuenta como un intento
+// ¿El intento acabó por un error de la app? (Los guardados antes de la 0.47 solo llevan el texto.)
+const brokeInside = (attempt) => attempt.internal === true || (attempt.internal === undefined && /^error \(/.test(String(attempt.reason || '')));
 const MAX_BYTES = 2 * 1024 * 1024; // archivos más grandes no se cuentan
 const MAX_FILES = 300; // archivos que se recuerdan por proyecto
 const MAX_PROJECTS = 60;
@@ -74,7 +79,11 @@ function evaluate(rec, now = Date.now()) {
   }
   // Ya se intentó preparar lo que propuso (no salió, o se descartó): se espera como con un «no».
   const attempt = rec.attempt && rec.attempt.at >= ai.at ? rec.attempt : null;
-  if (attempt) return { ...base, needsCheck: later(attempt.at, attempt.edits) && !snoozed };
+  if (attempt) {
+    const again = brokeInside(attempt) && (attempt.tries || 1) < MAX_INTERNAL; // falló ClaudHome, no la mejora
+    if (!again) return { ...base, needsCheck: later(attempt.at, attempt.edits) && !snoozed };
+    if (now - attempt.at < DAY) return base; // mañana, con la misma propuesta
+  }
   // Un «sí» sin propuesta concreta (de la 0.40 o anterior) no sirve para preparar: se pregunta otra vez.
   if (ai.verdict === true && !ai.hypothesis) return { ...base, needsCheck: !snoozed };
   if (ai.verdict === true) return { ...base, recommended: true, reasons: [ai.reason, ...sig].filter(Boolean), hypothesis: ai.hypothesis };
@@ -156,9 +165,12 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
   const hint = (tabId) => state(keyOf(tabId));
 
   // Se ha intentado preparar la propuesta de esta ronda (no ha salido o se ha descartado).
-  function attempted(key, reason) {
+  // internal: no ha salido por un error de ClaudHome (se vuelve a probar al día siguiente; evaluate).
+  function attempted(key, reason, { internal = false } = {}) {
     const rec = record(key);
-    save(key, { ...rec, attempt: { at: now(), edits: rec.edits, reason } });
+    const before = rec.attempt && rec.ai && rec.attempt.at >= rec.ai.at && brokeInside(rec.attempt) ? rec.attempt.tries || 1 : 0;
+    save(key, { ...rec, attempt: { at: now(), edits: rec.edits, reason, ...(internal ? { internal: true, tries: before + 1 } : {}) } });
+    if (internal) log(`Optimiza: la preparación de «${nameOf(key)}» ha fallado por un error de ClaudHome (${before + 1} de ${MAX_INTERNAL}): ${before + 1 < MAX_INTERNAL ? 'se vuelve a probar mañana' : 'ya no se insiste'}`);
   }
   // El proyecto no se puede preparar ahora (sin penalizar la propuesta): se vuelve a mirar mañana.
   function blockedFor(key, reason) {
@@ -210,9 +222,10 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
           // la prueba real: la oferta salía y al pulsar decía que el proyecto había cambiado).
           const latest = await project(folder).catch(() => null);
           behind = Boolean(latest && latest.ok && latest.branch === result.branch && latest.sha !== result.baseSha);
-        } else if (result.reason !== 'parada') attempted(key, result.reason || 'sin mejora');
+        } else if (result.reason !== 'parada') attempted(key, result.reason || 'sin mejora', { internal: result.internal === true });
       } catch (err) {
-        attempted(key, `error (${err.message})`);
+        // Si mientras tanto lo ha parado el usuario (o ha quitado el permiso), eso es lo que cuenta.
+        if (allowed()) attempted(key, `error (${err.message})`, { internal: true });
       } finally {
         preparing.delete(key);
         if (behind && offers.has(key)) recheck(key); // avisa ella (y, si no puede empezar, se ofrece tal cual)

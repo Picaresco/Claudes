@@ -415,7 +415,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     }
     if (!cwd) {
       log('revisión de Codex: lo editado no está en un repositorio git; no se revisa');
-      post({ state: 'skipped', reason: 'Codex solo revisa proyectos con git: este no lo es.' });
+      post({ state: 'skipped', noGit: true, reason: 'Codex solo revisa proyectos con git: este no lo es.' }); // noGit: la interfaz ofrece crearlo (review-git.js)
       return null;
     }
     // Lo que se va a enviar no puede llevar claves (y tiene que poder comprobarse).

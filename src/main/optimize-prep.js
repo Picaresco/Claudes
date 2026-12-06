@@ -259,7 +259,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       // 1. El taller, con sus dependencias, y sus pruebas en verde.
       if ((await depsSize(project.folder, MAX_DEPS)) === Infinity) return end({ offer: false, reason: 'las dependencias ocupan demasiado' });
       const copy = await cloneAt({ from: project.folder, sha: project.sha, dest: taller, deps: project.folder, git });
-      if (!copy.ok) return end({ offer: false, reason: copy.error });
+      if (!copy.ok) return end({ offer: false, reason: copy.error, internal: true }); // no se ha podido montar el taller (disco, git…): no dice nada de la mejora
       const real = fs.realpathSync.native(taller);
       for (const option of WHO) await git(['config', ...option.split('=')], { cwd: real });
       const found = await detectTests(real);
@@ -335,7 +335,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       if (!verdict.offer) return end({ ...verdict, offer: false });
       // La mejora, con nombre en el taller: de ahí la trae «Aplicar» (optimize-apply.js).
       const named = await git(['branch', '-f', BRANCH, newSha], { cwd: real });
-      if (!named.ok) return end({ offer: false, reason: 'no se ha podido guardar la mejora en el taller' });
+      if (!named.ok) return end({ offer: false, reason: 'no se ha podido guardar la mejora en el taller', internal: true });
       const offer = {
         offer: true, reason: verdict.reason, rows: verdict.rows, estructura: verdict.estructura, tests: verdict.tests, review: verdict.review,
         manifest, files, baseSha: project.sha, newSha, branch: project.branch, folder: project.folder, taller: real,
@@ -345,7 +345,7 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
       saveState({ phase: 'lista', offer });
       return end(offer);
     } catch (err) {
-      return end({ offer: false, reason: `error (${err.message})` });
+      return end({ offer: false, reason: `error (${err.message})`, internal: true }); // un fallo de ClaudHome, no de la mejora
     } finally {
       guard.close(id);
       current = null;

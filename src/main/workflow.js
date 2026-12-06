@@ -9,7 +9,10 @@
 //   referencias, cada regla y bucle con un archivo del material) y la interfaz lo dibuja.
 // - Se guarda por proyecto (<datos>\workflow\<hash>.json). Al abrir, se enseña lo guardado;
 //   con la ventana abierta, cada 5 minutos (contados desde que acaba la comprobación anterior)
-//   se mira la huella del proyecto y solo si ha cambiado algo se rehace. Cerrada, no se rehace.
+//   se mira la huella del proyecto y solo si ha cambiado algo se rehace. Cerrada, no se rehace:
+//   hasta la 0.46 se preparaba al entrar en cada proyecto (114 mapas en 8 días, casi todos sin abrir).
+// - No se pide sin nada que enseñar (carpeta vacía o solo con datos), y un mapa que el modelo no
+//   supo devolver no se vuelve a pedir hasta que el proyecto cambie o se pulse «Rehacer».
 // - Lo que sale del equipo queda en el «Log».
 const fs = require('fs');
 const path = require('path');
@@ -24,7 +27,23 @@ const SCHEMA = 2;
 // actualizar (≈1 min); gpt-6.2-astra fue igual de rápido pero se dejó la mitad de las reglas.
 const CODEX_MODEL = 'gpt-6.2-sol';
 const CHECK_EVERY = Number(process.env.CLAUDES_WORKFLOW_EVERY_MS) > 0 ? Number(process.env.CLAUDES_WORKFLOW_EVERY_MS) : 5 * 60 * 1000;
-const ENTER_EVERY = process.env.CLAUDES_WORKFLOW_ENTER_MS !== undefined ? Number(process.env.CLAUDES_WORKFLOW_ENTER_MS) || 0 : 30 * 1000;
+const EMPTY = 'Aquí todavía no hay nada que dibujar. El mapa se hará cuando el proyecto tenga código, un README o su archivo de dependencias.';
+const GONE = 'Aquí ya no hay nada que dibujar: se conserva el mapa anterior.';
+const UNUSABLE = 'La respuesta no tiene un mapa que se pueda dibujar.';
+// Todo lo que el mapa nombra (archivos de cada pieza, de dónde sale cada regla…): si uno de esos
+// cambia o desaparece, el mapa hay que rehacerlo aunque no sea código.
+function mentioned(map) {
+  const out = new Set();
+  const walk = (value) => {
+    if (typeof value === 'string') out.add(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(map);
+  return out;
+}
+// La huella entera en una línea: para saber si el proyecto sigue igual que cuando falló un mapa.
+const signature = (manifest) => crypto.createHash('sha1').update(Object.keys(manifest).sort().map((rel) => `${rel}\n${manifest[rel].h}`).join('\n')).digest('hex');
 const TIMEOUT = 8 * 60 * 1000;
 const TYPES = ['persona', 'interfaz', 'nucleo', 'proceso', 'datos', 'externo'];
 // fondo (⇢): trabaja en segundo plano; credencial (🔑): pide una sesión, un token o una clave;
@@ -224,6 +243,8 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
         // La versión de la guía con la que se hizo (los mapas de la 0.27 no la guardan: la 1,
         // o la 2 si ya tienen stack).
         guideVersion: Number(saved.guideVersion) || (map.stack.length ? 2 : 1) });
+      // El último intento que no dio un mapa que se pueda dibujar (también sin mapa anterior).
+      if (saved && saved.schema === SCHEMA && saved.failed && typeof saved.failed.sig === 'string') p.failed = { sig: saved.failed.sig, error: String(saved.failed.error || ''), guide: Number(saved.failed.guide) || 0 };
     } catch { /* todavía sin mapa */ }
     projects.set(folder, p);
     return p;
@@ -234,7 +255,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
       fs.mkdirSync(dir(), { recursive: true });
       const file = fileOf(p.folder);
       const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ schema: SCHEMA, folder: p.folder, map: p.map, manifest: p.manifest, at: p.at, engine: p.engine, partial: p.partial, guideVersion: p.guideVersion }));
+      fs.writeFileSync(tmp, JSON.stringify({ schema: SCHEMA, folder: p.folder, map: p.map, manifest: p.manifest, at: p.at, engine: p.engine, partial: p.partial, guideVersion: p.guideVersion, failed: p.failed || undefined }));
       fs.renameSync(tmp, file); // de una vez: un corte no deja un mapa a medias
     } catch (err) { log(`Workflow: no se ha podido guardar el mapa (${err.message})`); }
   }
@@ -305,10 +326,34 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     update(p);
     const name = path.basename(p.folder);
     try {
+      // Sin nada que dibujar no se le pide nada al modelo: una carpeta recién creada o solo con datos.
+      // Se mira por los nombres de la huella y antes de leer nada: no por lo que cabe en el material
+      // (en un proyecto enorme el árbol puede llenarlo, y un archivo vaciado no se enseña pero sí
+      // cambia el mapa). Si había un mapa (se ha borrado todo, o la carpeta no está a mano), se conserva.
+      if (!Object.keys(manifest).some(digest.drawable)) {
+        if (!p.emptyNoted) log(`Workflow: ${p.folder} no tiene nada que dibujar; no se pide el mapa`);
+        p.emptyNoted = true; // con la ventana abierta se vuelve a mirar cada 5 minutos: se apunta una vez
+        p.scan = manifest; // y la próxima vez no se vuelve a leer lo que no ha cambiado
+        p.status = p.map ? 'ready' : 'error';
+        p.error = p.map ? GONE : EMPTY;
+        return;
+      }
+      // Al actualizar: si solo ha cambiado lo que ni se dibuja ni nombra el mapa (datos, notas), el mapa vale.
+      if (kind === 'refresh' && !from) {
+        const named = mentioned(p.map);
+        const matters = (rel) => digest.drawable(rel) || named.has(rel);
+        if (![...changes.added, ...changes.modified, ...changes.removed].some(matters)) {
+          p.manifest = manifest;
+          p.pending = 0;
+          p.status = 'ready';
+          save(p);
+          return;
+        }
+      }
       const only = kind === 'refresh' ? new Set([...changes.added, ...changes.modified]) : null;
       const shown = await digest.material(p.folder, { kind, only });
       const sources = new Set(kind === 'refresh' ? [...shown.used, ...Object.keys(manifest)] : shown.used);
-      const prompt = kind === 'full' ? fullPrompt({ name, text: shown.text, partial: shown.partial }) : refreshPrompt({ name, text: shown.text, map: p.map, changes, from });
+      const prompt =kind === 'full' ? fullPrompt({ name, text: shown.text, partial: shown.partial }) : refreshPrompt({ name, text: shown.text, map: p.map, changes, from });
       const motor = choose();
       const what = motor.label(kind);
       p.using = what;
@@ -319,7 +364,14 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
       const answer = await motor.run(prompt, kind, controller.signal, name);
       if (controller.signal.aborted || answer.error === 'cancelado') { p.status = p.map ? 'ready' : 'idle'; return; }
       const map = answer.text ? validate(jsonIn(answer.text), sources, kind === 'refresh' ? p.map : null) : null;
-      if (!map) throw new Error(answer.error || 'La respuesta no tiene un mapa que se pueda dibujar.');
+      if (!map) {
+        // El modelo ha contestado, pero no con un mapa: con el proyecto igual volvería a pasar. Se
+        // apunta para no pedirlo otra vez hasta que el proyecto cambie (o se pulse «Rehacer»).
+        if (!answer.error) { p.failed = { sig: signature(manifest), error: UNUSABLE, guide: GUIDE.number }; save(p); }
+        throw new Error(answer.error || UNUSABLE);
+      }
+      p.failed = null;
+      p.emptyNoted = false;
       p.map = map;
       p.manifest = manifest;
       p.at = Date.now();
@@ -346,38 +398,39 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
   // De uno en uno: otro proyecto está comprobando o dibujando, y el siguiente que esperaba.
   const busyOther = (p) => [...projects.values()].some((q) => q !== p && (q.controller || q.checking));
   function kickNext() {
-    const next = [...projects.values()].find((q) => q.waiting && !q.controller && !q.checking);
-    if (next && !stopped) { next.waiting = false; setImmediate(() => check(next, { auto: next.waitingAuto })); }
+    const next = [...projects.values()].find((q) => q.waiting && q.open && !q.controller && !q.checking);
+    if (next && !stopped) { next.waiting = false; setImmediate(() => check(next)); }
   }
 
   // ¿Ha cambiado el proyecto desde el último mapa? Si sí, se rehace (o se hace, si no lo hay).
-  // auto: lo pide la app al entrar en el proyecto, no el usuario con la ventana: sin Codex y con
-  // el plan de Claude al 80 %, tampoco se hace el primer mapa (se hará al pulsar «Workflow»).
-  async function check(p, { auto = false } = {}) {
+  // Solo con la ventana del mapa abierta (al abrirla y cada 5 minutos): entrar en un proyecto no
+  // pide nada, para no gastar en mapas que nadie mira.
+  async function check(p) {
     if (p.controller || p.checking || stopped) return;
     // Un mapa a la vez entre todos los proyectos: este espera su turno.
     if (busyOther(p)) {
       p.waiting = true;
-      p.waitingAuto = auto && p.waitingAuto !== false;
       update(p);
       return;
     }
     p.checking = true; // el turno se reserva ya: la huella tarda y otro podría colarse
     p.waiting = false;
-    p.waitingAuto = undefined;
     try {
-      const { manifest } = await digest.fingerprint(p.folder, p.manifest);
+      const { manifest } = await digest.fingerprint(p.folder, p.map ? p.manifest : p.scan || {});
       const changes = digest.diff(p.manifest, manifest);
       p.pending = p.map ? changes.count : 0;
       p.paused = false;
       const saving = choose().name === 'claude' && planBusy(); // sin Codex y con el plan justo
       // Hecho con una guía anterior (por número de versión): se completa, no se rehace.
       const from = p.map && (p.guideVersion || 1) < GUIDE.number ? (p.guideVersion || 1) : null;
-      if (!p.map && !(auto && saving)) { await generate(p, 'full', { manifest }); return; }
-      if (!p.map || ((changes.count || from) && saving)) {
-        p.paused = true; // se hará cuando el plan tenga margen (o al pulsar «Workflow» o «Rehacer»)
-        if (!p.map && p.status === 'working') p.status = 'idle';
-      } else if (changes.count || from) { await generate(p, 'refresh', { manifest, changes, from }); return; }
+      // El último intento no dio un mapa y el proyecto sigue igual: no se repite («Rehacer» sí). Con
+      // una guía nueva se le pediría otra cosa: entonces sí se intenta.
+      if (p.failed && p.failed.guide === GUIDE.number && p.failed.sig === signature(manifest)) {
+        p.status = p.map ? 'ready' : 'error';
+        p.error = p.failed.error;
+      } else if (!p.map) { await generate(p, 'full', { manifest }); return; }
+      else if ((changes.count || from) && saving) p.paused = true; // se hará cuando el plan tenga margen (o al pulsar «Rehacer»)
+      else if (changes.count || from) { await generate(p, 'refresh', { manifest, changes, from }); return; }
       p.checkedAt = Date.now();
       schedule(p);
       update(p);
@@ -390,17 +443,6 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
       p.checking = false;
       kickNext();
     }
-  }
-
-  // El usuario entra en un proyecto (abre su pestaña o cambia a ella): el mapa se prepara en
-  // segundo plano, para que al pulsar «Workflow» ya esté. Como mucho una vez cada 30 s por proyecto.
-  function enter(folder, tabId = null) {
-    if (!folder || stopped) return;
-    const p = project(folder);
-    if (tabId) p.tabId = tabId;
-    if (p.controller || p.waiting || Date.now() - (p.enteredAt || 0) < ENTER_EVERY) return;
-    p.enteredAt = Date.now();
-    setImmediate(() => check(p, { auto: true }));
   }
 
   function schedule(p) {
@@ -432,6 +474,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     if (p.open) return;
     clearTimeout(p.timer);
     p.timer = null;
+    if (p.waiting) { p.waiting = false; update(p); } // estaba en cola: cerrado ya no se pide
   }
 
   // La interfaz se ha caído y no ha podido cerrar los que tenía abiertos.
@@ -443,6 +486,9 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
   async function redo(folder) {
     const p = project(folder);
     if (p.controller) return snapshot(p);
+    // Lo pide el usuario: se intenta aunque la última vez no saliera (y se olvida también en disco:
+    // si ahora falla por otra cosa, al volver a abrir la app no debe salir el error de antes).
+    if (p.failed) { p.failed = null; save(p); }
     const { manifest } = await digest.fingerprint(p.folder, p.manifest);
     generate(p, 'full', { manifest }).then(kickNext);
     return snapshot(p);
@@ -454,7 +500,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     runner.stop();
   }
 
-  return { open, close, closeAll, enter, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
+  return { open, close, closeAll, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
 }
 
 module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, GUIDE };

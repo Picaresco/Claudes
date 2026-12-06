@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.47.0 — 2026-12-06
+- ClaudHome gasta mucha menos CPU mientras está a la vista. Las animaciones que no paran (la rueda de «trabajando», el rayo y las brasas de SuperPowers, el chip «En segundo plano», los puntos que laten y el cursor del terminal) obligaban a pintar la ventana 60 veces por segundo; ahora avanzan 8 veces por segundo. Medido: trabajando con SuperPowers y Codex, del 52 % al 15 % de un núcleo; con SuperPowers encendido y Claude parado, del 26 % al 4 %. Se ven igual, algo menos suaves; las animaciones cortas (cambiar de pestaña, los vuelos hacia Codex) siguen como estaban.
+- Codex ya no se queda sin revisar en silencio. En un proyecto sin git, Codex no puede revisar los cambios: antes solo lo decía un aviso que se iba solo. Ahora sale una tarjeta con «Crear git aquí» (un git solo en tu equipo, sin subir nada y sin lo que parezca llevar claves), «Ahora no» (vuelve a salir pasada una semana) y «No avisar aquí».
+- El mapa «Workflow» se hace cuando lo abres, no cada vez que entras en un proyecto: así no gasta de Codex ni de tu plan en mapas que no miras. El mapa guardado sale al momento y se pone al día mientras lo tienes abierto; la primera vez tarda uno o dos minutos en dibujarse.
+- El mapa tampoco se pide en una carpeta que aún no tiene nada que dibujar, y si el modelo no supo hacerlo no se vuelve a pedir hasta que el proyecto cambie o pulses «Rehacer».
+- «Optimiza»: si una mejora no llegó a prepararse por un fallo de ClaudHome (no porque no hubiera mejora), ya no cuenta como intento: se vuelve a probar al día siguiente en vez de esperar una semana.
+
 ## 0.46.1 — 2026-12-06
 - Lo que trabaja en segundo plano está protegido: solo lo corta salir de ClaudHome (o cerrar su pestaña). Al hacerlo, ClaudHome pregunta aunque Claude esté parado, y con «Guardar estado y cerrar» Claude para esas órdenes y deja anotado en qué punto iban y cómo volver a lanzarlas, para seguir cuando vuelvas.
 - Mientras algo sigue en segundo plano no se puede empezar una conversación nueva en esa pestaña, y los cambios de modelo, de cuenta o de SuperPowers esperan a que termine.

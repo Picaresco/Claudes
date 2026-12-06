@@ -1,7 +1,6 @@
 // Botón «Workflow»: qué se envía al modelo, cómo se comprueba lo que devuelve, cuándo se
 // rehace el mapa y dónde va cada cosa al dibujarlo.
 process.env.CLAUDES_WORKFLOW_EVERY_MS = '60'; // el ciclo de 5 minutos, en milisegundos para las pruebas
-process.env.CLAUDES_WORKFLOW_ENTER_MS = '150'; // y los 30 s entre entradas en un proyecto
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -346,7 +345,7 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
   assert.equal(snap.status, 'ready');
   assert.equal(snap.map.bloques.length, 4);
   again.stop();
-  // Un mapa hecho con una versión anterior de la guía (p. ej. sin stack) se completa al entrar,
+  // Un mapa hecho con una versión anterior de la guía (p. ej. sin stack) se completa al abrirlo,
   // con el modelo rápido y sin rehacerlo desde cero. Retocar el texto de la guía no cuenta: solo
   // el número de versión.
   const file = fs.readdirSync(path.join(data, 'mapas')).find((f) => f.endsWith('.json'));
@@ -355,7 +354,7 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
   fs.writeFileSync(path.join(data, 'mapas', file), JSON.stringify({ ...saved, guideVersion: 1 }));
   const before = asked.length;
   const third = make();
-  third.enter(dir, 't1');
+  third.open(dir, 't1');
   assert.ok(await until(() => asked.length === before + 1));
   assert.equal(asked[before].effort, 'low');
   assert.match(asked[before].prompt, /Se hizo con la versión 1 de la guía/);
@@ -392,7 +391,7 @@ test('lo que pide una credencial va con llave (🔑) y tipo «credencial»; lo q
   assert.deepEqual(again.reglas, [{ bloque: 'api', texto: '🔑 Requiere token' }]);
 });
 
-test('al entrar en un proyecto el mapa se prepara solo, de uno en uno y como mucho una vez cada poco', async (t) => {
+test('el mapa solo se pide al abrirlo, de uno en uno; con la ventana cerrada no se gasta nada', async (t) => {
   const one = project(t);
   const two = project(t);
   const data = tempDir(t);
@@ -412,30 +411,98 @@ test('al entrar en un proyecto el mapa se prepara solo, de uno en uno y como muc
   };
   const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
   t.after(() => wf.stop());
-  wf.enter(one, 't1');
-  wf.enter(two, 't2'); // otro proyecto: espera su turno
-  wf.enter(one, 't1'); // otra vez enseguida: no cuenta
+  assert.equal(wf.enter, undefined, 'entrar en un proyecto ya no prepara el mapa');
+  wf.open(one, 't1');
+  wf.open(two, 't2'); // otro proyecto: espera su turno
   assert.ok(await until(() => wf.get(one)?.status === 'ready' && wf.get(two)?.status === 'ready'));
   assert.deepEqual(asked, ['medium', 'medium']);
   assert.equal(most, 1, 'nunca dos mapas a la vez');
   assert.deepEqual(wf.get(one).map.stack, [{ nombre: 'Node.js', version: '22', para: 'el servidor' }]);
-  assert.equal(wf.get(one).next, 0, 'sin la ventana abierta no se programa la revisión de 5 minutos');
-  // Al volver a entrar, pasado el plazo y con cambios, se actualiza.
+  // Cerrada la ventana, el proyecto cambia: no se pide nada hasta volver a abrirla.
+  wf.close(one);
+  wf.close(two);
+  await wait(150); // una comprobación que ya estuviera en marcha al cerrar termina (no hay cambios)
   fs.writeFileSync(path.join(one, 'src', 'index.js'), 'cambio\n');
-  await wait(170);
-  wf.enter(one, 't1');
+  await wait(220);
+  assert.equal(asked.length, 2);
+  wf.open(one, 't1');
   assert.ok(await until(() => asked.length === 3));
   assert.equal(asked[2], 'low');
 });
 
-test('sin Codex y con el plan al 80 %, al entrar no se dibuja el primer mapa; al pulsar «Workflow» sí', async (t) => {
+test('una carpeta sin nada que enseñar no gasta: no se le pide el mapa al modelo', async (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'datos.csv'), 'a;b\n1;2\n');
+  const data = tempDir(t);
+  let asked = 0;
+  const logs = [];
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), log: (x) => logs.push(x) });
+  t.after(() => wf.stop());
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'error'));
+  assert.match(wf.get(dir).error, /todavía no hay nada que dibujar/);
+  assert.equal(asked, 0);
+  assert.ok(logs.some((l) => /no se pide el mapa/.test(l)));
+  // En cuanto hay código, se dibuja.
+  fs.writeFileSync(path.join(dir, 'index.js'), "require('http').createServer(() => {}).listen(8080);\n");
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.equal(asked, 1);
+});
+
+test('un mapa que el modelo no supo devolver no se vuelve a pedir hasta que el proyecto cambie o se pulse «Rehacer»', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  let good = false;
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: good ? JSON.stringify(MAP) : 'No puedo hacerlo.' }; } };
+  const make = () => createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  const first = make();
+  first.open(dir, 't1');
+  assert.ok(await until(() => first.get(dir).status === 'error'));
+  assert.equal(asked, 1);
+  await wait(220); // con la ventana abierta pasan varias comprobaciones: no se repite
+  assert.equal(asked, 1);
+  first.stop();
+  // Otro día (otra vez la app): al abrirlo se dice lo que pasó, sin pedirlo otra vez.
+  const second = make();
+  t.after(() => second.stop());
+  second.open(dir, 't1');
+  assert.ok(await until(() => second.get(dir).status === 'error' && second.get(dir).checkedAt > 0));
+  assert.match(second.get(dir).error, /no tiene un mapa que se pueda dibujar/);
+  assert.equal(asked, 1);
+  // «Rehacer» lo intenta aunque no haya cambiado nada.
+  await second.redo(dir);
+  assert.ok(await until(() => asked === 2 && second.get(dir).status === 'error'));
+  // Y al cambiar el proyecto, también.
+  good = true;
+  fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'cambio\n');
+  assert.ok(await until(() => second.get(dir).status === 'ready'));
+  assert.equal(asked, 3);
+});
+
+test('si el modelo no contesta (un fallo pasajero), al volver a abrir el mapa se intenta otra vez', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return asked === 1 ? { ok: false, failure: 'Codex no ha contestado.' } : { ok: true, text: JSON.stringify(MAP) }; } };
+  const make = () => createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  const first = make();
+  first.open(dir, 't1');
+  assert.ok(await until(() => first.get(dir).status === 'error'));
+  first.stop();
+  const second = make();
+  t.after(() => second.stop());
+  second.open(dir, 't1');
+  assert.ok(await until(() => second.get(dir).status === 'ready'));
+  assert.equal(asked, 2);
+});
+
+test('sin Codex y con el plan al 80 %, al pulsar «Workflow» el primer mapa se intenta igual', async (t) => {
   const dir = project(t);
   const data = tempDir(t);
   const wf = createWorkflow({ codexState: codexIs(false), codex: {}, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), planBusy: () => true });
   t.after(() => wf.stop());
-  wf.enter(dir, 't1');
-  assert.ok(await until(() => wf.get(dir)?.paused));
-  assert.equal(wf.get(dir).status, 'idle');
   wf.open(dir, 't1'); // el usuario lo pide: se intenta (aquí sin Claude Code, así que falla)
   assert.ok(await until(() => wf.get(dir).status === 'error'));
   assert.match(wf.get(dir).error, /Claude Code/);
@@ -457,4 +524,136 @@ test('sin Codex y con el plan de Claude al 80 %, el mapa no se rehace solo', asy
   assert.equal(noCodex.get(dir).status, 'ready'); // conserva el mapa anterior, sin errores
   assert.ok(noCodex.get(dir).pending >= 1);
   noCodex.stop();
+});
+
+test('un archivo de código vaciado no se da por dibujado sin pedirlo; lo que ni se dibuja ni nombra el mapa (unas notas) sí', async (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'main.py'), 'import http\nprint("hola")\n');
+  fs.writeFileSync(path.join(dir, 'notas.txt'), 'pendiente: nada\n');
+  const data = tempDir(t);
+  const asked = [];
+  const codex = { chatgptLogin: async () => true, askCodex: async ({ effort }) => { asked.push(effort); return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  t.after(() => wf.stop());
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.deepEqual(asked, ['medium']);
+  // Solo cambian las notas (están en la huella, pero ni se dibujan ni las nombra el mapa): no se gasta.
+  fs.writeFileSync(path.join(dir, 'notas.txt'), 'pendiente: repasar\notra línea\n');
+  fs.writeFileSync(path.join(dir, 'mas-notas.txt'), 'x\n');
+  await wait(260);
+  assert.deepEqual(asked, ['medium']);
+  assert.equal(wf.get(dir).pending, 0);
+  // Se vacía el único archivo de código: no se enseña nada, pero el mapa ya no vale; se pide.
+  fs.writeFileSync(path.join(dir, 'main.py'), '');
+  assert.ok(await until(() => asked.length === 2));
+  assert.equal(asked[1], 'low');
+});
+
+test('si desaparece un archivo que el mapa nombra, aunque no sea código, el mapa se rehace', async (t) => {
+  const dir = project(t);
+  fs.mkdirSync(path.join(dir, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config', 'settings.json'), '{"puerto":8080}\n');
+  const data = tempDir(t);
+  let asked = 0;
+  const withConfig = { ...MAP, modulos: [{ ...MAP.modulos[0], archivos: ['src/index.js', 'config/settings.json'] }, ...MAP.modulos.slice(1)] };
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: JSON.stringify(asked === 1 ? MAP : withConfig) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  t.after(() => wf.stop());
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  // Al actualizarlo, el modelo apunta el archivo de configuración en una pieza.
+  fs.writeFileSync(path.join(dir, 'src', 'index.js'), "require('../config/settings.json');\n");
+  assert.ok(await until(() => asked === 2 && wf.get(dir).status === 'ready' && JSON.stringify(wf.get(dir).map).includes('config/settings.json')));
+  await wait(200);
+  assert.equal(asked, 2);
+  // Se borra: el mapa enseñaría un archivo que ya no existe.
+  fs.rmSync(path.join(dir, 'config', 'settings.json'));
+  assert.ok(await until(() => asked === 3));
+});
+
+test('si se borra lo último que se dibujaba, no se gasta: se conserva el mapa y se dice', async (t) => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'main.py'), 'import http\nprint("hola")\n');
+  fs.writeFileSync(path.join(dir, 'notas.txt'), 'x\n');
+  const data = tempDir(t);
+  let asked = 0;
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  t.after(() => wf.stop());
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  fs.rmSync(path.join(dir, 'main.py'));
+  assert.ok(await until(() => /ya no hay nada que dibujar/.test(wf.get(dir).error)));
+  await wait(200);
+  assert.equal(asked, 1);
+  assert.equal(wf.get(dir).status, 'ready');
+  assert.equal(wf.get(dir).map.bloques.length, 4, 'el mapa anterior sigue ahí');
+});
+
+test('un fallo apuntado con otra versión de la guía no vale: con la guía nueva se intenta', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  let good = false;
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return { ok: true, text: good ? JSON.stringify(MAP) : 'No puedo.' }; } };
+  const make = () => createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  const first = make();
+  first.open(dir, 't1');
+  assert.ok(await until(() => first.get(dir).status === 'error'));
+  first.stop();
+  const file = path.join(data, 'mapas', fs.readdirSync(path.join(data, 'mapas')).find((f) => f.endsWith('.json')));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.failed.guide, GUIDE.number);
+  fs.writeFileSync(file, JSON.stringify({ ...saved, failed: { ...saved.failed, guide: GUIDE.number - 1 } }));
+  good = true;
+  const second = make();
+  t.after(() => second.stop());
+  second.open(dir, 't1');
+  assert.ok(await until(() => second.get(dir).status === 'ready'));
+  assert.equal(asked, 2);
+});
+
+test('un mapa en cola no se pide si su ventana se cierra antes de que le toque', async (t) => {
+  const one = project(t);
+  const two = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; await gate; return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  t.after(() => wf.stop());
+  wf.open(one, 't1');
+  assert.ok(await until(() => asked === 1));
+  wf.open(two, 't2');
+  assert.ok(await until(() => wf.get(two).waiting));
+  wf.close(two); // se cierra estando en cola
+  assert.equal(wf.get(two).waiting, false);
+  release();
+  assert.ok(await until(() => wf.get(one).status === 'ready'));
+  await wait(200);
+  assert.equal(asked, 1, 'el de la ventana cerrada no se ha pedido');
+});
+
+test('«Rehacer» olvida también en disco el fallo anterior: si ahora falla por otra cosa, al reabrir la app se intenta', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let asked = 0;
+  let mode = 'bad';
+  const codex = { chatgptLogin: async () => true, askCodex: async () => { asked += 1; return mode === 'bad' ? { ok: true, text: 'No puedo.' } : mode === 'down' ? { ok: false, failure: 'Codex no ha contestado.' } : { ok: true, text: JSON.stringify(MAP) }; } };
+  const make = () => createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  const first = make();
+  first.open(dir, 't1');
+  assert.ok(await until(() => first.get(dir).status === 'error'));
+  mode = 'down';
+  await first.redo(dir);
+  assert.ok(await until(() => asked === 2 && /no ha contestado/.test(first.get(dir).error)));
+  first.stop();
+  mode = 'ok';
+  const second = make();
+  t.after(() => second.stop());
+  second.open(dir, 't1');
+  assert.ok(await until(() => second.get(dir).status === 'ready'));
+  assert.equal(asked, 3);
 });

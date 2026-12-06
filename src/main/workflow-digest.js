@@ -200,4 +200,8 @@ async function material(folder, { kind = 'full', only = null } = {}) {
   return { text: parts.join('\n\n'), used, masked, size, partial, total };
 }
 
-module.exports = { listFiles, fingerprint, diff, material, excerpt, wanted, rank, mapFew, SKIP_DIRS, SECRET_FILE };
+// ¿Es de lo que se le enseña al modelo (un manifiesto, un README o código)? Por su nombre: lo demás
+// (datos, imágenes, documentos) no cambia el mapa.
+const drawable = (rel) => MANIFEST.test(rel) || README.test(rel) || CODE.test(rel);
+
+module.exports = { listFiles, fingerprint, diff, material, excerpt, wanted, rank, mapFew, drawable, SKIP_DIRS, SECRET_FILE };

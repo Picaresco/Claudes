@@ -9,6 +9,7 @@ import { renderStatusbar } from './render.js';
 import { setStatus } from './status.js';
 import { isSandboxMissing, sandboxFix } from './toggles.js';
 import { backgroundHook, forgetBackground } from './background.js';
+import { offerReviewGit } from './review-git.js';
 
 // Las pestañas que esperan a Codex con el turno terminado (codex.js le dice lo que hace Codex).
 export const codexWait = createCodexWait({
@@ -219,6 +220,21 @@ export function onReviewResult(tabId, r) {
   else if (r.state === 'error') {
     const what = r.unclear ? `Codex no ha podido revisar los cambios de ${name}.` : `La revisión de Codex de ${name} ha fallado.`;
     say(`${what} ${r.file ? 'Los detalles están en la carpeta de registros.' : 'Activa la depuración para guardar los detalles la próxima vez.'}`);
+  }
+  else if (r.state === 'skipped' && r.noGit) {
+    // Sin git: en vez de un aviso de pasada, la tarjeta con «Crear git aquí» (ui/review-git.js). Si
+    // ahí no se puede crear, se dice por qué, una vez por pestaña; si ya dijo que no, nada.
+    // Solo hay un sitio para los avisos: si el turno acaba con las pruebas sin pasar, ese aviso se
+    // decide junto con este (uno detrás de otro, el segundo taparía al primero).
+    const tests = warn;
+    warn = '';
+    offerReviewGit(view).then((shown) => {
+      if (!views.has(tabId)) return;
+      const tell = shown !== 'card' && shown !== 'quiet' && !view.reviewSkipNoted;
+      if (tell) view.reviewSkipNoted = true;
+      const git = tell ? `${name}: Codex solo revisa proyectos con git, y este no lo tiene${shown ? ` (aquí no se puede crear: ${shown})` : ''}.` : '';
+      if (tests || git) toast([tests, git].filter(Boolean).join(' '), tests ? 15000 : 9000);
+    }).catch(() => { if (tests) toast(tests, 12000); });
   }
   else if (r.state === 'skipped' && !view.reviewSkipNoted) {
     view.reviewSkipNoted = true; // una vez por pestaña

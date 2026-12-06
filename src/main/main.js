@@ -26,7 +26,8 @@ const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
 const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
-const { ensureRepo } = require('./git-init');
+const { ensureRepo, unsuitable, networkDrives } = require('./git-init');
+const { createReviewGit } = require('./review-git');
 const { Secrets } = require('./secrets');
 const { createTestReminder, detectTests } = require('./testcheck');
 const { createClaims } = require('./claims');
@@ -99,6 +100,7 @@ let claudeProbe = { key: null, promise: Promise.resolve() }; // la última vez q
 let capture = null; // capturas de pantalla para la revisión visual de SuperPowers (capture.js)
 let ideas = null; // ideas para el proyecto de SuperPowers (ideas.js)
 let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stats.js)
+let reviewGit = null; // «Codex no puede revisar aquí»: ofrecer git donde falta (review-git.js)
 const capturesDir = () => path.join(app.getPath('userData'), 'capturas');
 // Una tarea que ha cambiado algo termina: se mide con o sin SuperPowers (power-stats.js).
 function measureTurn(tabId) {
@@ -379,10 +381,23 @@ async function createPty(o) {
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
 // pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), repo }.
-async function powerGit(folder) {
-  const git = await ensureRepo(folder, { log: appLog });
-  if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de SuperPowers en ${folder}: no se crea (${git.reason})`);
+// label: quién lo pide, para el registro ('SuperPowers' o 'Codex asesora').
+async function powerGit(folder, label = 'SuperPowers') {
+  const git = await ensureRepo(folder, { log: appLog, label });
+  if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de ${label} en ${folder}: no se crea (${git.reason})`);
   return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, repo: isGitRepo(folder) };
+}
+
+// ¿Por qué no se debe crear git en esa carpeta? (null si se puede.) Lo mismo que mirará git-init.js al
+// crearlo, sin tocar nada: para ofrecer «Crear git aquí» solo donde va a poder hacerse.
+async function gitUnsuitable(folder) {
+  const full = path.resolve(folder);
+  let real;
+  try { real = fs.realpathSync.native(full); } catch { return 'no se puede leer la carpeta'; }
+  const why = unsuitable(real) || unsuitable(full);
+  if (why) return why;
+  const drive = path.parse(full).root.slice(0, 2).toUpperCase();
+  return /^[A-Z]:$/.test(drive) && (await networkDrives()).includes(drive) ? 'es una unidad de red' : null;
 }
 
 // «Crear git aquí» (ventanita de SuperPowers): para una pestaña que se abrió con SuperPowers ya
@@ -465,6 +480,10 @@ if (!app.requestSingleInstanceLock()) {
     loops = createLoops({ tabs, log: appLog });
     superpowers = createSuperpowers({ tabs, log: appLog });
     powerStats = createPowerStats({ store });
+    reviewGit = createReviewGit({
+      store, tabs, usable: () => codexState.usable(), isRepo: isGitRepo, unsuitable: gitUnsuitable,
+      busy: (tabId) => turnsOpen.has(tabId), create: (folder) => powerGit(folder, 'Codex asesora'), log: appLog,
+    });
     capture = createCapture({ electron: { BrowserWindow, session }, dir: capturesDir, log: appLog });
     // Las capturas se borran a los dos días aunque no se haga ninguna más: al abrir y cada 6 horas.
     setTimeout(() => capture.prune(), 30 * 1000).unref();
@@ -927,7 +946,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, maybeInterrupted, profiles, instructions, autoBackground,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground,
     });
     limits.start();
     systemUsage.start();

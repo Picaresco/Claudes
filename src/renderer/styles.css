@@ -54,7 +54,8 @@ h1, p { margin: 0; }
 .grow { flex: 1 1 auto; min-width: 0; }
 .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; background: var(--c, transparent); }
 .swatch.none { border: 1.5px solid var(--mute); background: transparent; }
-.spin { animation: spin 0.9s linear infinite; }
+/* Una vuelta por segundo: va a saltos (ui/slow-motion.js), 8 iguales de 45°. */
+.spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
@@ -939,6 +940,14 @@ body.dragging #workspace * { pointer-events: none; }
 .idea-spark.opt-icon { color: #0E1014; background: var(--ok); box-shadow: 0 0 14px rgba(127, 212, 160, 0.45); }
 .idea-kicker.opt-kicker { color: var(--ok); }
 .idea-go.opt-go { color: #0E1014; background: var(--ok); }
+/* «Codex no puede revisar aquí» (ui/review-git.js): la misma tarjeta, en el verde agua de Codex. */
+.idea-card.git-card { background: linear-gradient(135deg, rgba(111, 195, 168, 0.13), rgba(106, 165, 248, 0.05) 60%) padding-box,
+  linear-gradient(var(--bg1), var(--bg1)) padding-box, linear-gradient(120deg, var(--codex), rgba(106, 165, 248, 0.8)) border-box;
+  box-shadow: 0 10px 30px rgba(111, 195, 168, 0.12); }
+.idea-spark.git-icon { color: #0E1014; background: var(--codex); box-shadow: 0 0 14px rgba(111, 195, 168, 0.45); }
+.idea-kicker.git-kicker { color: var(--codex); }
+.idea-go.git-go { color: #0E1014; background: var(--codex); }
+.idea-go.git-go:disabled, .git-card .idea-ghost:disabled { opacity: 0.6; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .opt-spin { animation: none; } }
 .opt-open .opt-go { flex: none; color: var(--mute); }
 .btn .count, .ctx-btn .count, .opt-row .count {

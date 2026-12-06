@@ -1,7 +1,6 @@
 // ── Pintado ──────────────────────────────────────────────────────
 import { renderActivity } from './activity.js';
 import { arrange } from './arrange.js';
-import { enterProject } from './workflow.js';
 import { renderPowerButton, BOLT } from './superpowers.js';
 import { codexInfo } from './codex.js';
 import { AT_WORK, colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
@@ -310,7 +309,6 @@ export function layout() {
   }
 
   renderAll();
-  enterProject(); // el mapa «Workflow» del proyecto, preparado en segundo plano
   requestAnimationFrame(() => {
     for (const id of visibleIds()) {
       const view = views.get(id);
