@@ -451,6 +451,7 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
     if (!p.open || stopped) return;
     p.nextAt = Date.now() + CHECK_EVERY;
     p.timer = setTimeout(() => { p.timer = null; check(p); }, CHECK_EVERY);
+    if (p.timer.unref) p.timer.unref(); // no mantiene vivo un proceso que ya ha acabado (las pruebas)
   }
 
   // La ventana se abre para un proyecto: lo guardado al momento y, si hace falta, se rehace.

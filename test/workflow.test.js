@@ -12,6 +12,13 @@ const { createWorkflow, validate, fullPrompt, refreshPrompt, GUIDE } = require('
 
 const loadLayout = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'workflow-layout.js')).href);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Al acabar una prueba con el mapa abierto: se para y se espera a lo que estuviera a medias, antes de
+// que se borren sus carpetas. En Windows, borrar una carpeta que se está leyendo da EBUSY; visto en
+// GitHub, eso además dejaba el mapa sin parar y el proceso de pruebas colgado.
+async function quiet(...workflows) {
+  for (const w of workflows) w.stop();
+  await wait(200);
+}
 async function until(fn, ms = 3000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (fn()) return true; await wait(10); }
@@ -428,6 +435,7 @@ test('el mapa solo se pide al abrirlo, de uno en uno; con la ventana cerrada no 
   wf.open(one, 't1');
   assert.ok(await until(() => asked.length === 3));
   assert.equal(asked[2], 'low');
+  await quiet(wf);
 });
 
 test('una carpeta sin nada que enseñar no gasta: no se le pide el mapa al modelo', async (t) => {
@@ -448,6 +456,7 @@ test('una carpeta sin nada que enseñar no gasta: no se le pide el mapa al model
   fs.writeFileSync(path.join(dir, 'index.js'), "require('http').createServer(() => {}).listen(8080);\n");
   assert.ok(await until(() => wf.get(dir).status === 'ready'));
   assert.equal(asked, 1);
+  await quiet(wf);
 });
 
 test('un mapa que el modelo no supo devolver no se vuelve a pedir hasta que el proyecto cambie o se pulse «Rehacer»', async (t) => {
@@ -479,6 +488,7 @@ test('un mapa que el modelo no supo devolver no se vuelve a pedir hasta que el p
   fs.writeFileSync(path.join(dir, 'src', 'index.js'), 'cambio\n');
   assert.ok(await until(() => second.get(dir).status === 'ready'));
   assert.equal(asked, 3);
+  await quiet(second);
 });
 
 test('si el modelo no contesta (un fallo pasajero), al volver a abrir el mapa se intenta otra vez', async (t) => {
@@ -496,6 +506,7 @@ test('si el modelo no contesta (un fallo pasajero), al volver a abrir el mapa se
   second.open(dir, 't1');
   assert.ok(await until(() => second.get(dir).status === 'ready'));
   assert.equal(asked, 2);
+  await quiet(second);
 });
 
 test('sin Codex y con el plan al 80 %, al pulsar «Workflow» el primer mapa se intenta igual', async (t) => {
@@ -506,6 +517,7 @@ test('sin Codex y con el plan al 80 %, al pulsar «Workflow» el primer mapa se 
   wf.open(dir, 't1'); // el usuario lo pide: se intenta (aquí sin Claude Code, así que falla)
   assert.ok(await until(() => wf.get(dir).status === 'error'));
   assert.match(wf.get(dir).error, /Claude Code/);
+  await quiet(wf);
 });
 
 test('sin Codex y con el plan de Claude al 80 %, el mapa no se rehace solo', async (t) => {
@@ -548,6 +560,7 @@ test('un archivo de código vaciado no se da por dibujado sin pedirlo; lo que ni
   fs.writeFileSync(path.join(dir, 'main.py'), '');
   assert.ok(await until(() => asked.length === 2));
   assert.equal(asked[1], 'low');
+  await quiet(wf);
 });
 
 test('si desaparece un archivo que el mapa nombra, aunque no sea código, el mapa se rehace', async (t) => {
@@ -570,6 +583,7 @@ test('si desaparece un archivo que el mapa nombra, aunque no sea código, el map
   // Se borra: el mapa enseñaría un archivo que ya no existe.
   fs.rmSync(path.join(dir, 'config', 'settings.json'));
   assert.ok(await until(() => asked === 3));
+  await quiet(wf);
 });
 
 test('si se borra lo último que se dibujaba, no se gasta: se conserva el mapa y se dice', async (t) => {
@@ -589,6 +603,7 @@ test('si se borra lo último que se dibujaba, no se gasta: se conserva el mapa y
   assert.equal(asked, 1);
   assert.equal(wf.get(dir).status, 'ready');
   assert.equal(wf.get(dir).map.bloques.length, 4, 'el mapa anterior sigue ahí');
+  await quiet(wf);
 });
 
 test('un fallo apuntado con otra versión de la guía no vale: con la guía nueva se intenta', async (t) => {
@@ -612,6 +627,7 @@ test('un fallo apuntado con otra versión de la guía no vale: con la guía nuev
   second.open(dir, 't1');
   assert.ok(await until(() => second.get(dir).status === 'ready'));
   assert.equal(asked, 2);
+  await quiet(second);
 });
 
 test('un mapa en cola no se pide si su ventana se cierra antes de que le toque', async (t) => {
@@ -634,6 +650,7 @@ test('un mapa en cola no se pide si su ventana se cierra antes de que le toque',
   assert.ok(await until(() => wf.get(one).status === 'ready'));
   await wait(200);
   assert.equal(asked, 1, 'el de la ventana cerrada no se ha pedido');
+  await quiet(wf);
 });
 
 test('«Rehacer» olvida también en disco el fallo anterior: si ahora falla por otra cosa, al reabrir la app se intenta', async (t) => {
@@ -656,4 +673,5 @@ test('«Rehacer» olvida también en disco el fallo anterior: si ahora falla por
   second.open(dir, 't1');
   assert.ok(await until(() => second.get(dir).status === 'ready'));
   assert.equal(asked, 3);
+  await quiet(second);
 });
