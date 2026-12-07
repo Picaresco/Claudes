@@ -675,3 +675,36 @@ test('«Rehacer» olvida también en disco el fallo anterior: si ahora falla por
   assert.equal(asked, 3);
   await quiet(second);
 });
+
+test('el mapa usa el modelo de Codex de ahora, y lo dice', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  let now = 'gpt-6.3-sol';
+  const asked = [];
+  const logs = [];
+  const codex = { chatgptLogin: async () => true, askCodex: async (o) => { asked.push(o.model); return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: () => now, findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), log: (x) => logs.push(x) });
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.deepEqual(asked, ['gpt-6.3-sol']);
+  assert.match(logs.join('\n'), /Codex \(gpt-6\.3-sol, razonamiento medio\)/);
+  now = 'gpt-7-sol'; // sale uno nuevo: el siguiente mapa ya va con él
+  wf.redo(dir);
+  assert.ok(await until(() => asked.length === 2 && wf.get(dir).status === 'ready'));
+  assert.equal(asked[1], 'gpt-7-sol');
+  await quiet(wf);
+});
+
+test('el mapa pide a Codex un esfuerzo que su modelo admita, y lo dice', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  const asked = [];
+  const logs = [];
+  const codex = { chatgptLogin: async () => true, askCodex: async (o) => { asked.push([o.model, o.effort]); return { ok: true, text: JSON.stringify(MAP) }; } };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: () => 'gpt-7-luna', fitEffort: (_m, effort) => (effort === 'medium' ? 'high' : effort), findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), log: (x) => logs.push(x) });
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.deepEqual(asked, [['gpt-7-luna', 'high']]);
+  assert.match(logs.join('\n'), /Codex \(gpt-7-luna, razonamiento alto\)/);
+  await quiet(wf);
+});

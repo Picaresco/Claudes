@@ -250,3 +250,32 @@ test('el predeterminado de Claude Code se lee como id de modelo y su esfuerzo', 
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'claude-fable-5-2' }));
   assert.deepEqual(defaultModel(), { model: 'claude-fable-5-2', effort: null });
 });
+
+test('con las familias que da Claude Code, el predeterminado se guarda como familia y sigue al modelo nuevo', (t) => {
+  const fs = require('fs');
+  const path = require('path');
+  const { saveDefaultModel, defaultModel } = require('../src/main/claude-config');
+  const { tempDir } = require('./helpers');
+  const dir = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const file = path.join(dir, 'settings.json');
+  const families = [{ alias: 'opus', id: 'claude-opus-6', name: 'Opus 6' }, { alias: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2' }];
+  // La tarjeta manda la familia: se guarda tal cual, y el esfuerzo, con el modelo que es ahora.
+  assert.deepEqual(saveDefaultModel({ model: 'opus', effort: 'max' }, families), { ok: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { model: 'opus', modelSettings: { 'claude-opus-6': { effortLevel: 'max' } } });
+  assert.deepEqual(defaultModel(families), { model: 'claude-opus-6', effort: 'max' });
+  // Un id que es el de ahora de una familia también se guarda como familia; uno antiguo, tal cual.
+  assert.deepEqual(saveDefaultModel({ model: 'claude-fable-5-2', effort: 'low' }, families), { ok: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'fable');
+  assert.deepEqual(defaultModel(families), { model: 'claude-fable-5-2', effort: 'low' });
+  assert.deepEqual(saveDefaultModel({ model: 'claude-opus-5-5', effort: 'high' }, families), { ok: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'claude-opus-5-5');
+  // Una lista que no vale (o un ajuste de otro tipo) no rompe nada.
+  assert.deepEqual(saveDefaultModel({ model: 'opus', effort: 'low' }, 'x'), { ok: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'opus');
+  fs.writeFileSync(file, JSON.stringify({ model: 'opus', modelSettings: ['raro'] }));
+  assert.deepEqual(saveDefaultModel({ model: 'opus', effort: 'low' }, families), { ok: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).modelSettings, { 'claude-opus-6': { effortLevel: 'low' } });
+});

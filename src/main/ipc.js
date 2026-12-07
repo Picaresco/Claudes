@@ -12,7 +12,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -108,6 +108,8 @@ function registerIpc({
   ipcMain.handle('profiles:use', (_e, id) => {
     const result = profiles.setActive(profileId(id));
     if (result.ok && limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    // Otra cuenta puede ofrecer otros modelos: la ventana pasa ya a lo que se sabe de ella y se pregunta otra vez.
+    if (result.ok && models) { models.publish(); models.refresh({ codex: false }); }
     return { ...result, accounts: accounts() };
   });
   // El intento del asistente de cuentas (para cancelarlo): lo elige la interfaz antes de pedirlo.
@@ -115,6 +117,7 @@ function registerIpc({
   ipcMain.handle('profiles:add', async (_e, email, key) => {
     const result = await profiles.add({ email: typeof email === 'string' ? email.trim().slice(0, 200) : null, key: attemptKey(key) });
     if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    if (models) models.refresh({ codex: false });
     return { ...result, accounts: accounts() };
   });
   // email: el que se pidió en el asistente, para rellenarlo al volver a intentarlo (no se da por bueno).
@@ -122,6 +125,7 @@ function registerIpc({
     const result = await profiles.login(profileId(id), { key: attemptKey(key), email: typeof email === 'string' && email.trim() ? email.trim().slice(0, 200) : null });
     // Si es la que está en uso y ha entrado otra cuenta, la barra tiene que decirlo.
     if (limits) limits.setProfile(profiles.active(), profiles.accountInfo());
+    if (models) models.refresh({ codex: false });
     return { ...result, accounts: accounts() };
   });
   ipcMain.handle('profiles:cancelLogin', (_e, key) => { const k = attemptKey(key); return k ? profiles.cancelLogin(k) : false; });
@@ -223,9 +227,14 @@ function registerIpc({
     return activityState();
   });
 
+  // Los modelos de ahora (models.js): las familias de Claude para la tarjeta de la pestaña, los de
+  // Codex y los cambios de los que aún no se ha avisado.
+  ipcMain.handle('models:get', () => (models ? models.snapshot() : null));
+  ipcMain.on('models:seen', () => { if (models) models.seen(); });
+
   // Modelo y esfuerzo como predeterminados de Claude Code (la casilla del panel de la barra inferior).
   ipcMain.handle('model:saveDefault', (_e, choice) => {
-    const res = saveDefaultModel(choice || {});
+    const res = saveDefaultModel(choice || {}, models ? models.claude() : undefined);
     appLog(res.ok ? `modelo predeterminado de Claude Code: ${choice.model}${choice.effort ? `, esfuerzo ${choice.effort}` : ''}` : `no se ha guardado el modelo predeterminado: ${res.error}`);
     return res;
   });

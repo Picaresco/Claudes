@@ -4,6 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.48.0 — 2026-12-07
+- ClaudHome se pone al día solo con los modelos nuevos. Cada vez que arranca pregunta a Claude Code y a Codex qué modelos ofrecen (tarda menos de un segundo, no gasta de tus planes y no toca ninguna contraseña) y se ajusta sin esperar a una actualización de ClaudHome.
+- Claude: la tarjeta de la pestaña enseña los modelos que hay ahora, y las pestañas siguen a su familia (Opus, Sonnet, Haiku, Fable): cuando salga el siguiente Opus, las que usan Opus pasarán a él solas. Una pestaña que dejaste a propósito en un modelo más antiguo no se toca.
+- Codex: el revisor, el asesor y el mapa «Workflow» usan el modelo más nuevo de la familia con la que trabajan. Si OpenAI retira uno, se usa el que recomienda en su lugar.
+- Cuando algo cambia, un aviso te dice qué modelos son nuevos y a cuáles sustituyen; también queda en el registro. Si Claude Code o Codex no contestan, se sigue con lo último que se supo.
+
 ## 0.47.0 — 2026-12-06
 - ClaudHome gasta mucha menos CPU mientras está a la vista. Las animaciones que no paran (la rueda de «trabajando», el rayo y las brasas de SuperPowers, el chip «En segundo plano», los puntos que laten y el cursor del terminal) obligaban a pintar la ventana 60 veces por segundo; ahora avanzan 8 veces por segundo. Medido: trabajando con SuperPowers y Codex, del 52 % al 15 % de un núcleo; con SuperPowers encendido y Claude parado, del 26 % al 4 %. Se ven igual, algo menos suaves; las animaciones cortas (cambiar de pestaña, los vuelos hacia Codex) siguen como estaban.
 - Codex ya no se queda sin revisar en silencio. En un proyecto sin git, Codex no puede revisar los cambios: antes solo lo decía un aviso que se iba solo. Ahora sale una tarjeta con «Crear git aquí» (un git solo en tu equipo, sin subir nada y sin lo que parezca llevar claves), «Ahora no» (vuelve a salir pasada una semana) y «No avisar aquí».

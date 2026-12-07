@@ -4,10 +4,11 @@
 // acciones de siempre (renombrar, color, nueva conversación, carpeta, cerrar).
 // El modelo, el esfuerzo y el autocompactar se aplican juntos con «Aplicar» (un solo reinicio,
 // ui/model.js). La tarjeta queda fijada a la pestaña pulsada aunque cambie la activa.
-import { COLORS, MODELS, EFFORT_LEVELS, STATUS, colorHex } from './constants.js';
+import { COLORS, EFFORT_LEVELS, STATUS, colorHex } from './constants.js';
 import { api, el } from './dom.js';
 import { limitsSnap } from './limits.js';
-import { applyTabChoices, followsDefault, compactOf, modelName, isBusy, DEFAULT_COMPACT } from './model.js';
+import { modelName, modelKey, modelList, onModelList } from './families.js';
+import { applyTabChoices, followsDefault, compactOf, isBusy, DEFAULT_COMPACT } from './model.js';
 import { renderAll } from './render.js';
 import { codexWait } from './session-events.js';
 import { views, byId, save, toast } from './state.js';
@@ -37,11 +38,25 @@ function closeTabCard() {
   return true;
 }
 
-// El modelo y el esfuerzo con los que está (o estará) la pestaña.
+// El modelo y el esfuerzo con los que está (o estará) la pestaña. El modelo, como su familia (opus,
+// sonnet…) si es el de ahora de alguna: es lo que se elige y lo que se guarda.
 function current(tab, view) {
   const m = (view && view.model) || {};
-  return { model: m.id || tab.model || null, effort: m.effort || tab.effort || null };
+  return { model: modelKey(m.id || tab.model || null), effort: m.effort || tab.effort || null };
 }
+
+// La lista de modelos ha cambiado con la tarjeta abierta (acaba de llegar la de ahora, o se ha
+// cambiado de cuenta): lo que estuviera elegido y ya no se ofrezca vuelve a ser lo que tiene la pestaña.
+onModelList(() => {
+  if (!card) return;
+  const tab = byId(card.id);
+  const view = views.get(card.id);
+  if (!tab || !view) { closeTabCard(); return; }
+  const now = current(tab, view);
+  card.choice.model = modelKey(card.choice.model);
+  if (card.choice.model !== now.model && !modelList().some((m) => m.alias === card.choice.model)) card.choice.model = now.model || modelList()[0].alias;
+  paint();
+});
 
 function paint() {
   if (!card) return;
@@ -51,17 +66,17 @@ function paint() {
   if (!tab || !view) { closeTabCard(); return; }
   const now = current(tab, view);
   // Modelo
-  const list = [...MODELS];
-  if (now.model && !list.some((m) => m.id === now.model)) list.push({ id: now.model, name: modelName(now.model) });
+  const list = modelList().map((m) => ({ key: m.alias, name: m.name, desc: m.desc }));
+  if (now.model && !list.some((m) => m.key === now.model)) list.push({ key: now.model, name: (view.model && view.model.id === now.model && view.model.name) || modelName(now.model) }); // uno antiguo, o de otra cuenta: con el nombre que le da su sesión
   node.querySelector('.tc-models').replaceChildren(...list.map((m) => {
     const b = el('button', 'tc-model');
     b.type = 'button';
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', String(choice.model === m.id));
+    b.setAttribute('aria-checked', String(choice.model === m.key));
     b.title = m.desc || m.name;
     b.append(el('span', 'tc-model-name', m.name));
-    if (now.model === m.id) b.append(el('span', 'tc-now', 'ahora'));
-    b.addEventListener('click', () => { choice.model = m.id; paint(); });
+    if (now.model === m.key) b.append(el('span', 'tc-now', 'ahora'));
+    b.addEventListener('click', () => { choice.model = m.key; paint(); });
     return b;
   }));
   node.querySelector('.tc-efforts').replaceChildren(...EFFORT_LEVELS.map((e) => {
@@ -236,7 +251,7 @@ export function openTabCard(id, x, y) {
   if (!tab || !view) return;
   const now = current(tab, view);
   const choice = {
-    model: now.model || MODELS[0].id,
+    model: now.model || modelList()[0].alias,
     effort: now.effort || 'high',
     saveDefault: followsDefault(tab),
     compact: compactOf(tab),

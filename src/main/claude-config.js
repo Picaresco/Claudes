@@ -47,12 +47,21 @@ function modelFrom(data) {
   return { id: typeof model.id === 'string' ? model.id : null, name: name.slice(0, 60), effort: effort ? effort.slice(0, 20) : null, fast: data.fast_mode === true };
 }
 
+// Las familias de Claude y su modelo de ahora, mientras no se sepa otra cosa: las de verdad las da
+// models.js (se las pregunta a Claude Code en cada arranque) y llegan en `families`.
+const FAMILIES = [
+  { alias: 'opus', id: 'claude-opus-5-5' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-5' },
+  { alias: 'haiku', id: 'claude-haiku-5-5' },
+];
+const familyOf = (families, model) => (Array.isArray(families) ? families : FAMILIES).find((f) => f && (f.alias === model || f.id === model)) || null;
+
 // Guarda el modelo y el esfuerzo como predeterminados de Claude Code para las sesiones nuevas,
-// igual que /model y /effort: «model» (el alias si lo hay) y modelSettings.<id>.effortLevel.
+// igual que /model y /effort: «model» (la familia si la hay: así sigue al modelo nuevo cuando
+// salga) y modelSettings.<id>.effortLevel. `model` puede ser la familia o el id.
 // Si la configuración no se puede leer, no se toca. → { ok } o { ok: false, error }.
-const ALIASES = { 'claude-opus-5-5': 'opus', 'claude-sonnet-5-5': 'sonnet', 'claude-haiku-5-5': 'haiku' };
 const EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'];
-function saveDefaultModel({ model, effort } = {}) {
+function saveDefaultModel({ model, effort } = {}, families = FAMILIES) {
   if (typeof model !== 'string' || !/^[\w.[\]-]{2,60}$/.test(model)) return { ok: false, error: 'modelo no válido' };
   if (effort !== null && effort !== undefined && !EFFORT_VALUES.includes(effort)) return { ok: false, error: 'esfuerzo no válido' };
   const dir = configDir();
@@ -64,10 +73,12 @@ function saveDefaultModel({ model, effort } = {}) {
     return { ok: false, error: 'tu configuración de Claude Code (settings.json) no se puede leer, así que no se toca' };
   }
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return { ok: false, error: 'tu configuración de Claude Code no tiene el formato esperado' };
-  settings.model = ALIASES[model] || model;
+  const family = familyOf(families, model);
+  const id = family ? family.id : model;
+  settings.model = family ? family.alias : model;
   if (effort) {
-    settings.modelSettings = settings.modelSettings && typeof settings.modelSettings === 'object' ? settings.modelSettings : {};
-    settings.modelSettings[model] = { ...(settings.modelSettings[model] || {}), effortLevel: effort };
+    settings.modelSettings = settings.modelSettings && typeof settings.modelSettings === 'object' && !Array.isArray(settings.modelSettings) ? settings.modelSettings : {};
+    settings.modelSettings[id] = { ...(settings.modelSettings[id] || {}), effortLevel: effort };
   }
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -79,11 +90,12 @@ function saveDefaultModel({ model, effort } = {}) {
 }
 
 // El modelo y el esfuerzo predeterminados de Claude Code (los de settings.json): { model, effort },
-// con el modelo como id si su alias es conocido; null en lo que no haya.
-function defaultModel() {
+// con el modelo como id si su familia es conocida; null en lo que no haya.
+function defaultModel(families = FAMILIES) {
   const settings = userSettings();
   const raw = typeof settings.model === 'string' ? settings.model : null;
-  const id = raw ? Object.keys(ALIASES).find((key) => ALIASES[key] === raw) || raw : null;
+  const family = raw ? familyOf(families, raw) : null;
+  const id = family ? family.id : raw;
   const per = id && settings.modelSettings && settings.modelSettings[id];
   return { model: id, effort: per && typeof per.effortLevel === 'string' ? per.effortLevel : null };
 }

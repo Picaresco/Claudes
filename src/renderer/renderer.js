@@ -9,6 +9,7 @@ import { wireAccounts } from './ui/accounts.js';
 import { wireInstructions } from './ui/instructions.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
+import { wireModels } from './ui/model.js';
 import { EFFORT_LEVELS } from './ui/constants.js';
 import { renderCodex, codexInfo } from './ui/codex.js';
 import { setOptimizeHint } from './ui/optimize.js';
@@ -201,6 +202,7 @@ async function init() {
 
   wireChrome();
   wireRainbow();
+  wireModels(); // los modelos de ahora: la lista de la tarjeta y el aviso si hay alguno nuevo
   startSlowMotion(); // las animaciones que no paran, a 8 saltos por segundo (gastan mucho menos)
   wireLog();
   wireWorkflow();

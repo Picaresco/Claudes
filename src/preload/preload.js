@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('api', {
   onUsage: on('session:usage'), // (tabId, { size, used, pct }) cuánto ocupa la conversación
   onModel: on('session:model'), // (tabId, { id, name, effort, fast }) el modelo y el esfuerzo de la sesión
   modelSaveDefault: (choice) => ipcRenderer.invoke('model:saveDefault', choice), // { model, effort } → configuración de Claude Code
+  modelsGet: () => ipcRenderer.invoke('models:get'), // { claude: [{ alias, id, name }], codex, news }
+  modelsSeen: () => ipcRenderer.send('models:seen'), // el aviso de modelos nuevos ya se ha enseñado
+  onModelsUpdate: on('models:update'),
   // Límites de uso del plan: { five_hour, seven_day }, cada uno { pct, resetsAt, expired, tokens }.
   limitsGet: () => ipcRenderer.invoke('limits:get'),
   onLimits: on('limits:update'),

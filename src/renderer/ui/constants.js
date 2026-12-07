@@ -38,12 +38,15 @@ export const SVG = {
 // Proyectos abiertos a la vez como mucho, para no saturar la barra superior.
 export const MAX_TABS = 6;
 
-// Modelos que se pueden elegir para una pestaña (barra inferior, ui/model.js).
+// Modelos que se pueden elegir para una pestaña (su tarjeta, ui/tabcard.js): los de siempre. En cada
+// arranque ClaudHome pregunta a Claude Code cuáles hay ahora (src/main/models.js) y la lista se pone
+// al día sola (ui/model.js). `alias` es la familia: lo que guarda la pestaña, para seguir al modelo
+// nuevo de esa familia cuando salga.
 export const MODELS = [
-  { id: 'claude-opus-5-5', name: 'Opus 5.5', desc: 'El más capaz: tareas difíciles y código complejo' },
-  { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', desc: 'Equilibrado: rápido y muy capaz para el día a día' },
-  { id: 'claude-haiku-5-5', name: 'Haiku 5.5', desc: 'El más rápido y el que menos gasta: tareas sencillas' },
-  { id: 'claude-fable-5-2', name: 'Fable 5.2', desc: 'Otro modelo disponible en tu plan' },
+  { alias: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5', desc: 'El más capaz: tareas difíciles y código complejo' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', desc: 'Equilibrado: rápido y muy capaz para el día a día' },
+  { alias: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5', desc: 'El más rápido y el que menos gasta: tareas sencillas' },
+  { alias: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2', desc: 'Otro modelo disponible en tu plan' },
 ];
 // Esfuerzos de razonamiento de Claude Code (--effort), en palabras de todos los días.
 export const EFFORT_LEVELS = [

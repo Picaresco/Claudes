@@ -56,7 +56,9 @@ async function checkFiles(cwd, files) {
   return null;
 }
 
-const MODEL = 'gpt-6.2-astra'; // el más capaz de los que ofrece Codex con ChatGPT (noviembre de 2026)
+// El más capaz de los que ofrece Codex con ChatGPT (noviembre de 2026). Es el de partida: en cada
+// arranque se mira si hay uno más nuevo de su familia (models.js) y se usa ese.
+const MODEL = 'gpt-6.2-astra';
 const EFFORT = 'xhigh'; // el máximo; cada consulta usa el que necesita (abajo)
 
 // Cuánto razona Codex en cada consulta: lo que haga falta. Más razonamiento es más fino, pero
@@ -138,14 +140,14 @@ function verdict(parsed, text) {
 }
 
 // Lo que se le dice a Claude cuando Codex encuentra algo.
-function reasonFor(parsed, text, effort = EFFORT) {
+function reasonFor(parsed, text, effort = EFFORT, model = MODEL) {
   const findings = parsed.findings.length
     ? parsed.findings.map((f) => `- [P${f.priority}] ${f.title}${f.location ? ` — ${f.location}` : ''}${f.body ? `\n  ${f.body}` : ''}`).join('\n\n')
     : String(text).trim();
   const { count, priorities } = verdict(parsed, text);
   const detail = [0, 1, 2, 3].map((p) => priorities.filter((x) => x === p).length).map((n, p) => (n ? `${n} P${p}` : '')).filter(Boolean).join(', ');
   return [
-    `ClaudHome · segundo revisor: Codex (${MODEL}, razonamiento ${effort}) ha revisado los cambios sin confirmar del proyecto y ha encontrado ${count} posibles problemas (${detail}; P0 es el más grave, P3 el más leve).`,
+    `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha revisado los cambios sin confirmar del proyecto y ha encontrado ${count} posibles problemas (${detail}; P0 es el más grave, P3 el más leve).`,
     parsed.findings.length && parsed.summary ? `Su resumen: ${clip(parsed.summary, MAX_SUMMARY)}` : '',
     'Hallazgos:',
     clip(findings, MAX_FINDINGS),
@@ -179,7 +181,7 @@ const secretNote = (files) => `ClaudHome · Codex no ha podido revisar tus cambi
 const LEVELS = ['low', 'medium', 'high', 'xhigh'];
 const capEffort = (effort, cap) => (cap && LEVELS.indexOf(effort) > LEVELS.indexOf(cap) ? cap : effort);
 
-function createReview({ tabs, store, usable, codex, send, log, logsDir, detailedLogs = () => true, netlog = () => null, checkSecrets = async () => ({ ok: true, files: [] }), checkLogin = async () => true, onBusy = () => {}, sandboxMissing = () => false, extraFor = () => false }) {
+function createReview({ tabs, store, usable, codex, send, log, logsDir, detailedLogs = () => true, netlog = () => null, checkSecrets = async () => ({ ok: true, files: [] }), checkLogin = async () => true, onBusy = () => {}, sandboxMissing = () => false, extraFor = () => false, model: pickModel = () => MODEL, fitEffort = (_model, effort) => effort }) {
   let enabled = store.get('codexReview', false) === true; // apagado hasta que el usuario lo encienda
   // ¿Se revisa lo de esta pestaña al terminar? Con «Codex asesora» o con SuperPowers.
   const reviews = (tabId) => enabled || Boolean(extraFor(tabId));
@@ -349,7 +351,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     try {
       fs.mkdirSync(logsDir(), { recursive: true });
       const file = path.join(logsDir(), `revision-codex-${localStamp()}-${crypto.randomBytes(3).toString('hex')}.log`);
-      fs.writeFileSync(file, `Carpeta: ${cwd}\nModelo: ${MODEL} (${result.effort || EFFORT})\nDuración: ${result.seconds} s · código ${result.code}${result.aborted ? ' · interrumpida' : ''}\n\n== Resultado ==\n${result.text}\n\n== Registro de Codex ==\n${result.log}\n`);
+      fs.writeFileSync(file, `Carpeta: ${cwd}\nModelo: ${result.model || MODEL} (${result.effort || EFFORT})\nDuración: ${result.seconds} s · código ${result.code}${result.aborted ? ' · interrumpida' : ''}\n\n== Resultado ==\n${result.text}\n\n== Registro de Codex ==\n${result.log}\n`);
       return file;
     } catch { return null; } // sin registro, se sigue
   }
@@ -478,19 +480,21 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (tab.turn !== turn) return null;
     if (!reviews(tabId)) { post({ state: 'nothing' }); return null; } // apagado justo ahora
     post({ state: 'running' });
-    const effort = capEffort(reviewEffort(input), cap);
-    log(`revisión de Codex: empieza en ${cwd} (${MODEL}, razonamiento ${effort}: ${input.lines || 0} líneas en ${(input.paths || []).length} archivos)`);
+    const model = pickModel(); // el de ahora, el mismo hasta que acabe esta revisión
+    const effort = fitEffort(model, capEffort(reviewEffort(input), cap)); // y un esfuerzo que ese modelo admita
+    log(`revisión de Codex: empieza en ${cwd} (${model}, razonamiento ${effort}: ${input.lines || 0} líneas en ${(input.paths || []).length} archivos)`);
     // Se anota antes de enviar nada: si la app se cierra a mitad, la salida ya consta.
     const record = netlog();
     if (record) {
-      record.record({ tabId, kind: 'revision', target: `Cambios sin confirmar de ${cwd}`, detail: `${MODEL} · ${effort}`, dest: 'OpenAI (Codex)', external: true });
+      record.record({ tabId, kind: 'revision', target: `Cambios sin confirmar de ${cwd}`, detail: `${model} · ${effort}`, dest: 'OpenAI (Codex)', external: true });
     }
     onBusy(1, tabId, 'revisión del código', 'review');
     let result;
     try {
-      result = await codex.reviewChanges({ cwd, model: MODEL, effort, signal });
+      result = await codex.reviewChanges({ cwd, model, effort, signal });
     } finally { onBusy(-1, tabId, 'revisión del código', 'review'); }
     result.effort = effort;
+    result.model = model;
     const file = saveDetails(cwd, result);
     if (!reviews(tabId)) { post({ state: 'aborted', seconds: result.seconds }); return null; } // apagado mientras revisaba
     if (tab.turn !== turn) { // el usuario ya ha seguido: lo encontrado no se le devuelve a Claude
@@ -521,7 +525,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     log(`revisión de Codex: ${v.count} hallazgos en ${result.seconds} s`);
     post({ state: v.state, count: v.count, priorities: v.priorities, seconds: result.seconds, file, partial });
     if (v.state !== 'found') return null;
-    const reason = reasonFor(parsed, result.text, result.effort);
+    const reason = reasonFor(parsed, result.text, result.effort, result.model);
     return { decision: 'block', reason: partial ? `Aviso: Codex no ha podido leer parte del proyecto (${readWhy()}), así que su revisión puede estar incompleta.\n\n${reason}` : reason };
   }
 
@@ -529,9 +533,9 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   const readWhy = () => (sandboxMissing() ? 'su zona protegida de Windows no está configurada' : 'se le ha denegado el acceso a los archivos');
 
   // Anota una salida hacia OpenAI antes de hacerla.
-  function recordOut(tabId, kind, target, cwd, effort) {
+  function recordOut(tabId, kind, target, cwd, effort, model) {
     const record = netlog();
-    if (record) record.record({ tabId, kind, target, detail: `${MODEL} · ${effort} · ${cwd}`, dest: 'OpenAI (Codex)', external: true });
+    if (record) record.record({ tabId, kind, target, detail: `${model} · ${effort} · ${cwd}`, dest: 'OpenAI (Codex)', external: true });
   }
 
   // Claude presenta un plan (PreToolUse de ExitPlanMode). Con «Codex asesora», Codex lo
@@ -562,14 +566,15 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     }
     if (!(await checkLogin()) || (signal && signal.aborted) || tab.turn !== turn || !enabled) return null;
     post({ state: 'plan-running' });
-    const effort = planEffort(plan);
-    log(`crítica del plan: empieza en ${cwd} (${MODEL}, razonamiento ${effort})`);
-    recordOut(tabId, 'plan', 'Plan de Claude y la petición del usuario', cwd, effort);
+    const model = pickModel();
+    const effort = fitEffort(model, planEffort(plan));
+    log(`crítica del plan: empieza en ${cwd} (${model}, razonamiento ${effort})`);
+    recordOut(tabId, 'plan', 'Plan de Claude y la petición del usuario', cwd, effort, model);
     onBusy(1, tabId, 'crítica de un plan', 'plan');
     const link = linked(signal);
     let result;
     try {
-      result = await codex.askCodex({ cwd, prompt: codex.planPrompt({ request: tab.request, plan }), model: MODEL, effort, signal: link.signal });
+      result = await codex.askCodex({ cwd, prompt: codex.planPrompt({ request: tab.request, plan }), model, effort, signal: link.signal });
     } finally { onBusy(-1, tabId, 'crítica de un plan', 'plan'); link.done(); }
     if (!enabled) { post({ state: 'aborted', seconds: result.seconds }); return null; } // apagado mientras criticaba
     if (tab.turn !== turn) return null;
@@ -587,7 +592,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     log(`crítica del plan: lista en ${result.seconds} s`);
     post({ state: 'plan-done', seconds: result.seconds });
     const reason = [
-      `ClaudHome · segundo revisor: Codex (${MODEL}, razonamiento ${effort}) ha criticado tu plan antes de que el usuario lo vea. Todavía no se lo has presentado.`,
+      `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha criticado tu plan antes de que el usuario lo vea. Todavía no se lo has presentado.`,
       `Su crítica:\n${result.text}`,
       'Revísalo con criterio propio: incorpora lo que lo mejore y descarta lo que no aplique a este proyecto.',
       'Después vuelve a presentarlo con ExitPlanMode, añadiendo al final una sección breve «Segunda opinión (Codex)» con en qué coincidís, qué has cambiado por su crítica y en qué discrepas y por qué.',
@@ -624,9 +629,10 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
         : `No se ha podido comprobar si ${blocked.file} lleva claves (${blocked.why === 'big' ? 'es demasiado grande' : 'no se puede leer'}). Quítalo de «archivos» y vuelve a pedirla.`);
     }
     const scope = codex.SCOPES[args.ambito] ? args.ambito : 'otro';
-    const effort = opinionEffort(scope, args.profundidad);
+    const model = pickModel();
+    const effort = fitEffort(model, opinionEffort(scope, args.profundidad));
     log(`segunda opinión: ${tabs.label ? tabs.label(tabId) : tabId} pregunta a Codex (${scope}, razonamiento ${effort}, ${question.length} caracteres)`);
-    recordOut(tabId, 'opinion', `Segunda opinión (${codex.SCOPES[scope]})`, cwd, effort);
+    recordOut(tabId, 'opinion', `Segunda opinión (${codex.SCOPES[scope]})`, cwd, effort, model);
     send('review:result', tabId, { state: 'opinion-running' });
     // En el indicador, el escudo si es de seguridad, la lista si es de un plan y, si no, el bocadillo.
     const job = scope === 'seguridad' ? ['segunda opinión de seguridad', 'security']
@@ -635,7 +641,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     const link = linked(signal);
     let result;
     try {
-      result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model: MODEL, effort, signal: link.signal, timeout: OPINION_TIMEOUT });
+      result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model, effort, signal: link.signal, timeout: OPINION_TIMEOUT });
     } finally { onBusy(-1, tabId, ...job); link.done(); }
     send('review:result', tabId, { state: 'opinion-done', ok: result.ok, seconds: result.seconds });
     if (!enabled) throw new Error('El usuario ha apagado el asesoramiento de Codex mientras respondía: no se usa su respuesta.');
@@ -654,7 +660,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     log(`segunda opinión: lista en ${result.seconds} s${result.blocked ? ' (sin poder leer el proyecto)' : ''}`);
     return [
       result.blocked ? `Aviso: Codex no ha podido leer los archivos del proyecto (${readWhy()}), así que su opinión se basa solo en lo que le has contado. Tenlo en cuenta y díselo al usuario.` : '',
-      `Segunda opinión de Codex (${MODEL}, razonamiento ${effort}, ${result.seconds} s):`,
+      `Segunda opinión de Codex (${model}, razonamiento ${effort}, ${result.seconds} s):`,
       result.text,
       'Compárala con tu propio análisis y no la sigas a ciegas. Dale al usuario una sola recomendación y cuéntale en una o dos frases en qué coincidís y en qué no.',
     ].filter(Boolean).join('\n\n');
@@ -708,7 +714,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       store.set('codexReview', enabled);
       if (!enabled) for (const controller of running) controller.abort(); // apagado: nada sigue
     },
-    MODEL,
+    get MODEL() { return pickModel(); }, // el que se usaría ahora mismo
     EFFORT,
   };
 }

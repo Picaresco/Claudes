@@ -68,6 +68,7 @@ const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
 const { createStyle } = require('./style');
 const { userSettings, usageFrom, modelFrom, defaultModel } = require('./claude-config');
+const { createModels, probeClaude, probeCodex } = require('./models');
 
 // Permite probar la app con una carpeta de datos aparte, sin tocar la real.
 if (process.env.CLAUDES_USER_DATA) app.setPath('userData', path.resolve(process.env.CLAUDES_USER_DATA));
@@ -87,6 +88,7 @@ let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia intern
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
 let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profiles.js)
 const profileEnv = () => (profiles ? profiles.envFor() : {});
+let models = null; // los modelos que ofrecen ahora Claude Code y Codex (models.js)
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
@@ -308,7 +310,7 @@ async function createPty(o) {
   // El modelo y el esfuerzo elegidos para esta pestaña (barra inferior): solo para esta sesión.
   if (typeof o.model === 'string' && /^[\w.[\]-]{2,60}$/.test(o.model)) args.push('--model', o.model);
   // Con SuperPowers, alto como mínimo.
-  const effort = powers ? powerEffort(o.effort, defaultModel().effort) : o.effort;
+  const effort = powers ? powerEffort(o.effort, defaultModel(models ? models.claude() : undefined).effort) : o.effort;
   if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
   // Solo al ejecutar desde el código: arrancar en un modo de permisos (p. ej. «plan»), para las pruebas.
   if (DEV && process.env.CLAUDES_TEST_PERMISSION_MODE) args.push('--permission-mode', process.env.CLAUDES_TEST_PERMISSION_MODE);
@@ -451,8 +453,30 @@ if (!app.requestSingleInstanceLock()) {
     process.on('unhandledRejection', (reason) => {
       appLog(`promesa rechazada sin capturar en el proceso principal: ${(reason && reason.stack) || reason}`);
     });
+    // Los modelos de ahora: de momento, lo que se supo en el último arranque; en cuanto la ventana
+    // está abierta se pregunta otra vez (abajo). Con la cuenta de Claude en uso y sin claves de API.
+    const modelsDir = () => path.join(app.getPath('temp'), 'Claudes-modelos');
+    models = createModels({
+      store, send, log: appLog,
+      profile: () => (profiles ? profiles.active() : 'principal'),
+      askClaude: () => probeClaude({ exe: sessions.findClaude(), env: haikuEnv(), cwd: modelsDir() }),
+      askCodex: () => probeCodex({
+        exe: codex.findCodex(), launcher: codex.launcher, env: codex.reviewEnv(), cwd: modelsDir(), version: app.getVersion(),
+        // Con un catálogo de modelos propio en su config.toml, no se pregunta: las consultas no lo usan.
+        custom: () => { try { return /^[ \t]*model_catalog_json[ \t]*=/m.test(fs.readFileSync(codex.configPath(), 'utf8')); } catch { return false; } },
+      }),
+      codexLogin: () => codex.authStamp(),
+      // ¿El usuario ha cambiado a qué modelo lleva cada familia? (en su entorno o en el `env` de sus ajustes)
+      remapped: () => {
+        const mine = userSettings();
+        const names = [...Object.keys(process.env), ...Object.keys(mine && mine.env && typeof mine.env === 'object' ? mine.env : {})];
+        return names.some((name) => /^ANTHROPIC_DEFAULT_[A-Z0-9]+_MODEL$/.test(name));
+      },
+    });
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
+      model: () => models.codexModel('review'),
+      fitEffort: (model, effort) => models.codexEffort(model, effort),
       tabs, store, usable: codexState.advisorUsable, codex, log: appLog, logsDir,
       // El resultado también le llega al panel «Actividad» (si no hay nada, la tarea termina ahí),
       // en orden con los avisos de los hooks, que el panel también procesa con setImmediate.
@@ -500,9 +524,10 @@ if (!app.requestSingleInstanceLock()) {
         if (!codexState.advisorUsable() || !(await codex.chatgptLogin())) return null;
         const cwd = path.join(app.getPath('temp'), 'Claudes-haiku');
         fs.mkdirSync(cwd, { recursive: true });
-        if (netlog) netlog.record({ tabId, kind: 'idea', target: `${folder} (visto bueno de Codex)`, detail: `${review.MODEL} · ¿merece la pena la idea «${idea.title}»?`, dest: 'OpenAI (Codex)', external: true });
+        const model = review.MODEL; // el de ahora: el mismo en lo que se anota y en lo que se pide
+        if (netlog) netlog.record({ tabId, kind: 'idea', target: `${folder} (visto bueno de Codex)`, detail: `${model} · ¿merece la pena la idea «${idea.title}»?`, dest: 'OpenAI (Codex)', external: true });
         const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'visto bueno a una idea', tabId }, () => codex.askCodex({
-          cwd, model: review.MODEL, effort: 'low', timeout: 3 * 60 * 1000,
+          cwd, model, effort: models.codexEffort(model, 'low'), timeout: 3 * 60 * 1000,
           prompt: [
             `Otro asistente propone esta mejora para el proyecto «${path.basename(folder)}». Mira con criterio, en el material de abajo, si el problema existe de verdad y si la mejora merece la pena ahora para quien usa el proyecto.`,
             maskSecrets(`Idea: ${idea.title}\nPor qué: ${idea.why}\nQué hacer: ${idea.todo}\nArchivos: ${idea.files.join(', ') || '(no dice)'}`),
@@ -546,8 +571,9 @@ if (!app.requestSingleInstanceLock()) {
       // La revisión del cambio, con Codex si está disponible (si no, Sonnet sin herramientas).
       reviewWith: async ({ cwd, prompt, signal }) => {
         if (!codexState.advisorUsable() || !(await codex.chatgptLogin())) return null;
+        const improveModel = review.MODEL; // el de ahora, con un esfuerzo que admita
         const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'revisión de una mejora', tabId: null }, () => codex.askCodex({
-          cwd, prompt, model: review.MODEL, effort: 'medium', signal, timeout: 12 * 60 * 1000,
+          cwd, prompt, model: improveModel, effort: models.codexEffort(improveModel, 'medium'), signal, timeout: 12 * 60 * 1000,
         }));
         return result.ok ? result.text : null;
       },
@@ -927,6 +953,8 @@ if (!app.requestSingleInstanceLock()) {
     // Claude Code en un proceso aparte. Independiente de la sesión de la pestaña.
     workflow = createWorkflow({
       codexState, codex,
+      model: () => models.codexModel('map'),
+      fitEffort: (model, effort) => models.codexEffort(model, effort),
       findClaude: sessions.findClaude,
       env: haikuEnv,
       workDir: () => path.join(app.getPath('temp'), 'Claudes-workflow'),
@@ -946,12 +974,14 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models,
     });
     limits.start();
     systemUsage.start();
     powerMonitor.on('resume', () => systemUsage.restart()); // tras una suspensión, de cero
     await wm.create();
+    // Con la ventana ya abierta (no retrasa el arranque): ¿hay modelos nuevos de Anthropic o de OpenAI?
+    models.refresh();
   };
   app.whenReady().then(() => boot(start, { app, dialog, logsDir }));
 

@@ -8,12 +8,13 @@
 // El autocompactar («Automático» de serie: lo decide Claude Code) también se aplica al arrancar
 // Claude: va en el mismo reinicio.
 // Si Claude está trabajando, se aplica cuando termine.
-import { AT_WORK, MODELS, EFFORT_LEVELS } from './constants.js';
+import { AT_WORK, EFFORT_LEVELS } from './constants.js';
+import { setModelList, modelName, followFamilies } from './families.js';
 import { api } from './dom.js';
 import { codexWait } from './session-events.js';
 import { bgTasks } from './background.js';
 import { restartSession } from './sessions.js';
-import { views, byId, save, toast } from './state.js';
+import { S, views, byId, save, toast } from './state.js';
 
 export const BUSY = [...AT_WORK, 'starting'];
 // ¿Cortaría algo reiniciar su sesión? También lo que Codex tenga a medias para ella y lo que siga en
@@ -24,7 +25,21 @@ export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Code
   : bgTasks.count(view.tab.id) && !BUSY.includes(view.status) ? 'cuando termine lo que sigue en segundo plano' : 'cuando Claude termine lo que está haciendo');
 export const DEFAULT_COMPACT = null; // «Automático», el de todos los proyectos (src/main/project-card.js)
 
-export const modelName = (id) => (MODELS.find((m) => m.id === id) || { name: id }).name;
+// Lo que dice el proceso principal de los modelos (al abrir la ventana y cada vez que lo comprueba).
+export function applyModels(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  setModelList(snap.claude);
+  // Solo con lo que ha dicho Claude Code: con la lista de siempre no se sabe a qué modelo lleva cada familia.
+  if (snap.claudeKnown === true && followFamilies(S.tabs)) save();
+  const news = Array.isArray(snap.news) ? snap.news.filter((text) => typeof text === 'string' && text) : [];
+  if (!news.length) return;
+  toast(`Modelos actualizados: ${news.join('; ')}. ClaudHome ya trabaja con ellos.`, 12000);
+  api.modelsSeen();
+}
+export function wireModels() {
+  api.onModelsUpdate(applyModels);
+  api.modelsGet().then(applyModels).catch(() => { /* se sigue con los de siempre */ });
+}
 const effortName = (level) => (EFFORT_LEVELS.find((e) => e.level === level) || { label: level }).label;
 // ¿La pestaña sigue el predeterminado que se guardó desde la tarjeta? (la casilla, marcada)
 export const followsDefault = (tab) => Boolean(tab && tab.modelDefault && !tab.model && !tab.effort);

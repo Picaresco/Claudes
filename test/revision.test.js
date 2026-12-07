@@ -79,7 +79,7 @@ test('lo que se le dice a Claude incluye los hallazgos y le deja decidir', () =>
   assert.match(reasonFor(parseReview(huge), huge), /\[… recortado\]/);
 });
 
-function makeReview(t, { enabled = true, usable = true, result = null, detailed = true, reviewChanges = null, checkSecrets = null, checkLogin = null, askCodex = null, extraFor = null } = {}) {
+function makeReview(t, { enabled = true, usable = true, result = null, detailed = true, reviewChanges = null, checkSecrets = null, checkLogin = null, askCodex = null, extraFor = null, model = null, fitEffort = null } = {}) {
   const saved = { codexReview: enabled };
   const sent = [];
   const logs = [];
@@ -105,6 +105,8 @@ function makeReview(t, { enabled = true, usable = true, result = null, detailed 
     ...(checkSecrets ? { checkSecrets } : {}),
     ...(checkLogin ? { checkLogin } : {}),
     ...(extraFor ? { extraFor } : {}),
+    ...(model ? { model } : {}),
+    ...(fitEffort ? { fitEffort } : {}),
     onBusy: (delta, tabId, what, icon) => { busy.push(delta); shown.push([what, icon].join(' · ')); },
     netlog: () => ({ record: (entry) => records.push(entry) }),
   });
@@ -1089,4 +1091,49 @@ test('una segunda opinión larga tiene su tiempo y, si aun así no acaba, se dic
   assert.deepEqual(late.busy, [1, -1]); // y el indicador se apaga
   // Si la para el usuario, se dice eso.
   await assert.rejects((await ask({ aborted: true })).review.secondOpinion('t1', { pregunta: 'x' }), /se ha cancelado/);
+});
+
+test('con un modelo de Codex más nuevo, la revisión, la crítica del plan y la opinión lo usan y lo dicen', async (t) => {
+  const dir = gitRepo(t);
+  let now = 'gpt-6.3-astra';
+  const { review, tabs, records, calls, logsDir } = makeReview(t, { model: () => now });
+  assert.equal(review.MODEL, 'gpt-6.3-astra'); // lo que enseña el botón «Codex asesora»
+  tabs.ensure('t1').folder = dir;
+  review.turnStarted('t1', 'Cambia a');
+  review.toolUsed('t1', 'Edit');
+  assert.equal(review.willReview('t1', { event: 'Stop' }), true);
+  const answer = await review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
+  assert.equal(calls[0].model, 'gpt-6.3-astra');
+  assert.match(answer.reason, /Codex \(gpt-6\.3-astra, razonamiento medium\)/);
+  assert.match(records[0].detail, /^gpt-6\.3-astra · /); // lo que consta en «Log»
+  const saved = fs.readdirSync(logsDir).find((n) => n.startsWith('revision-codex-'));
+  assert.match(fs.readFileSync(path.join(logsDir, saved), 'utf8'), /Modelo: gpt-6\.3-astra/);
+  const text = await review.secondOpinion('t1', { pregunta: '¿Lo separo?', ambito: 'codigo' });
+  assert.match(text, /Segunda opinión de Codex \(gpt-6\.3-astra, /);
+  assert.equal(calls.at(-1).ask.model, 'gpt-6.3-astra');
+  // Si el modelo cambia a mitad de una consulta, esa consulta dice el que ha usado de verdad.
+  const slow = makeReview(t, { model: () => now, askCodex: async () => { now = 'gpt-7-astra'; return { ok: true, text: 'ok', seconds: 3, aborted: false }; } });
+  slow.tabs.ensure('t1').folder = dir;
+  now = 'gpt-6.3-astra';
+  assert.match(await slow.review.secondOpinion('t1', { pregunta: '¿Y esto?', ambito: 'codigo' }), /Codex \(gpt-6\.3-astra, /);
+  assert.equal(slow.review.MODEL, 'gpt-7-astra'); // la siguiente ya irá con el nuevo
+});
+
+test('si el modelo de ahora no admite el esfuerzo que tocaba, se pide uno que admita y es el que se dice', async (t) => {
+  const dir = gitRepo(t);
+  const asked = [];
+  const fitEffort = (model, effort) => { asked.push([model, effort]); return effort === 'low' ? 'low' : 'medium'; };
+  const { review, tabs, records, calls } = makeReview(t, { model: () => 'gpt-7-luna', fitEffort });
+  tabs.ensure('t1').folder = dir;
+  const text = await review.secondOpinion('t1', { pregunta: '¿Es seguro guardar así la sesión?', ambito: 'seguridad' });
+  assert.deepEqual(asked[0], ['gpt-7-luna', 'xhigh']); // de seguridad: se quería el máximo
+  assert.equal(calls[0].ask.effort, 'medium');
+  assert.match(text, /Codex \(gpt-7-luna, razonamiento medium, /);
+  assert.match(records[0].detail, /^gpt-7-luna · medium · /);
+  review.turnStarted('t1', 'Cambia a');
+  review.toolUsed('t1', 'Edit');
+  assert.equal(review.willReview('t1', { event: 'Stop' }), true);
+  const answer = await review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
+  assert.equal(calls.at(-1).effort, 'medium');
+  assert.match(answer.reason, /Codex \(gpt-7-luna, razonamiento medium\)/);
 });

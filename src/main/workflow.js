@@ -26,6 +26,7 @@ const SCHEMA = 2;
 // mapa más completo: razonamiento medio para el primero (≈2 min, en segundo plano) y bajo para
 // actualizar (≈1 min); gpt-6.2-astra fue igual de rápido pero se dejó la mitad de las reglas.
 const CODEX_MODEL = 'gpt-6.2-sol';
+const EFFORT_NAMES = { minimal: 'mínimo', low: 'bajo', medium: 'medio', high: 'alto', xhigh: 'muy alto', max: 'máximo' };
 const CHECK_EVERY = Number(process.env.CLAUDES_WORKFLOW_EVERY_MS) > 0 ? Number(process.env.CLAUDES_WORKFLOW_EVERY_MS) : 5 * 60 * 1000;
 const EMPTY = 'Aquí todavía no hay nada que dibujar. El mapa se hará cuando el proyecto tenga código, un README o su archivo de dependencias.';
 const GONE = 'Aquí ya no hay nada que dibujar: se conserva el mapa anterior.';
@@ -218,12 +219,12 @@ function refreshPrompt({ name, text, map, changes, from = null }) {
 
 // ── El proceso ────────────────────────────────────────────────────────
 
-// codexState: lo que se sabe de Codex · codex: codex.js · model: el de Codex · findClaude,
+// codexState: lo que se sabe de Codex · codex: codex.js · model: el de Codex (o una función que lo da) · findClaude,
 // env, workDir: para Claude Code · dir: carpeta de los mapas · send(canal, …): a la interfaz ·
 // netlog(): el «Log» · engine: forzar 'codex' o 'claude' (pruebas).
 // planBusy(): el plan de Claude va justo (≥ 80 %): sin Codex, no se rehace solo, para no
 // quitarle margen a la sesión de trabajo.
-function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, env = () => process.env, workDir, dir, send = () => {}, log = () => {}, netlog = () => null, engine = null, planBusy = () => false }) {
+function createWorkflow({ codexState, codex, model: codexModel = CODEX_MODEL, fitEffort = (_model, effort) => effort, findClaude, env = () => process.env, workDir, dir, send = () => {}, log = () => {}, netlog = () => null, engine = null, planBusy = () => false }) {
   const runner = createRunner({ env, workDir, timeout: TIMEOUT });
   const projects = new Map(); // carpeta → estado
   let stopped = false; // la app se cierra: nada más se comprueba ni se programa
@@ -272,16 +273,19 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
   function choose() {
     const useCodex = engine ? engine === 'codex' : codexState.usable();
     if (useCodex) {
+      // El de ahora (models.js mira en cada arranque si hay uno más nuevo), el mismo para todo este mapa.
+      const model = typeof codexModel === 'function' ? codexModel() : codexModel;
+      const effortFor = (kind) => fitEffort(model, kind === 'full' ? 'medium' : 'low'); // uno que ese modelo admita
       return {
         name: 'codex',
-        label: (kind) => `Codex (${model}, razonamiento ${kind === 'full' ? 'medio' : 'bajo'})`,
+        label: (kind) => `Codex (${model}, razonamiento ${EFFORT_NAMES[effortFor(kind)] || effortFor(kind)})`,
         dest: 'OpenAI (Codex)',
         async run(prompt, kind, signal, name) {
           if (!(await codex.chatgptLogin())) return { error: 'Codex no tiene la sesión de ChatGPT iniciada.' };
           const cwd = workDir();
           fs.mkdirSync(cwd, { recursive: true });
           const busy = { kind: 'map', icon: 'map', what: 'el mapa del proyecto', name }; // se ve en el indicador de Codex
-          const ask = (m) => codexState.during(busy, () => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: kind === 'full' ? 'medium' : 'low', signal, timeout: TIMEOUT }));
+          const ask = (m) => codexState.during(busy, () => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: m ? effortFor(kind) : kind === 'full' ? 'medium' : 'low', signal, timeout: TIMEOUT }));
           let result = await ask(model);
           // Una cuenta sin ese modelo: otra vez con el que tenga Codex por defecto.
           if (!result.ok && !result.aborted && /model/i.test(`${result.failure || ''} ${result.log || ''}`)) {
@@ -504,4 +508,4 @@ function createWorkflow({ codexState, codex, model = CODEX_MODEL, findClaude, en
   return { open, close, closeAll, redo, stop, get: (folder) => (projects.get(folder) ? snapshot(projects.get(folder)) : null) };
 }
 
-module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, GUIDE };
+module.exports = { createWorkflow, validate, fullPrompt, refreshPrompt, GUIDE, CODEX_MODEL };

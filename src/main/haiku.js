@@ -104,4 +104,4 @@ function createRunner({ env = () => process.env, workDir, timeout }) {
   return { run, stop, busy: () => running.size };
 }
 
-module.exports = { haikuArgs, blockArgs, blockInput, streamText, command, resultText, jsonIn, createRunner };
+module.exports = { haikuArgs, blockArgs, blockInput, streamText, command, resultText, jsonIn, createRunner, killTree };
