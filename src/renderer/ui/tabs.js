@@ -66,8 +66,7 @@ export function addTab(fields, mode) {
     color: fields.color || '',
     shell: fields.shell || 'powershell',
     sessionId: fields.sessionId || null,
-    owner: fields.owner || null, // de qué cuenta es esa conversación (account-switch.js)
-    fresh: fields.fresh || null, // y con cuál le toca empezar otra
+    fresh: fields.fresh || null, // con qué cuenta le toca empezar otra conversación (account-switch.js)
     zoom: fields.zoom || 1,
     extraOpen: false,
     extraHeight: fields.extraHeight || 0,
@@ -83,7 +82,7 @@ export function addTab(fields, mode) {
 function addRecent(tab) {
   const same = (r) => r.cwd.toLowerCase() === tab.cwd.toLowerCase() && r.name === tab.name;
   S.recents = [
-    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, owner: tab.owner || null, fresh: tab.fresh || null, zoom: tab.zoom, extraHeight: tab.extraHeight },
+    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, fresh: tab.fresh || null, zoom: tab.zoom, extraHeight: tab.extraHeight },
     ...S.recents.filter((r) => !same(r)),
   ].slice(0, MAX_RECENTS);
 }

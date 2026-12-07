@@ -398,9 +398,8 @@ async function launchPty(o) {
   ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
-  // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo;
-  // profile: la cuenta con la que trabaja (la interfaz apunta de quién es cada conversación).
-  return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, profile, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
+  // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
+  return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
 }
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex

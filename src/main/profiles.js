@@ -8,8 +8,11 @@
 // perfil solo se sabe lo que dice `claude auth status` (correo, plan).
 //
 // Una conversación empezada con una cuenta no se sigue con otra (Claude Code lo pregunta al
-// retomarla): al cambiar, la interfaz pregunta si empezar conversaciones nuevas o seguir con una copia
-// (ui/account-switch.js). Lo demás del contexto sigue igual al cambiar de cuenta:
+// retomarla; cuándo, en sessions.js): al cambiar, la interfaz pregunta si empezar conversaciones nuevas
+// o seguir con una copia (ui/account-switch.js). Para saber si va a preguntar se compara el
+// identificador de la cuenta de cada perfil (accountOf: está en su .claude.json, con el correo y el
+// plan; no es una clave) con el que Claude Code apunta en la conversación. Lo demás del contexto sigue
+// igual al cambiar de cuenta:
 //   - comparten (uniones a las carpetas del perfil principal) las conversaciones, los planes, las
 //     tareas, el historial de cambios, las habilidades, los plugins y lo que usan las sesiones para
 //     hablar entre ellas (SHARED);
@@ -206,6 +209,15 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     } catch {
       return null;
     }
+  }
+
+  // El identificador de la cuenta con la sesión iniciada en ese perfil (oauthAccount.accountUuid del
+  // .claude.json que guarda Claude Code: no es una credencial), o null. No se guarda ni va a la interfaz:
+  // solo se compara con el dueño que Claude Code apunta en cada conversación (sessions.owner).
+  function accountOf(id) {
+    if (!has(id)) return null;
+    const acc = (readJson(globalFile(dirOf(id), id === PRINCIPAL)) || {}).oauthAccount || {};
+    return typeof acc.accountUuid === 'string' && acc.accountUuid ? acc.accountUuid : null;
   }
 
   // Lo que sabe ClaudHome de cada perfil, para la interfaz (nunca rutas de claves).
@@ -452,7 +464,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     }
   }
 
-  return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, envOf, has, active: () => activeId, PRINCIPAL };
+  return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, envOf, has, accountOf, active: () => activeId, PRINCIPAL };
 }
 
 module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };

@@ -114,6 +114,16 @@ function registerIpc({
     if (result.ok && models) { models.publish(); models.refresh({ codex: false }); }
     return { ...result, accounts: accounts() };
   });
+  // Antes de cambiar a esa cuenta: de esas pestañas ({ id, cwd, sessionId }), por cuáles preguntará
+  // Claude Code al retomar su conversación (ask) y cuáles deja seguir (free); de las que no se sabe, en
+  // ninguna (sessions.js). Solo se miran pestañas que la app conoce (las guardadas, también las dormidas,
+  // y las que tienen sesión), y solo salen sus identificadores: de las cuentas, nada.
+  ipcMain.handle('profiles:crossing', (_e, id, list) => {
+    const saved = ((store.get('ui', null) || {}).tabs || []).filter((tab) => tab && typeof tab === 'object');
+    const known = (tab) => saved.some((x) => x.id === tab.id && x.cwd === tab.cwd && x.sessionId === tab.sessionId)
+      || [...tabs.map].some(([tabId, x]) => tabId === tab.id && x.folder === tab.cwd && x.session === tab.sessionId);
+    return sessions.standing(list, profiles.accountOf(profileId(id)), known);
+  });
   // El intento del asistente de cuentas (para cancelarlo): lo elige la interfaz antes de pedirlo.
   const attemptKey = (key) => (typeof key === 'string' && /^[\w-]{1,64}$/.test(key) ? key : null);
   ipcMain.handle('profiles:add', async (_e, email, key) => {

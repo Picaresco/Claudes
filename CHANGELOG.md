@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.49.1 — 2026-12-08
+- Al cambiar de cuenta, ClaudHome ya no pregunta «¿conversaciones nuevas o una copia?» cuando no hace falta. La 0.49.0 preguntaba también por conversaciones que Claude Code deja seguir sin más (las empezadas antes de que vigilara de qué cuenta es cada una, o las que ya son de la cuenta a la que pasas), y si elegías «Empezar conversaciones nuevas» dejabas aparcada una conversación que podías seguir. Ahora mira lo que Claude Code tiene apuntado en cada conversación y pregunta solo por las que de verdad no dejará seguir.
+
 ## 0.49.0 — 2026-12-08
 - Al cambiar de cuenta de Claude, ClaudHome te pregunta una vez, en español, qué hacer con las conversaciones abiertas. Claude Code ya no deja seguir con una cuenta una conversación empezada con otra, y lo preguntaba en inglés en cada terminal. Ahora eliges antes: «Empezar conversaciones nuevas» (lo que sale con Intro), «Seguir con una copia» o «Cancelar». Con «nuevas», la conversación de antes no se borra: si vuelves a la otra cuenta sin haber escrito, cada pestaña retoma la suya. Con «copia», Claude Code te lo sigue preguntando en la terminal: se elige «Copy to … and continue» y después «Continue». Solo pregunta si hay alguna conversación de otra cuenta.
 - Mientras ese aviso de Claude Code está en la terminal, la pestaña dice «Te necesita» y explica qué hacer. Antes decía «Activa, esperando tu mensaje», como si no pasara nada.

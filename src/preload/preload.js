@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld('api', {
   // Cuentas de Claude (src/main/profiles.js).
   profilesList: () => ipcRenderer.invoke('profiles:list'),
   profilesUse: (id) => ipcRenderer.invoke('profiles:use', String(id)),
+  profilesCrossing: (id, tabs) => ipcRenderer.invoke('profiles:crossing', String(id), tabs),
   profilesAdd: (email = '', attempt = '') => ipcRenderer.invoke('profiles:add', String(email || ''), String(attempt || '')),
   profilesLogin: (id, attempt = '', email = '') => ipcRenderer.invoke('profiles:login', String(id), String(attempt || ''), String(email || '')),
   profilesCancelLogin: (attempt) => ipcRenderer.invoke('profiles:cancelLogin', String(attempt || '')),

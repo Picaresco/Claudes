@@ -1,50 +1,30 @@
 // ── Cambiar de cuenta con conversaciones abiertas: la lógica, sin nada de la pantalla ──
 // (se prueba en test/cambio-cuenta.test.js; la usan accounts.js, sessions.js, lifecycle.js y render.js)
 //
-// Claude Code no deja seguir con una cuenta una conversación empezada con otra: al retomarla lo
-// pregunta en inglés en la terminal («This session belongs to another account»: salir, cambiar de
-// inicio de sesión o copiarla y seguir). ClaudHome lo pregunta antes, una sola vez y en español, al
-// cambiar de cuenta:
+// Claude Code no deja seguir con una cuenta una conversación de otra: al retomarla lo pregunta en
+// inglés en la terminal («This session belongs to another account»: salir, cambiar de inicio de sesión
+// o copiarla y seguir). ClaudHome lo pregunta antes, una sola vez y en español, al cambiar de cuenta:
 //   - «Empezar conversaciones nuevas» (lo que se elige con Intro): con la cuenta nueva, esas pestañas
 //     empiezan de cero. La pestaña sigue unida a su conversación hasta que escribas: si vuelves a la
 //     otra cuenta sin haber escrito, la retoma.
 //   - «Seguir con una copia»: se retoman, Claude Code lo pregunta en cada terminal y la pestaña dice
 //     que te necesita hasta que contestes. La copia la hace Claude Code, no ClaudHome.
 //
+// De quién es cada conversación lo dice Claude Code, que lo apunta en ella: el proceso principal lo
+// lee (src/main/sessions.js, owner) y dice por qué pestañas hay que preguntar (profiles:crossing). No
+// todas las de «otra cuenta» cuentan: las conversaciones de antes de que Claude Code lo vigilara las
+// deja seguir con cualquiera. Si no se sabe, no se pregunta; y si Claude Code avisa de todos modos, la
+// pestaña lo dice (más abajo).
+//
 // De cada pestaña se guarda (con ella, en este equipo):
-//   tab.owner = { session, profile }: la cuenta (perfil de profiles.js) que ha escrito en esa
-//     conversación. Vale mientras la pestaña siga en esa conversación.
-//   tab.fresh = { session, profile }: con esa cuenta, en vez de retomar esa conversación, empieza otra.
+//   tab.fresh = { session, profile }: con esa cuenta (perfil de profiles.js), en vez de retomar esa
+//     conversación, empieza otra. Vale mientras la pestaña siga en esa conversación.
 import { STATUS } from './constants.js';
 
-// De qué cuenta es la conversación de una pestaña, o null si no se sabe. Las pestañas de antes de
-// apuntarlo: si la sesión está abierta y la ha retomado, la cuenta con la que trabaja.
-export function ownerOf(tab, view) {
-  if (!tab || !tab.sessionId) return null;
-  if (tab.owner && tab.owner.session === tab.sessionId && tab.owner.profile) return tab.owner.profile;
-  return view && view.started && view.resumed && view.profile ? view.profile : null;
-}
-
-// Lo guardado de una pestaña (tab.owner o tab.fresh), comprobado al cargarlo. → { session, profile } o null.
+// Lo guardado de una pestaña (tab.fresh), comprobado al cargarlo. → { session, profile } o null.
 export function savedMark(raw) {
   const ok = (value, max) => typeof value === 'string' && value.length <= max && /^[\w-]+$/.test(value);
   return raw && typeof raw === 'object' && ok(raw.session, 100) && ok(raw.profile, 40) ? { session: raw.session, profile: raw.profile } : null;
-}
-
-// Un mensaje o una respuesta en esa conversación, con esa cuenta. → si ha cambiado lo apuntado.
-export function wrote(tab, sessionId, profile) {
-  if (!sessionId || !profile) return false;
-  if (tab.owner && tab.owner.session === sessionId && tab.owner.profile === profile) return false;
-  tab.owner = { session: sessionId, profile };
-  return true;
-}
-
-// Las pestañas cuya conversación es de otra cuenta que la elegida (target): por ellas se pregunta.
-export function crossed(tabs, views, target) {
-  return tabs.filter((tab) => {
-    const owner = ownerOf(tab, views.get(tab.id));
-    return Boolean(owner) && owner !== target;
-  });
 }
 
 const quoted = (names) => {
@@ -80,12 +60,31 @@ export function decide(tab, choice, target) {
 // Con qué cuenta le toca a la pestaña empezar una conversación nueva en vez de retomar la suya (o null).
 export const freshFor = (tab) => (tab && tab.fresh && tab.sessionId && tab.fresh.session === tab.sessionId ? tab.fresh.profile || null : null);
 
-// Se pasa de una tarjeta repetida a la otra (la misma cuenta): lo de una es de la otra. → si ha cambiado algo.
-export function adopt(tabs, views, from, into) {
+// Se pasa de una tarjeta repetida a la otra (la misma cuenta): lo elegido para una vale para la otra.
+// → si ha cambiado algo.
+// Tras la respuesta al cambiar a esa cuenta (target). standing: lo que dijo el proceso principal
+// ({ ask, free }: identificadores de pestañas); conv: la conversación que tenía cada pestaña cuando se
+// miró (pestaña → conversación). Lo elegido (choice) va a las pestañas por las que se preguntó; en las
+// que Claude Code deja seguir, una marca de «empezar otra» con esa cuenta que quedara de otro cambio ya
+// no vale. Lo que no se sabe, o una pestaña que ha pasado a otra conversación mientras tanto, no se
+// toca. → si ha cambiado algo.
+export function settle(tabs, standing, choice, target, conv) {
   let changed = false;
   for (const tab of tabs) {
-    const view = views.get(tab.id);
-    if (ownerOf(tab, view) === from) { tab.owner = { session: tab.sessionId, profile: into }; changed = true; }
+    if (!tab.sessionId || conv.get(tab.id) !== tab.sessionId) continue;
+    if (standing.ask.includes(tab.id)) {
+      if (choice) { decide(tab, choice, target); changed = true; }
+    } else if (standing.free.includes(tab.id) && tab.fresh && tab.fresh.profile === target) {
+      delete tab.fresh;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function adopt(tabs, from, into) {
+  let changed = false;
+  for (const tab of tabs) {
     if (tab.fresh && tab.fresh.profile === from) { tab.fresh = { session: tab.fresh.session, profile: into }; changed = true; }
   }
   return changed;

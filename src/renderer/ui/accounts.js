@@ -5,10 +5,11 @@
 // sola al poco. Cada cuenta es un perfil de Claude Code (src/main/profiles.js); añadir una (o volver a
 // entrar en una con la sesión cerrada) abre el asistente (ui/account-wizard.js). Al cambiar, las sesiones paradas se
 // reinician con la otra cuenta; las que trabajan (o esperan una respuesta tuya) cambian al terminar.
-// Claude Code no deja seguir con una cuenta una conversación empezada con otra: si hay alguna abierta,
-// antes de cambiar se pregunta una vez si empezar conversaciones nuevas o seguir con una copia
+// Claude Code no deja seguir con una cuenta una conversación de otra: si alguna pestaña tiene una así
+// (lo dice el proceso principal, que mira el dueño que Claude Code apunta en cada conversación), antes
+// de cambiar se pregunta una vez si empezar conversaciones nuevas o seguir con una copia
 // (ui/account-switch.js).
-import { adopt, crossed, decide, switchQuestion } from './account-switch.js';
+import { adopt, settle, switchQuestion } from './account-switch.js';
 import { $, api, el } from './dom.js';
 import { isBusy } from './model.js';
 import { restartSession } from './sessions.js';
@@ -186,13 +187,18 @@ function markActive(id) {
 }
 
 // Pone en uso una cuenta: las sesiones paradas se reinician con ella; las que trabajan, al terminar.
-// Si alguna pestaña tiene una conversación de otra cuenta, antes se pregunta qué hacer con ellas
-// (account-switch.js); «Cancelar» no cambia nada. same: se pasa a la otra tarjeta de la misma cuenta
-// (una repetida que se quita): sus conversaciones valen. → { ok, note, accounts, cancelled }
+// Si alguna pestaña (abierta o dormida) tiene una conversación que Claude Code no dejará seguir con
+// esa cuenta, antes se pregunta qué hacer con ellas (account-switch.js); «Cancelar» no cambia nada.
+// same: se pasa a la otra tarjeta de la misma cuenta (una repetida que se quita): lo elegido para una
+// vale para la otra. → { ok, note, accounts, cancelled }
 async function activate(acc, { same = false } = {}) {
   const who = acc.email || 'la cuenta principal';
   const from = same ? ((await api.profilesList()).find((a) => a.active) || {}).id : null;
-  const list = same ? [] : crossed(S.tabs, views, acc.id);
+  // Si no se puede mirar, no se pregunta ni se toca lo elegido antes: si Claude Code avisa, la pestaña lo dice.
+  const sent = S.tabs.filter((tab) => tab.sessionId).map((tab) => ({ id: tab.id, cwd: tab.cwd, sessionId: tab.sessionId }));
+  const conv = new Map(sent.map((tab) => [tab.id, tab.sessionId]));
+  const standing = await api.profilesCrossing(acc.id, sent).catch(() => ({ ask: [], free: [] }));
+  const list = S.tabs.filter((tab) => standing.ask.includes(tab.id));
   let choice = null;
   if (list.length) {
     const { answers, ...question } = switchQuestion(list.map((tab) => tab.name), who);
@@ -201,16 +207,14 @@ async function activate(acc, { same = false } = {}) {
   }
   const result = await api.profilesUse(acc.id);
   if (!result.ok) return { ok: false, note: result.reason || 'No se ha podido cambiar de cuenta.', accounts: result.accounts };
-  if (from && from !== acc.id && adopt(S.tabs, views, from, acc.id)) save();
+  if (from && from !== acc.id && adopt(S.tabs, from, acc.id)) save();
+  // Lo elegido vale también para las pestañas dormidas: lo aplican cuando se abran.
+  if (settle(S.tabs, standing, choice, acc.id, conv)) save();
   if (choice) {
-    // Lo elegido vale también para las pestañas dormidas (lo aplican cuando se abran) y para una que
-    // haya terminado de arrancar mientras se preguntaba: las que haya ahora.
-    for (const tab of crossed(S.tabs, views, acc.id)) {
-      decide(tab, choice, acc.id);
+    for (const tab of list) {
       const view = views.get(tab.id);
       if (view) view.copyAsked = choice === 'copy';
     }
-    save();
     api.log(`cambio de cuenta con ${list.length} conversación(es) de otra: ${choice === 'new' ? 'empiezan nuevas' : 'siguen con una copia (lo pregunta Claude Code)'}`);
   }
   restartAll();

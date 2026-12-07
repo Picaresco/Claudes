@@ -13,40 +13,109 @@ const { tempDir } = require('./helpers');
 const ui = (name) => import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'ui', name)).href);
 const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8').replace(/\r\n/g, '\n');
 
-// Pestañas de prueba: «web» con su conversación de la principal y la sesión abierta; «api», dormida,
-// con la suya de la segunda cuenta; «nueva», abierta y sin estrenar; «vieja», de antes de apuntar de
-// quién es cada conversación, abierta (retomada con la principal) y «olvidada», igual pero dormida.
-function sample() {
-  const tabs = [
-    { id: 't1', name: 'web', sessionId: 'c1', owner: { session: 'c1', profile: 'principal' } },
-    { id: 't2', name: 'api', sessionId: 'c2', owner: { session: 'c2', profile: 'cuenta-2' } },
-    { id: 't3', name: 'nueva', sessionId: null },
-    { id: 't4', name: 'vieja', sessionId: 'c4' },
-    { id: 't5', name: 'olvidada', sessionId: 'c5' },
-  ];
-  const views = new Map([
-    ['t1', { tab: tabs[0], started: true, resumed: true, profile: 'principal' }],
-    ['t2', { tab: tabs[1], started: false }],
-    ['t3', { tab: tabs[2], started: true, resumed: false, profile: 'principal' }],
-    ['t4', { tab: tabs[3], started: true, resumed: true, profile: 'principal' }],
-    ['t5', { tab: tabs[4], started: false }],
-  ]);
-  return { tabs, views };
+// ── El dueño que apunta Claude Code en cada conversación ──
+// Claude Code (2.1.339) apunta en cada conversación guardada de qué cuenta es (líneas «session-owner») y
+// solo pregunta al retomarla si ese dueño está fijado (dice cómo entró: «via») y es otra cuenta. Las
+// conversaciones de antes llevan la marca sin fijar: las deja seguir con cualquiera. ClaudHome pregunta
+// solo cuando Claude Code va a preguntar (visto en la prueba real del 2026-12-08).
+
+const CONV = '11111111-1111-4111-8111-111111111111';
+const mark = (account, via) => ({ type: 'session-owner', accountUuid: account, organizationUuid: `org-${account}`, ...(via ? { via } : {}), sessionId: CONV });
+const said = (text) => ({ type: 'user', message: { role: 'user', content: text } });
+
+// Una conversación guardada de mentira con esas líneas (objetos, o texto tal cual).
+function transcript(t, lines) {
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const cwd = path.join(cfg, 'proyecto');
+  const dir = path.join(cfg, 'projects', path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (rows) => fs.writeFileSync(path.join(dir, `${CONV}.jsonl`), `${rows.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n')}\n`);
+  write(lines);
+  return { cwd, write };
 }
 
-test('solo se pregunta por las conversaciones que son de otra cuenta que la elegida', async () => {
-  const { crossed, ownerOf } = await ui('account-switch.js');
-  const { tabs, views } = sample();
-  const names = (target) => crossed(tabs, views, target).map((tab) => tab.name);
-  // A la segunda cuenta: las de la principal (la apuntada y la retomada con ella). La que ya es de la
-  // segunda, la que no tiene conversación y la que no se sabe de quién es, no.
-  assert.deepEqual(names('cuenta-2'), ['web', 'vieja']);
-  // De vuelta a la principal: solo la que es de la segunda.
-  assert.deepEqual(names('principal'), ['api']);
-  // Lo apuntado vale para la conversación que era: si la pestaña ya tiene otra, no se sabe.
-  tabs[0].sessionId = 'otra';
-  assert.equal(ownerOf(tabs[0], { tab: tabs[0], started: false }), null);
-  assert.equal(ownerOf(tabs[0], views.get('t1')), 'principal'); // abierta y retomada con la principal
+test('el dueño de una conversación es la última marca de Claude Code, y está fijado si dice cómo entró', (t) => {
+  const { cwd, write } = transcript(t, [mark('A'), said('hola'), mark('A'), said('sigo'), mark('A', 'login'), said('y más')]);
+  assert.deepEqual(sessions.owner(cwd, CONV), { account: 'A', org: 'org-A', settled: true });
+  // Una conversación de antes: la marca está, pero sin fijar.
+  write([mark('A'), said('hola'), mark('A')]);
+  assert.deepEqual(sessions.owner(cwd, CONV), { account: 'A', org: 'org-A', settled: false });
+  // Tras copiarla, la última marca manda.
+  write([mark('A', 'login'), said('hola'), mark('B', 'login')]);
+  assert.equal(sessions.owner(cwd, CONV).account, 'B');
+});
+
+test('lo que se diga en la conversación no cambia su dueño; con la última marca a medias o sin cuenta, no se sabe', (t) => {
+  const fake = JSON.stringify(mark('Z', 'login'));
+  const { cwd, write } = transcript(t, [mark('A'), said(`mira esta línea: ${fake}`), { type: 'assistant', message: { content: [{ type: 'text', text: fake }] } }]);
+  assert.deepEqual(sessions.owner(cwd, CONV), { account: 'A', org: 'org-A', settled: false });
+  // La última marca, a medio escribir (Claude Code está guardando): la anterior puede ser ya vieja.
+  write([mark('A', 'login'), said('hola'), '{"type":"session-owner","accountUuid":"B","via":"lo']);
+  assert.equal(sessions.owner(cwd, CONV), null);
+  // Una marca sin cuenta (otra forma de entrar): tampoco se sabe.
+  write([mark('A', 'login'), { type: 'session-owner', sessionId: CONV, via: 'otra-cosa' }]);
+  assert.equal(sessions.owner(cwd, CONV), null);
+  // Letras de varios bytes partidas entre dos trozos de lectura no estropean nada.
+  write([mark('A', 'login'), said('ñ'.repeat(300000)), said('€'.repeat(200000))]);
+  assert.equal(sessions.owner(cwd, CONV).account, 'A');
+});
+
+test('una conversación cuya carpeta es un enlace a otro sitio no se lee', (t) => {
+  const { cwd } = transcript(t, [mark('A', 'login')]);
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects');
+  const real = path.join(projects, path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-'));
+  const outside = path.join(tempDir(t), 'fuera');
+  fs.renameSync(real, outside);
+  fs.symlinkSync(outside, real, 'junction');
+  assert.equal(sessions.owner(cwd, CONV), null);
+});
+
+test('si no se sabe el dueño (sin marcas, sin archivo, otra cosa por nombre, o muy atrás), no se inventa', (t) => {
+  const { cwd, write } = transcript(t, [said('hola'), said('adiós')]);
+  assert.equal(sessions.owner(cwd, CONV), null);
+  assert.equal(sessions.owner(cwd, '22222222-2222-4222-8222-222222222222'), null); // no existe
+  assert.equal(sessions.owner(cwd, '..\\..\\otra'), null);
+  assert.equal(sessions.owner(cwd, null), null);
+  assert.equal(sessions.owner(path.join(cwd, 'no-existe'), CONV), null);
+  // La marca se repite con cada turno, así que se busca por el final. Detrás de mucho texto, aún se encuentra…
+  const filler = Array.from({ length: 40 }, (_, n) => said(`${n} ${'x'.repeat(20000)}`)); // unos 800 kB
+  write([mark('A', 'login'), ...filler]);
+  assert.equal(sessions.owner(cwd, CONV).account, 'A');
+  // …pero no se lee el archivo entero: más atrás del tope, no se sabe.
+  assert.equal(sessions.owner(cwd, CONV, { tail: 100000 }), null);
+});
+
+test('con cada cuenta: Claude Code preguntará (dueño fijado y es otra), la deja seguir, o no se sabe', () => {
+  const { verdict } = sessions;
+  assert.equal(verdict({ account: 'A', settled: true }, 'B'), 'ask');
+  assert.equal(verdict({ account: 'A', settled: true }, 'A'), 'free'); // la suya
+  assert.equal(verdict({ account: 'A', settled: false }, 'B'), 'free'); // de antes: la deja seguir
+  assert.equal(verdict(null, 'B'), null); // no se sabe: ni se pregunta ni se da por buena
+  assert.equal(verdict({ account: 'A', settled: true }, null), null); // no se sabe qué cuenta es la elegida
+});
+
+test('de las pestañas que pide la ventana solo se miran las de la app, una vez cada una', (t) => {
+  const { cwd } = transcript(t, [mark('A', 'login')]);
+  const tab = { id: 't1', cwd, sessionId: CONV };
+  const looked = [];
+  const known = (x) => { looked.push(x.id); return x.id !== 'intrusa'; };
+  assert.deepEqual(sessions.standing([tab], 'B', known), { ask: ['t1'], free: [] });
+  assert.deepEqual(sessions.standing([tab], 'A', known), { ask: [], free: ['t1'] });
+  // Una que no es de la app, una repetida y lo que no es una pestaña: fuera, sin leer nada.
+  looked.length = 0;
+  const odd = [{ ...tab, id: 'intrusa' }, tab, tab, null, { id: 't2', cwd: 5, sessionId: CONV }, { id: 't3', cwd, sessionId: '22222222-2222-4222-8222-222222222222' }];
+  assert.deepEqual(sessions.standing(odd, 'B', known), { ask: ['t1'], free: [] });
+  assert.deepEqual(looked, ['intrusa', 't1', 't3']);
+  // Sin cuenta, o con algo que no es una lista: nada.
+  assert.deepEqual(sessions.standing([tab], null, known), { ask: [], free: [] });
+  assert.deepEqual(sessions.standing('x', 'B', known), { ask: [], free: [] });
+  // Y como mucho unas pocas: no se leen cientos de archivos de una vez.
+  const many = Array.from({ length: 100 }, (_, n) => ({ ...tab, id: `p${n}` }));
+  assert.equal(sessions.standing(many, 'B').ask.length, sessions.STANDING_MAX);
+  assert.ok(sessions.STANDING_MAX <= 24);
 });
 
 test('la pregunta: nuevas por defecto, una copia o cancelar, y dice qué pasa con cada una', async () => {
@@ -65,7 +134,7 @@ test('la pregunta: nuevas por defecto, una copia o cancelar, y dice qué pasa co
 
 test('«nuevas»: la pestaña sigue unida a su conversación, pero con esa cuenta empieza otra; «copia» lo deshace', async () => {
   const { decide, freshFor } = await ui('account-switch.js');
-  const tab = { id: 't1', sessionId: 'c1', owner: { session: 'c1', profile: 'principal' } };
+  const tab = { id: 't1', sessionId: 'c1' };
   decide(tab, 'new', 'cuenta-2');
   assert.equal(tab.sessionId, 'c1'); // no se pierde: al volver a la principal sin escribir, se retoma
   assert.equal(freshFor(tab), 'cuenta-2');
@@ -96,36 +165,26 @@ test('el arranque: con la marca de «nueva» para la cuenta en uso no se retoma;
   assert.equal(fresh.fresh, true); // para el registro
 });
 
-test('con cada mensaje se apunta de qué cuenta es la conversación (la de la sesión, no la que esté en uso)', async () => {
+test('al pasar la pestaña a otra conversación, la marca de «empezar otra» de la anterior se quita', async () => {
   const { seen } = await ui('lifecycle.js');
-  const { ownerOf } = await ui('account-switch.js');
-  const tab = { id: 't1', sessionId: 'c1' };
-  const view = { tab, profile: 'cuenta-2', started: true };
-  assert.equal(seen(view, { event: 'UserPromptSubmit', sessionId: 'c1' }), true); // hay algo que guardar
-  assert.deepEqual(tab.owner, { session: 'c1', profile: 'cuenta-2' });
-  assert.equal(seen(view, { event: 'Stop', sessionId: 'c1' }), false); // ya estaba apuntado
-  // La copia que hace Claude Code es otra conversación, de la cuenta nueva.
-  assert.equal(seen(view, { event: 'UserPromptSubmit', sessionId: 'c2' }), true);
-  assert.deepEqual(tab.owner, { session: 'c2', profile: 'cuenta-2' });
-  assert.equal(ownerOf(tab, view), 'cuenta-2');
-  // Y la marca de «empezar otra», que era para la conversación anterior, se quita.
-  tab.fresh = { session: 'c2', profile: 'principal' };
-  assert.equal(seen({ tab, profile: 'principal' }, { event: 'UserPromptSubmit', sessionId: 'c3' }), true);
+  const tab = { id: 't1', sessionId: 'c2', fresh: { session: 'c2', profile: 'principal' } };
+  assert.equal(seen({ tab }, { event: 'Stop', sessionId: 'c2' }), false); // la misma: nada que guardar
+  assert.deepEqual(tab.fresh, { session: 'c2', profile: 'principal' });
+  assert.equal(seen({ tab }, { event: 'UserPromptSubmit', sessionId: 'c3' }), true);
   assert.equal(tab.fresh, undefined);
+  // ClaudHome no lleva su propia cuenta de quién es cada conversación: la que vale es la de Claude Code.
+  assert.equal(tab.owner, undefined);
 });
 
-test('una tarjeta repetida que se quita: sus conversaciones pasan a ser de la que se queda', async () => {
-  const { adopt, crossed } = await ui('account-switch.js');
-  const tabs = [{ id: 't1', name: 'web', sessionId: 'c1', owner: { session: 'c1', profile: 'cuenta-3' } }];
-  const views = new Map([['t1', { tab: tabs[0], started: true, resumed: true, profile: 'cuenta-3' }]]);
-  assert.equal(adopt(tabs, views, 'cuenta-3', 'principal'), true);
-  assert.deepEqual(crossed(tabs, views, 'principal'), []); // es la misma cuenta: nada que preguntar
-  // Y lo de «empezar otra» con la repetida vale para la que se queda (no se pierde lo elegido).
-  const { freshFor } = await ui('account-switch.js');
-  const other = [{ id: 't2', name: 'api', sessionId: 'c2', owner: { session: 'c2', profile: 'cuenta-2' }, fresh: { session: 'c2', profile: 'cuenta-3' } }];
-  assert.equal(adopt(other, new Map(), 'cuenta-3', 'principal'), true);
-  assert.equal(freshFor(other[0]), 'principal');
-  assert.deepEqual(other[0].owner, { session: 'c2', profile: 'cuenta-2' });
+test('una tarjeta repetida que se quita: lo de «empezar otra» con ella vale para la que se queda', async () => {
+  const { adopt, freshFor } = await ui('account-switch.js');
+  const tabs = [
+    { id: 't1', name: 'web', sessionId: 'c1' },
+    { id: 't2', name: 'api', sessionId: 'c2', fresh: { session: 'c2', profile: 'cuenta-3' } },
+  ];
+  assert.equal(adopt(tabs, 'cuenta-3', 'principal'), true);
+  assert.equal(freshFor(tabs[1]), 'principal');
+  assert.equal(adopt(tabs, 'cuenta-3', 'principal'), false); // ya no queda nada que pasar
 });
 
 // ── El aviso de Claude Code en la terminal ──
@@ -242,23 +301,35 @@ test('la etiqueta de la pestaña dice qué hacer con el aviso', async () => {
 
 // ── Cómo se conecta ──
 
-test('al cambiar de cuenta se pregunta antes de cambiar, y cancelar no cambia nada', () => {
+test('al cambiar de cuenta se mira qué conversaciones no dejará seguir Claude Code, se pregunta y después se cambia', () => {
   const accounts = read('renderer/ui/accounts.js');
   const activate = /async function activate\([\s\S]*?\n\}/.exec(accounts)[0];
-  assert.ok(activate.indexOf('switchQuestion(') > 0 && activate.indexOf('switchQuestion(') < activate.indexOf('api.profilesUse('), 'la pregunta va antes de cambiar');
+  const at = (text) => activate.indexOf(text);
+  assert.ok(at('api.profilesCrossing(') > 0 && at('api.profilesCrossing(') < at('switchQuestion(') && at('switchQuestion(') < at('api.profilesUse('), 'mirar, preguntar y cambiar, en ese orden');
   assert.match(activate, /if \(choice === 'cancel'\) return \{ ok: false, cancelled: true/);
-  // Lo elegido se aplica a las que haya al contestar (una que arrancaba mientras se preguntaba también).
-  assert.match(activate, /for \(const tab of crossed\(S\.tabs, views, acc\.id\)\) \{/);
-  // Quitar una tarjeta repetida pasa a la misma cuenta: sin pregunta.
+  // Si no se puede mirar, no se pregunta (y si Claude Code avisa, la pestaña lo dice).
+  assert.match(activate, /\.catch\(\(\) => \(\{ ask: \[\], free: \[\] \}\)\)/);
+  // La interfaz ya no decide por su cuenta de quién es cada conversación.
+  assert.doesNotMatch(accounts, /ownerOf|crossed\(|view\.profile/);
+  // Quitar una tarjeta repetida pasa a la misma cuenta.
   assert.match(accounts, /activate\(other, \{ same: true \}\)/);
   // Una pestaña parada en el aviso de Claude Code no está trabajando: se reinicia al cambiar otra vez.
   assert.match(accounts, /view\.accountPrompt \|\| !isBusy\(view\)/);
 });
 
-test('la sesión arranca diciendo si toca conversación nueva y apunta con qué cuenta trabaja', () => {
+test('el proceso principal contesta con las pestañas, sin sacar a la interfaz ninguna cuenta', () => {
+  const ipc = read('main/ipc.js');
+  const handler = /ipcMain\.handle\('profiles:crossing'[\s\S]*?\n {2}\}\);/.exec(ipc)[0];
+  assert.match(handler, /sessions\.standing\(list, profiles\.accountOf\(profileId\(id\)\), known\)/);
+  // Solo las pestañas que la app conoce: las guardadas (también las dormidas) y las que tienen sesión.
+  assert.match(handler, /store\.get\('ui', null\)/);
+  assert.match(handler, /tabs\.map/);
+  assert.match(read('preload/preload.js'), /profilesCrossing: \(id, tabs\) => ipcRenderer\.invoke\('profiles:crossing', String\(id\), tabs\)/);
+});
+
+test('la sesión arranca diciendo si toca conversación nueva, y se mira si sale el aviso', () => {
   const ui = read('renderer/ui/sessions.js');
   assert.match(ui, /fresh: freshFor\(tab\)/);
-  assert.match(ui, /view\.profile = res\.profile \|\| null/);
   assert.match(ui, /promptWatch\.start\(tab\.id\)/);
   // Contestar al aviso no es contestar a un permiso: Claude no se pone a trabajar.
   assert.match(ui, /view\.status !== 'needs' \|\| view\.accountPrompt \|\|/);
@@ -266,7 +337,6 @@ test('la sesión arranca diciendo si toca conversación nueva y apunta con qué 
   assert.match(main, /sessions\.plan\(\{ cwd: o\.cwd, sessionId: o\.sessionId, mode: o\.mode, exclude: o\.exclude, fresh: o\.fresh, profile \}\)/);
   assert.match(main, /tab\.profile = profile;/);
   assert.match(main, /profiles\.envFor\(profile\)/);
-  assert.match(main, /resumed: chosen\.resumed, profile,/);
 });
 
 test('las pestañas, las cabeceras y la tarjeta del proyecto usan la etiqueta con el aviso', () => {
@@ -276,20 +346,49 @@ test('las pestañas, las cabeceras y la tarjeta del proyecto usan la etiqueta co
 
 // ── Lo apuntado dura entre aperturas ──
 
-test('al abrir ClaudHome se recupera de quién es cada conversación y la marca de «nueva», bien comprobadas', async () => {
+test('al abrir ClaudHome se recupera la marca de «nueva», bien comprobada', async () => {
   const { savedMark } = await ui('account-switch.js');
   assert.deepEqual(savedMark({ session: 'c1', profile: 'cuenta-2', otra: 'cosa' }), { session: 'c1', profile: 'cuenta-2' });
   for (const bad of [null, undefined, 'c1', {}, { session: 'c1' }, { session: 5, profile: 'principal' }, { session: 'c1', profile: '../x' }, { session: 'a b', profile: 'principal' }]) {
     assert.equal(savedMark(bad), null);
   }
-  // Las pestañas y las cerradas hace poco la llevan al guardarse y al cargarse.
+  // Las pestañas y las cerradas hace poco la llevan al guardarse y al cargarse (una pestaña cerrada sin
+  // escribir conserva lo elegido). De quién es cada conversación ya no se guarda: lo dice Claude Code.
   const renderer = read('renderer/renderer.js');
-  assert.match(renderer, /owner: savedMark\(raw\.owner\)/);
-  assert.match(renderer, /fresh: savedMark\(raw\.fresh\)/);
-  assert.equal((renderer.match(/owner: savedMark\(raw\.owner\)/g) || []).length, 2); // pestañas y recientes
+  assert.equal((renderer.match(/fresh: savedMark\(raw\.fresh\)/g) || []).length, 2);
+  assert.doesNotMatch(renderer, /raw\.owner/);
   const tabs = read('renderer/ui/tabs.js');
-  assert.match(tabs, /owner: fields\.owner \|\| null/);
   assert.match(tabs, /fresh: fields\.fresh \|\| null/);
-  assert.match(tabs, /sessionId: tab\.sessionId, owner: tab\.owner \|\| null, fresh: tab\.fresh \|\| null,/);
-  assert.equal((renderer.match(/fresh: savedMark\(raw\.fresh\)/g) || []).length, 2); // una pestaña cerrada sin escribir conserva lo elegido
+  assert.match(tabs, /sessionId: tab\.sessionId, fresh: tab\.fresh \|\| null,/);
+  assert.doesNotMatch(tabs, /owner/);
+});
+
+test('tras la respuesta: lo elegido va a las conversaciones por las que se preguntó; una marca vieja solo se quita si se sabe que sobra', async () => {
+  const { settle, freshFor } = await ui('account-switch.js');
+  const make = () => [
+    { id: 't1', sessionId: 'c1' }, // por la que se pregunta
+    { id: 't2', sessionId: 'c2', fresh: { session: 'c2', profile: 'cuenta-2' } }, // marca de otro cambio: ahora Claude Code la deja seguir
+    { id: 't3', sessionId: 'c3', fresh: { session: 'c3', profile: 'cuenta-9' } }, // de otra cuenta: no se toca
+    { id: 't4', sessionId: 'c4', fresh: { session: 'c4', profile: 'cuenta-2' } }, // no se sabe (no se ha podido leer): se queda
+  ];
+  const conv = (tabs) => new Map(tabs.map((tab) => [tab.id, tab.sessionId]));
+  let tabs = make();
+  assert.equal(settle(tabs, { ask: ['t1'], free: ['t2', 't3'] }, 'new', 'cuenta-2', conv(tabs)), true);
+  assert.deepEqual(tabs.map(freshFor), ['cuenta-2', null, 'cuenta-9', 'cuenta-2']);
+  // «Copia»: se retoma (y Claude Code pregunta).
+  assert.equal(settle(tabs, { ask: ['t1'], free: [] }, 'copy', 'cuenta-2', conv(tabs)), true);
+  assert.equal(freshFor(tabs[0]), null);
+  // Si no se ha podido mirar nada, no se toca nada: lo elegido antes sigue valiendo.
+  tabs = make();
+  assert.equal(settle(tabs, { ask: [], free: [] }, null, 'cuenta-2', conv(tabs)), false);
+  assert.deepEqual(tabs.map(freshFor), [null, 'cuenta-2', 'cuenta-9', 'cuenta-2']);
+  // La pestaña ha pasado a otra conversación mientras se preguntaba (/clear, una copia): lo elegido era
+  // para la anterior y no se le aplica.
+  tabs = make();
+  const asked = conv(tabs);
+  tabs[0].sessionId = 'otra';
+  tabs[1].sessionId = 'otra-2';
+  assert.equal(settle(tabs, { ask: ['t1'], free: ['t2'] }, 'new', 'cuenta-2', asked), false);
+  assert.equal(tabs[0].fresh, undefined);
+  assert.deepEqual(tabs[1].fresh, { session: 'c2', profile: 'cuenta-2' });
 });

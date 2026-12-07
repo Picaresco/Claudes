@@ -489,3 +489,25 @@ test('en main.js: los ayudantes preguntan con la cuenta que se les dice, y un ar
   // Y si aun así ya no está al lanzar, no arranca con otra.
   assert.match(main, /if \(profiles && !profiles\.has\(profile\)\) return \{ ok: false, error:/);
 });
+
+// Para saber si Claude Code dejará seguir una conversación con una cuenta (sessions.owner) hace falta el
+// identificador de la cuenta de cada perfil: está en su .claude.json, junto al correo y el plan.
+test('el identificador de la cuenta de cada perfil sale de lo que guarda Claude Code; sin sesión o sin perfil, nada', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.refresh();
+  await s.profiles.add();
+  const put = (dir, account) => {
+    const file = path.join(dir, '.claude.json');
+    const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...json, oauthAccount: { ...(json.oauthAccount || {}), ...(account ? { accountUuid: account } : {}) } }));
+  };
+  assert.equal(s.profiles.accountOf('principal'), null); // aún no lo dice
+  put(s.principal, 'aaaa-1111');
+  put(path.join(s.root, 'cuenta-2'), 'bbbb-2222');
+  assert.equal(s.profiles.accountOf('principal'), 'aaaa-1111');
+  assert.equal(s.profiles.accountOf('cuenta-2'), 'bbbb-2222');
+  assert.equal(s.profiles.accountOf('cuenta-9'), null);
+  assert.equal(s.profiles.accountOf(undefined), null);
+  // Solo el identificador: nada de lo que se copia ni se enseña lleva claves.
+  assert.doesNotMatch(JSON.stringify(s.profiles.list()), /aaaa-1111|bbbb-2222/);
+});

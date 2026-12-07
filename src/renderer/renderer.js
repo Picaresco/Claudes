@@ -59,8 +59,7 @@ function restore(saved) {
       color: validColor(raw.color),
       shell: validShell(raw.shell),
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
-      // De qué cuenta es esa conversación y con cuál le toca empezar otra (ui/account-switch.js).
-      owner: savedMark(raw.owner),
+      // Con qué cuenta le toca empezar otra conversación en vez de retomar esa (ui/account-switch.js).
       fresh: savedMark(raw.fresh),
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraOpen: Boolean(raw.extraOpen),
@@ -85,7 +84,6 @@ function restore(saved) {
       color: validColor(raw.color),
       shell: validShell(raw.shell),
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
-      owner: savedMark(raw.owner),
       fresh: savedMark(raw.fresh),
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraHeight: Number(raw.extraHeight) || 0,

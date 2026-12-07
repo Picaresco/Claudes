@@ -183,7 +183,6 @@ export async function startClaude(view) {
     return;
   }
   view.resumed = Boolean(res.resumed);
-  view.profile = res.profile || null; // la cuenta con la que trabaja esta sesión
   // Al retomar una conversación de otra cuenta, Claude Code lo pregunta en la terminal: se mira.
   if (res.resumed) promptWatch.start(tab.id);
   view.codex = Boolean(res.codex); // arrancó con la herramienta de imágenes de Codex
