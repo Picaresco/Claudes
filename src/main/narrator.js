@@ -125,8 +125,10 @@ function parseLines(stdout) {
 // ── El narrador ──────────────────────────────────────────────────
 
 // tabs: lo que se sabe de cada pestaña (su carpeta) · send(canal, …): a la interfaz ·
-// findClaude(), env(), workDir(): cómo lanzar Haiku (haiku.js) · open: si el panel está abierto ·
-// run(cmd, entrada): sustituye al lanzamiento real (pruebas) · gather, gap: esperas (ms).
+// findClaude(), env(cuenta), workDir(): cómo lanzar Haiku (haiku.js), con la cuenta con la que se
+// hizo lo que se cuenta (tabs.get(id).profile al recogerlo) · open: si el panel está abierto ·
+// run(cmd, entrada, cuenta): sustituye al lanzamiento real (pruebas) ·
+// gather, gap: esperas (ms).
 // La pasada final de SuperPowers en una frase (lo que se ve al pasar el ratón por la tarjeta).
 function passText(pass) {
   const tests = { ok: 'pruebas pasadas', failing: 'pruebas que fallan', pending: 'cambios sin probar', none: 'sin pruebas que pasar', unknown: 'pruebas sin saber' }[pass.tests] || 'pruebas sin saber';
@@ -154,6 +156,9 @@ function createNarrator({
   let epoch = 0; // cambia al cerrar el panel: lo que contestara Haiku después ya no vale
 
   const haikuOn = () => isOn && now() >= pausedUntil;
+  // La cuenta con la que trabaja ahora la sesión de esa pestaña. Se apunta en cada paso al recogerlo:
+  // cuando por fin se le pregunta a Haiku, la pestaña puede haberse reiniciado con otra.
+  const accountOf = (tabId) => (tabs.get(tabId) || {}).profile || null;
   const state = (tabId) => {
     if (!states.has(tabId)) {
       states.set(tabId, {
@@ -236,7 +241,7 @@ function createNarrator({
   // `late`: un texto de Claude que llega cuando lo que le sigue ya se ha contado: solo le
   // sirve a Haiku de contexto, sin línea propia.
   function addStep(tabId, st, d, { before = null } = {}) {
-    const step = { ...d, id: ++st.seq, at: now(), turn: st.turn };
+    const step = { ...d, id: ++st.seq, at: now(), turn: st.turn, account: accountOf(tabId) };
     const narrate = haikuOn();
     if (step.toolUseId) { st.seenTools.add(step.toolUseId); if (st.seenTools.size > 500) st.seenTools.delete(st.seenTools.values().next().value); }
     if (step.late && !narrate) return step;
@@ -366,9 +371,9 @@ function createNarrator({
     if (!haikuOn()) { settle(st); changed(tabId); return; }
     if (asking >= MAX_ASKS) { st.timer = setTimeout(() => { ask(tabId).catch(() => {}); }, 700); return; }
     const tab = tabs.get(tabId) || {};
-    // Una pregunta, una tarea: los pasos de la anterior no se mezclan con los de la siguiente.
-    const turn = st.pending[0].turn;
-    let cut = st.pending.findIndex((s) => s.turn !== turn);
+    // Una pregunta, una tarea (y una cuenta): los pasos de la anterior no se mezclan con los de la siguiente.
+    const { turn, account } = st.pending[0];
+    let cut = st.pending.findIndex((s) => s.turn !== turn || s.account !== account);
     if (cut < 0) cut = st.pending.length;
     const batch = st.pending.splice(0, cut);
     st.firstAt = st.pending.length ? st.pending[0].at : 0;
@@ -389,7 +394,7 @@ function createNarrator({
       if (exe) {
         // Lo que parezca una clave, tapado (aunque ya lo tenga la conversación de Claude).
         const question = maskSecrets(buildPrompt({ request: ctx.request, recent: ctx.recent, steps: batch, final }));
-        const { code, stdout } = await exec(command(exe, ARGS), question);
+        const { code, stdout } = await exec(command(exe, ARGS), question, account); // con la cuenta de esos pasos
         lines = code === 0 ? parseLines(stdout) : null;
         if (lines) lines = fresh(lines, ctx.recent, batch.filter((s) => !s.late).length);
       }
@@ -658,6 +663,7 @@ function createNarrator({
   function addPass(tabId, st, pass) {
     const entry = {
       id: `s${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'pass', src: 'pass', pending: false, steps: [], items: [], turn: st.turn,
+      account: accountOf(tabId), // la cuenta de esa tarea, para contrastar lo que dice
       // claims: Haiku contrastará lo que dice con lo visto al cerrarse la tarea (con la actividad activada).
       pass: { ...pass, codex: pass.codex ? 'running' : 'off', claims: haikuOn() ? 'waiting' : 'off', claimItems: [] },
     };
@@ -696,7 +702,7 @@ function createNarrator({
     };
     asking += 1;
     st.asking = true;
-    deepClaims({ last: String(last || ''), facts, exe: findClaude(), ask: exec }).then((result) => {
+    deepClaims({ last: String(last || ''), facts, exe: findClaude(), ask: (cmd, input) => exec(cmd, input, entry.account) }).then((result) => {
       asking -= 1;
       st.asking = false;
       if (states.get(tabId) !== st) return; // la pestaña se ha cerrado

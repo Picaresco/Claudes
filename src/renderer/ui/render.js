@@ -3,7 +3,8 @@ import { renderActivity } from './activity.js';
 import { arrange } from './arrange.js';
 import { renderPowerButton, BOLT } from './superpowers.js';
 import { codexInfo } from './codex.js';
-import { AT_WORK, colorHex, SIDES, SVG, STATUS, EFFORT_LEVELS } from './constants.js';
+import { statusOf } from './account-switch.js';
+import { AT_WORK, colorHex, SIDES, SVG, EFFORT_LEVELS } from './constants.js';
 import { paintContextButton, paintContextTab } from './context.js';
 import { api, $, el } from './dom.js';
 import { limitsSnap, tokensBreakdown, renderPlanLimits, setPieces } from './limits.js';
@@ -40,7 +41,7 @@ function partsOf(id) {
 
 function paintTab(tab, shown) {
   const view = views.get(tab.id);
-  const st = STATUS[view ? view.status : 'asleep'];
+  const st = statusOf(view);
   const parts = partsOf(tab.id);
   const { node, shape, main, bar, fill } = parts;
   if (main.parentNode !== node) node.replaceChildren(shape, main, bar); // nueva, o recién renombrada
@@ -161,7 +162,7 @@ export function renderHeads() {
     const view = S.split ? views.get(S.split[side]) : null;
     pane.el.classList.toggle('focused', Boolean(S.split) && S.focusSide === side);
     if (!view) { pane.head.replaceChildren(); continue; }
-    const st = STATUS[view.status];
+    const st = statusOf(view);
     const status = el('span', 'ph-status');
     if (st.tone) status.dataset.tone = st.tone;
     status.innerHTML = SVG[st.icon];

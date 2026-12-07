@@ -6,6 +6,7 @@ import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
 import { wireAccounts } from './ui/accounts.js';
+import { savedMark } from './ui/account-switch.js';
 import { wireInstructions } from './ui/instructions.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
@@ -58,6 +59,9 @@ function restore(saved) {
       color: validColor(raw.color),
       shell: validShell(raw.shell),
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
+      // De qué cuenta es esa conversación y con cuál le toca empezar otra (ui/account-switch.js).
+      owner: savedMark(raw.owner),
+      fresh: savedMark(raw.fresh),
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraOpen: Boolean(raw.extraOpen),
       extraHeight: Number(raw.extraHeight) || 0,
@@ -81,6 +85,8 @@ function restore(saved) {
       color: validColor(raw.color),
       shell: validShell(raw.shell),
       sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : null,
+      owner: savedMark(raw.owner),
+      fresh: savedMark(raw.fresh),
       zoom: clamp(Number(raw.zoom) || 1, 0.6, 2.4),
       extraHeight: Number(raw.extraHeight) || 0,
     });

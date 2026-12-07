@@ -122,17 +122,20 @@ function tryPrompt(card, folder) {
   ].join('\n');
 }
 
-// findClaude(), env(), workDir(): para lanzar Sonnet aparte (como el Workflow) · material(folder):
+// findClaude(), env(cuenta), workDir(): para lanzar Sonnet aparte (como el Workflow), con la cuenta de
+// la pestaña que acaba de terminar · material(folder):
 // el resumen del proyecto (workflow-digest.js) · codexCheck(folder, idea, text, tabId): { agrees, why }
 // o null si Codex no puede · capture(tabId, idea, folder): la captura de «ahora» o null ·
-// record(entry): al «Log» · ask(prompt): solo para las pruebas.
+// record(entry): al «Log» · ask(prompt, cuenta): solo para las pruebas.
 function createIdeas({
   store, tabs, send, log = () => {}, findClaude, env = () => process.env, workDir, material,
   codexCheck = async () => null, capture = async () => null, record = () => {}, ask = null, now = () => Date.now(),
 }) {
   const all = store.get('ideas', {}) || {};
   const running = new Set();
-  const requests = new Map(); // proyecto → lo último pedido (en memoria)
+  // proyecto → lo último pedido (en memoria), cada cosa con la cuenta con la que se pidió: lo pedido
+  // con una no se le pasa al modelo con otra.
+  const requests = new Map();
   const save = () => store.set('ideas', all);
   const project = (folder) => {
     const key = keyOf(folder);
@@ -140,12 +143,12 @@ function createIdeas({
     return all[key];
   };
   const runner = createRunner({ env, workDir, timeout: TIMEOUT });
-  const run = ask || (async (text) => {
+  const run = ask || (async (text, account) => {
     const exe = findClaude();
     if (!exe) return { error: 'no se encuentra claude' };
     const args = ['-p', '--model', 'sonnet', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
       '--disable-slash-commands', '--setting-sources', '', '--system-prompt', SYSTEM, '--output-format', 'json'];
-    const { code, stdout } = await runner.run(command(exe, args), text);
+    const { code, stdout } = await runner.run(command(exe, args), text, account);
     const out = code === 0 ? resultText(stdout) : null;
     return out ? { text: out } : { error: code === null ? 'no ha terminado a tiempo' : 'no ha contestado' };
   });
@@ -156,11 +159,12 @@ function createIdeas({
     if (!tab || !tab.folder || !tab.superpowers) return false;
     const key = keyOf(tab.folder);
     const p = project(tab.folder);
-    if (request) requests.set(key, [...(requests.get(key) || []), maskSecrets(clip(request, 400))].slice(-5));
+    const account = tab.profile || null;
+    if (request) requests.set(key, [...(requests.get(key) || []), { text: maskSecrets(clip(request, 400)), account }].slice(-5));
     p.count += 1;
     save();
     const due = p.count >= EVERY && now() - (p.lastAt || 0) >= GAP && !p.card && claim(key, p);
-    if (due) setImmediate(() => { think(tabId, tab.folder, key, p).catch((err) => log(`Ideas: ${err.message}`)); });
+    if (due) setImmediate(() => { think(tabId, tab.folder, key, p, account).catch((err) => log(`Ideas: ${err.message}`)); });
     return due;
   }
 
@@ -182,19 +186,19 @@ function createIdeas({
     const key = keyOf(tab.folder);
     const p = project(tab.folder);
     if (!claim(key, p)) return null;
-    return think(tabId, tab.folder, key, p);
+    return think(tabId, tab.folder, key, p, tab.profile || null);
   }
 
-  async function think(tabId, folder, key, p) {
+  async function think(tabId, folder, key, p, account = null) {
     try {
       const shown = await material(folder);
       record({ tabId, kind: 'idea', target: folder, detail: `Sonnet · ideas para el proyecto · ${shown.used.length} archivos${shown.masked ? ` · ${shown.masked} valores con pinta de clave tapados` : ''}`, dest: 'Anthropic', external: true, size: shown.size });
       const text = prompt({
-        name: path.basename(folder), text: shown.text, requests: requests.get(key) || [],
+        name: path.basename(folder), text: shown.text, requests: (requests.get(key) || []).filter((r) => r.account === account).map((r) => r.text),
         rejected: p.rejected.map((r) => r.title), tried: p.tried.map((r) => r.title),
       });
       const started = now();
-      const answer = await run(text);
+      const answer = await run(text, account);
       const idea = answer.text ? parseIdea(answer.text) : null;
       const seconds = Math.round((now() - started) / 1000);
       if (!idea) { log(`Ideas: ${answer.error ? `Sonnet ${answer.error}` : 'ninguna idea que merezca la pena'} para ${folder} (${seconds} s)`); return null; }

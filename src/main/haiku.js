@@ -64,16 +64,20 @@ function killTree(child) {
   try { child.kill(); } catch { /* ya ha terminado */ }
 }
 
-// env(): entorno sin las marcas de la sesión · workDir(): carpeta vacía donde se lanza ·
-// timeout: ms hasta cortarlo. run(cmd, input) → { code, stdout } (code null si se cortó o no arrancó).
+// env(who): entorno sin las marcas de la sesión (who: con qué cuenta se pregunta, si se dice: lo de
+// una pestaña va con la suya). Si no da ninguno (esa cuenta ya no está), no se lanza nada ·
+// workDir(): carpeta vacía donde se lanza ·
+// timeout: ms hasta cortarlo. run(cmd, input, who) → { code, stdout } (code null si se cortó o no arrancó).
 function createRunner({ env = () => process.env, workDir, timeout }) {
   const running = new Set();
-  const run = ({ file, args, verbatim }, input) => new Promise((resolve) => {
+  const run = ({ file, args, verbatim }, input, who) => new Promise((resolve) => {
     let child;
     try {
+      const own = env(who);
+      if (!own) { resolve({ code: null, stdout: '' }); return; }
       const cwd = workDir();
       fs.mkdirSync(cwd, { recursive: true });
-      child = spawn(file, args, { cwd, env: env(), windowsHide: true, windowsVerbatimArguments: verbatim });
+      child = spawn(file, args, { cwd, env: own, windowsHide: true, windowsVerbatimArguments: verbatim });
     } catch { resolve({ code: null, stdout: '' }); return; }
     running.add(child);
     let stdout = '';

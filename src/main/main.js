@@ -87,7 +87,6 @@ let stopCards = () => {}; // corta lo que esté preparando las fichas del contex
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
 let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profiles.js)
-const profileEnv = () => (profiles ? profiles.envFor() : {});
 let models = null; // los modelos que ofrecen ahora Claude Code y Codex (models.js)
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
@@ -167,6 +166,10 @@ const autoBackground = createAutoBackground({
 // Las preguntas a Haiku («Optimiza» y el panel «Actividad») van siempre con la cuenta de
 // Claude del usuario (su plan), nunca con una clave de API ni a través de Bedrock o Vertex,
 // que se cobran aparte: sin la cuenta, no se pregunta y la app sigue sin Haiku.
+// profile: la cuenta con la que se hizo aquello por lo que se pregunta («Actividad» e «Ideas» lo
+// apuntan al recogerlo: una sesión que trabaja al cambiar de cuenta sigue con la anterior hasta
+// terminar, y lo suyo no sale por la nueva). Sin decirla, la que está en uso. Si esa cuenta ya no
+// está, null: no se pregunta.
 // ¿Conoce Claude Code el hook Interrupt? Se mira al abrir la app y otra vez si cambia el ejecutable
 // (otra ruta, fecha o tamaño) o pasa una hora: una vuelta atrás a una versión anterior a la 2.1.335
 // bloquearía el arranque de las pestañas con un evento que no conoce. Se lanza desde la carpeta de la
@@ -188,9 +191,11 @@ function checkClaudeVersion() {
   return promise;
 }
 
-const haikuEnv = () => {
+const haikuEnv = (profile) => {
+  const own = profiles ? profiles.envOf(profile) : {};
+  if (!own) return null;
   // Como en claudeCommand: si Claude es un .cmd, no buscar «node» en la carpeta de trabajo.
-  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1', ...profileEnv() });
+  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1', ...own });
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[name];
   return env;
 };
@@ -258,7 +263,18 @@ function restartToUpdate() {
 // ¿Está guardando su estado para cerrarse? (lo dice la interfaz: ui/status.js)
 const isClosing = (tabId) => Boolean((tabs.get(tabId) || {}).closing);
 
+// La cuenta con la que está arrancando cada pestaña: mientras arranca (espera al contexto, a la
+// versión de Claude Code…) aún no hay proceso, y su cuenta no se puede quitar (profiles.inUse).
+const startingWith = new Map();
 async function createPty(o) {
+  try {
+    return await launchPty(o);
+  } finally {
+    startingWith.delete(o && o.id);
+  }
+}
+
+async function launchPty(o) {
   if (!o || typeof o.id !== 'string' || typeof o.cwd !== 'string') return { ok: false, error: 'Petición no válida.' };
   if (!(await isFolder(o.cwd))) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
 
@@ -283,7 +299,10 @@ async function createPty(o) {
     appLog(`sesión ${tabLabel(o.id)}: no se encuentra claude en el equipo`);
     return { ok: false, error: 'No encuentro Claude Code en este equipo (el comando «claude» no está instalado o no está en el PATH).' };
   }
-  const chosen = sessions.plan({ cwd: o.cwd, sessionId: o.sessionId, mode: o.mode, exclude: o.exclude });
+  // La cuenta con la que arranca (y con la que se queda, aunque se cambie mientras arranca).
+  const profile = profiles ? profiles.active() : 'principal';
+  startingWith.set(o.id, profile);
+  const chosen = sessions.plan({ cwd: o.cwd, sessionId: o.sessionId, mode: o.mode, exclude: o.exclude, fresh: o.fresh, profile });
   // Plan del panel «Actividad» (plan.js): la lista de tareas de Claude Code, que viene apagada
   // con los modelos nuevos. Si el usuario la ha apagado él mismo, se respeta y no se le pide.
   const ownTodo = process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS;
@@ -364,21 +383,24 @@ async function createPty(o) {
     args.push('--debug-file', logFile);
     tab.log = logFile;
   }
-  appLog(`sesión ${tabLabel(o.id)} arranca: ${chosen.resumed ? 'retoma' : 'conversación nueva'} ${chosen.sessionId} en ${o.cwd}`
+  appLog(`sesión ${tabLabel(o.id)} arranca: ${chosen.resumed ? 'retoma' : chosen.fresh ? 'conversación nueva (por el cambio de cuenta)' : 'conversación nueva'} ${chosen.sessionId} en ${o.cwd}`
     + `${withMcp ? ` · con Codex (segunda opinión${withCodex ? ' e imágenes' : ''})` : ''}${ctx.text ? ` · con contexto (${ctx.allow.length} permisos de lectura)` : ''}`
     + `${planOn ? ' · con lista de tareas' : ''} · autocompactar ${ownCompact ? 'con la variable del usuario' : compact === null ? 'automático (lo decide Claude Code)' : `al ${compact} %`}`
     + `${o.model || effort ? ` · modelo ${o.model || 'predeterminado'}${effort ? `, esfuerzo ${effort}` : ''}` : ''}`
     + `${powers ? ' · con SuperPowers' : ''}`
     + `${plugins.length ? ` · plugins: ${plugins.map((p) => p.name).join(', ')}` : ''}`
     + `${logFile ? ` · registro ${path.basename(logFile)}` : ''} · ${path.basename(exe)}`);
-  tab.profile = profiles ? profiles.active() : 'principal';
-  const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...profileEnv() }));
+  // Nunca con otra cuenta que la decidida: si ya no está (su carpeta se borró), no arranca.
+  if (profiles && !profiles.has(profile)) return { ok: false, error: 'La cuenta de Claude con la que iba a arrancar ya no está. Pulsa Intro para arrancar con la que está en uso.' };
+  tab.profile = profile;
+  const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...(profiles ? profiles.envFor(profile) : {}) }));
   autoBackground.forget(o.id);
   ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
-  // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
-  return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
+  // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo;
+  // profile: la cuenta con la que trabaja (la interfaz apunta de quién es cada conversación).
+  return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, profile, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
 }
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
@@ -607,7 +629,7 @@ if (!app.requestSingleInstanceLock()) {
     narrator = createNarrator({
       tabs, send, log: appLog,
       findClaude: sessions.findClaude,
-      env: haikuEnv,
+      env: haikuEnv, // con la cuenta que el narrador apuntó en cada paso
       workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'),
       enabled: store.get('activityEnabled', true) !== false,
     });
@@ -799,7 +821,7 @@ if (!app.requestSingleInstanceLock()) {
     profiles.accountInfo = accountInfo;
     // ¿Sigue abierta alguna sesión que arrancó con ese perfil? (también una pestaña que se está
     // cerrando, o una que no ha salido al pararla): mientras tanto, su carpeta no se borra.
-    profiles.inUse = (id) => [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId));
+    profiles.inUse = (id) => [...startingWith.values()].includes(id) || [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId));
     systemUsage = new SystemUsage({ send });
     hookServer.onStatus = (tabId, data) => {
       const tab = tabs.get(tabId);

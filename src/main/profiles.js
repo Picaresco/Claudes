@@ -7,7 +7,9 @@
 // El inicio de sesión lo hace Claude Code (`claude auth login`) en la página de Anthropic, y de cada
 // perfil solo se sabe lo que dice `claude auth status` (correo, plan).
 //
-// Al cambiar de cuenta, el contexto sigue igual:
+// Una conversación empezada con una cuenta no se sigue con otra (Claude Code lo pregunta al
+// retomarla): al cambiar, la interfaz pregunta si empezar conversaciones nuevas o seguir con una copia
+// (ui/account-switch.js). Lo demás del contexto sigue igual al cambiar de cuenta:
 //   - comparten (uniones a las carpetas del perfil principal) las conversaciones, los planes, las
 //     tareas, el historial de cambios, las habilidades, los plugins y lo que usan las sesiones para
 //     hablar entre ellas (SHARED);
@@ -130,6 +132,13 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const dir = dirOf(id);
     return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
   }
+
+  // ¿Sigue estando esa cuenta?
+  const has = (id) => id === PRINCIPAL || Boolean(typeof id === 'string' && find(id));
+  // El de la cuenta con la que trabajaba una pestaña (lo que se pregunta por ella va con esa cuenta
+  // aunque esté en uso otra). Sin decir cuál, la que está en uso. Si esa cuenta ya se quitó, null: no
+  // se pregunta (envFor de una que no está daría el entorno de la principal).
+  const envOf = (id) => (id === undefined || id === null ? envFor(activeId) : has(id) ? envFor(id) : null);
 
   // Deja la carpeta de un perfil lista: uniones a lo compartido y copia de ajustes y configuración.
   function prepare(dir) {
@@ -443,7 +452,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     }
   }
 
-  return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, active: () => activeId, PRINCIPAL };
+  return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, envOf, has, active: () => activeId, PRINCIPAL };
 }
 
 module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };

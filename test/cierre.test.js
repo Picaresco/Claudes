@@ -252,3 +252,93 @@ test('si al final no se cierra, se olvida el reinicio pendiente y se puede volve
   wm.closeNow();
   assert.equal(state.closed, 1);
 });
+
+// ── La salida ordenada: la marca el proceso principal (src/main/ptys.js) ──
+// Claude Code solo sale con dos Ctrl+C seguidos. Medido el 2026-12-07 con la 2.1.337: con uno cada
+// 0,6 s sale; con uno cada 0,9 s o cada 1,1 s, nunca. Antes las pulsaciones las marcaba un temporizador
+// de la ventana, y con la ventana tapada o minimizada Chromium los frena a uno por segundo: Claude
+// Code no salía y la app acababa cerrándolo a la fuerza.
+const { createPtys, EXIT } = require('../src/main/ptys');
+
+// Un Claude Code de mentira: sale si recibe dos Ctrl+C con menos de `window` ms entre ellos; las
+// `eats` primeras pulsaciones no cuentan (la que llega justo al acabar el turno).
+function fakeClaude({ window = 80, eats = 0, leaves = true } = {}) {
+  const state = { presses: [], other: [], exited: false };
+  const pty = {
+    spawn() {
+      let last = -Infinity;
+      let eaten = 0;
+      const proc = { pid: 4321, onData() {}, onExit(fn) { proc.exit = fn; }, resize() {}, kill() {},
+        write(data) {
+          if (data !== '\x03') { state.other.push(data); return; }
+          const now = Date.now();
+          state.presses.push(now);
+          if (eaten < eats) { eaten += 1; return; }
+          if (leaves && now - last < window && !state.exited) { state.exited = true; setTimeout(() => proc.exit({ exitCode: 0 }), 15); }
+          last = now;
+        } };
+      return proc;
+    },
+  };
+  return { state, pty };
+}
+const quietPtys = { send: () => {}, log: () => {}, label: (id) => id };
+const size = { cols: 80, rows: 24, cwd: 'C:\\x', env: {} };
+
+test('la salida ordenada pulsa Ctrl+C seguido hasta que Claude Code sale, y no más', async () => {
+  const claude = fakeClaude();
+  const ptys = createPtys({ pty: claude.pty, ...quietPtys, exit: { gap: 30, presses: 6, wait: 300 } });
+  ptys.spawn('t1', 'claude', [], size);
+  assert.equal(await ptys.leave('t1'), true);
+  assert.equal(claude.state.presses.length, 2); // la que avisa y la que cierra
+  assert.ok(claude.state.presses[1] - claude.state.presses[0] < 80);
+  assert.equal(ptys.has('t1'), false);
+  await new Promise((resolve) => { setTimeout(resolve, 120); });
+  assert.equal(claude.state.presses.length, 2); // después de salir no se pulsa nada más
+  assert.deepEqual(claude.state.other, []);
+});
+
+test('si la primera pulsación no cuenta (llega al acabar el turno), sale con la siguiente pareja', async () => {
+  const claude = fakeClaude({ eats: 1 });
+  const ptys = createPtys({ pty: claude.pty, ...quietPtys, exit: { gap: 30, presses: 6, wait: 300 } });
+  ptys.spawn('t1', 'claude', [], size);
+  assert.equal(await ptys.leave('t1'), true);
+  assert.equal(claude.state.presses.length, 3);
+});
+
+test('si Claude Code no hace caso, se deja de pulsar y se dice que no ha salido; sin proceso, no hay nada que esperar', async () => {
+  const claude = fakeClaude({ leaves: false });
+  const ptys = createPtys({ pty: claude.pty, ...quietPtys, exit: { gap: 20, presses: 4, wait: 60 } });
+  ptys.spawn('t1', 'claude', [], size);
+  const t0 = Date.now();
+  assert.equal(await ptys.leave('t1'), false);
+  assert.equal(claude.state.presses.length, 4);
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(ptys.has('t1'), true); // sigue ahí: quien llama lo termina después
+  assert.equal(await ptys.leave('no-existe'), true);
+  assert.equal(await ptys.leave(7), true);
+});
+
+test('con las pulsaciones demasiado separadas no saldría nunca: el ritmo de verdad va holgado', async () => {
+  // Lo que pasaba con la ventana minimizada: una pulsación por segundo contra una ventana de 0,8 s.
+  const slow = fakeClaude({ window: 40 });
+  const tooSlow = createPtys({ pty: slow.pty, ...quietPtys, exit: { gap: 60, presses: 4, wait: 60 } });
+  tooSlow.spawn('t1', 'claude', [], size);
+  assert.equal(await tooSlow.leave('t1'), false);
+  // El de verdad: bien por debajo de los 0,6 s con los que se midió que sale, y pulsando lo mismo que antes (unos 2,4 s).
+  assert.ok(EXIT.gap <= 450, `pulsaciones cada ${EXIT.gap} ms`);
+  assert.ok(EXIT.gap >= 150); // sin ametrallar
+  assert.ok(EXIT.gap * EXIT.presses >= 2000 && EXIT.gap * EXIT.presses <= 3000);
+  assert.ok(EXIT.wait >= 4000); // Claude Code tarda unos 3 s en cerrarse
+});
+
+test('la ventana ya no marca el ritmo de las pulsaciones: se lo pide al proceso principal', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  const status = read('src/renderer/ui/status.js');
+  const exit = status.slice(status.indexOf('export async function gracefulExit'));
+  assert.ok(exit.length > 50);
+  assert.match(exit, /api\.ptyLeave\(/);
+  assert.doesNotMatch(exit, /\\x03|sleep\(|setTimeout/); // ni Ctrl+C ni esperas propias
+  assert.match(read('src/preload/preload.js'), /ptyLeave: \(id\) => ipcRenderer\.invoke\('pty:leave'/);
+  assert.match(read('src/main/ipc.js'), /ipcMain\.handle\('pty:leave'/);
+});

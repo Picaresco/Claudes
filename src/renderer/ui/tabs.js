@@ -4,7 +4,7 @@ import { saveAll } from './closing.js';
 import { AT_WORK, MAX_RECENTS, MAX_TABS } from './constants.js';
 import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
-import { codexWait } from './session-events.js';
+import { codexWait, promptWatch } from './session-events.js';
 import { forgetBackground, bgTasks, backgroundLost } from './background.js';
 import { createView, restartSession } from './sessions.js';
 import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru, folders } from './state.js';
@@ -66,6 +66,8 @@ export function addTab(fields, mode) {
     color: fields.color || '',
     shell: fields.shell || 'powershell',
     sessionId: fields.sessionId || null,
+    owner: fields.owner || null, // de qué cuenta es esa conversación (account-switch.js)
+    fresh: fields.fresh || null, // y con cuál le toca empezar otra
     zoom: fields.zoom || 1,
     extraOpen: false,
     extraHeight: fields.extraHeight || 0,
@@ -81,7 +83,7 @@ export function addTab(fields, mode) {
 function addRecent(tab) {
   const same = (r) => r.cwd.toLowerCase() === tab.cwd.toLowerCase() && r.name === tab.name;
   S.recents = [
-    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, zoom: tab.zoom, extraHeight: tab.extraHeight },
+    { name: tab.name, cwd: tab.cwd, color: tab.color, shell: tab.shell, sessionId: tab.sessionId, owner: tab.owner || null, fresh: tab.fresh || null, zoom: tab.zoom, extraHeight: tab.extraHeight },
     ...S.recents.filter((r) => !same(r)),
   ].slice(0, MAX_RECENTS);
 }
@@ -163,6 +165,7 @@ function removeTab(id) {
   if (!tab || !view) return;
 
   views.delete(id);
+  promptWatch.stop(id);
   forgetActivity(id);
   codexWait.forget(id);
   forgetBackground(id);

@@ -51,9 +51,12 @@ function latestSession(cwd, inUse) {
 //   'resume'   → la conversación propia de la pestaña; si ya no existe, una nueva.
 //   'continue' → la más reciente de la carpeta que no esté abierta en otra pestaña.
 //   'new'      → una conversación nueva.
-function plan({ cwd, sessionId, mode, exclude }) {
+// fresh, profile: al cambiar a la cuenta `fresh` se eligió «Empezar conversaciones nuevas» para esta
+// pestaña (ui/account-switch.js); si es la que está en uso (profile), no se retoma: empieza otra.
+function plan({ cwd, sessionId, mode, exclude, fresh = null, profile = null }) {
   const inUse = new Set(exclude || []);
-  if (mode === 'resume' && sessionId && !inUse.has(sessionId) && transcriptExists(cwd, sessionId)) {
+  const anew = mode === 'resume' && Boolean(fresh) && fresh === profile;
+  if (mode === 'resume' && !anew && sessionId && !inUse.has(sessionId) && transcriptExists(cwd, sessionId)) {
     return { args: ['--resume', sessionId], sessionId, resumed: true };
   }
   if (mode === 'continue') {
@@ -61,7 +64,7 @@ function plan({ cwd, sessionId, mode, exclude }) {
     if (latest) return { args: ['--resume', latest], sessionId: latest, resumed: true };
   }
   const id = crypto.randomUUID();
-  return { args: ['--session-id', id], sessionId: id, resumed: false };
+  return { args: ['--session-id', id], sessionId: id, resumed: false, ...(anew ? { fresh: true } : {}) };
 }
 
 module.exports = { findClaude, plan };

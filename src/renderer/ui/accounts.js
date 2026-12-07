@@ -4,12 +4,15 @@
 // usa brilla con «En uso»; pulsar otra la pone en uso ahí mismo (con animación) y la lista se cierra
 // sola al poco. Cada cuenta es un perfil de Claude Code (src/main/profiles.js); añadir una (o volver a
 // entrar en una con la sesión cerrada) abre el asistente (ui/account-wizard.js). Al cambiar, las sesiones paradas se
-// reinician con la otra cuenta y siguen su conversación; las que trabajan (o esperan una respuesta
-// tuya) cambian al terminar.
+// reinician con la otra cuenta; las que trabajan (o esperan una respuesta tuya) cambian al terminar.
+// Claude Code no deja seguir con una cuenta una conversación empezada con otra: si hay alguna abierta,
+// antes de cambiar se pregunta una vez si empezar conversaciones nuevas o seguir con una copia
+// (ui/account-switch.js).
+import { adopt, crossed, decide, switchQuestion } from './account-switch.js';
 import { $, api, el } from './dom.js';
 import { isBusy } from './model.js';
 import { restartSession } from './sessions.js';
-import { views, toast } from './state.js';
+import { S, views, save, toast } from './state.js';
 import { whenText, renderPlanLimits } from './limits.js';
 import { avatarColor, initialOf, planName, usageOf } from './account-look.js';
 import { focusTerminal } from './views.js';
@@ -19,7 +22,7 @@ const RING = 138.23; // la vuelta entera del anillo: 2πr, con r = 22
 const PLUS = '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 1.5v11M1.5 7h11"/></svg>';
 const CROSS = '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
 const CHECK = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.5l2.5 2.5L10 3.5"/></svg>';
-const SHARED = 'Cada cuenta tiene su límite semanal. Al cambiar, las sesiones paradas se reinician con la otra cuenta y siguen la misma conversación; las que trabajan cambian al terminar. Las conversaciones, las habilidades, los plugins, los ajustes y los servidores MCP son los mismos con todas.';
+const SHARED = 'Cada cuenta tiene su límite semanal. Al cambiar, las sesiones paradas se reinician con la otra cuenta; las que trabajan cambian al terminar. Una conversación empezada con una cuenta no se sigue con otra: ClaudHome te pregunta si empezar una nueva o seguir con una copia. Las conversaciones guardadas, las habilidades, los plugins, los ajustes y los servidores MCP son los mismos con todas.';
 
 const ringColor = (pct) => (pct >= 90 ? 'var(--alert)' : pct >= 70 ? 'var(--warn)' : 'var(--claude)');
 
@@ -159,7 +162,8 @@ let timer = null;
 function drain() {
   for (const view of [...pending]) {
     if (!views.has(view.tab.id) || !view.started) { pending.delete(view); continue; }
-    if (!isBusy(view)) { pending.delete(view); restartSession(view); } // también espera si te necesita
+    // También espera si te necesita; parada en el aviso de la cuenta de Claude Code, no: no hace nada.
+    if (view.accountPrompt || !isBusy(view)) { pending.delete(view); restartSession(view); }
   }
   if (!pending.size && timer) { clearInterval(timer); timer = null; }
 }
@@ -181,18 +185,45 @@ function markActive(id) {
   }
 }
 
-// Pone en uso una cuenta: las sesiones paradas se reinician con ella y siguen su conversación; las que
-// trabajan, al terminar. → { ok, note, accounts }
-async function activate(acc) {
+// Pone en uso una cuenta: las sesiones paradas se reinician con ella; las que trabajan, al terminar.
+// Si alguna pestaña tiene una conversación de otra cuenta, antes se pregunta qué hacer con ellas
+// (account-switch.js); «Cancelar» no cambia nada. same: se pasa a la otra tarjeta de la misma cuenta
+// (una repetida que se quita): sus conversaciones valen. → { ok, note, accounts, cancelled }
+async function activate(acc, { same = false } = {}) {
+  const who = acc.email || 'la cuenta principal';
+  const from = same ? ((await api.profilesList()).find((a) => a.active) || {}).id : null;
+  const list = same ? [] : crossed(S.tabs, views, acc.id);
+  let choice = null;
+  if (list.length) {
+    const { answers, ...question } = switchQuestion(list.map((tab) => tab.name), who);
+    choice = answers[await api.choose(question)] || 'cancel';
+    if (choice === 'cancel') return { ok: false, cancelled: true, note: 'No se ha cambiado de cuenta.' };
+  }
   const result = await api.profilesUse(acc.id);
   if (!result.ok) return { ok: false, note: result.reason || 'No se ha podido cambiar de cuenta.', accounts: result.accounts };
+  if (from && from !== acc.id && adopt(S.tabs, views, from, acc.id)) save();
+  if (choice) {
+    // Lo elegido vale también para las pestañas dormidas (lo aplican cuando se abran) y para una que
+    // haya terminado de arrancar mientras se preguntaba: las que haya ahora.
+    for (const tab of crossed(S.tabs, views, acc.id)) {
+      decide(tab, choice, acc.id);
+      const view = views.get(tab.id);
+      if (view) view.copyAsked = choice === 'copy';
+    }
+    save();
+    api.log(`cambio de cuenta con ${list.length} conversación(es) de otra: ${choice === 'new' ? 'empiezan nuevas' : 'siguen con una copia (lo pregunta Claude Code)'}`);
+  }
   restartAll();
   const waiting = pending.size;
-  const who = acc.email || 'la cuenta principal';
   // Las que trabajan (o tienen algo en segundo plano, que no se corta) cambian al terminar.
   const later = waiting === 1 ? 'Una sesión que está trabajando (o con algo en segundo plano) cambia al terminar.' : `${waiting} sesiones que están trabajando (o con algo en segundo plano) cambian al terminar.`;
   renderPlanLimits();
-  return { ok: true, note: `Ahora trabajas con ${who}. ${waiting ? later : 'Las sesiones se reinician con esta cuenta y siguen su conversación.'}`, toast: waiting ? `Cuenta de Claude: ${who}. ${later}` : null };
+  const one = list.length === 1;
+  const how = choice === 'new' ? `${one ? 'La conversación abierta empieza' : 'Las conversaciones abiertas empiezan'} de nuevo con esta cuenta; ${one ? 'la de antes queda guardada' : 'las de antes quedan guardadas'}.`
+    : choice === 'copy' ? `Claude Code te lo pregunta en ${one ? 'la terminal' : 'cada terminal'}: elige «Copy to … and continue» y después «Continue».`
+      : 'Las sesiones se reinician con esta cuenta y siguen su conversación.';
+  const told = [waiting ? later : '', choice || !waiting ? how : ''].filter(Boolean).join(' ');
+  return { ok: true, note: `Ahora trabajas con ${who}. ${told}`, toast: waiting || choice === 'copy' ? `Cuenta de Claude: ${who}. ${told}` : null };
 }
 
 async function choose(acc, box) {
@@ -258,7 +289,7 @@ async function removeAccount(acc) {
       const other = all.find((a) => a.id === now.twin) || { id: now.twin, email: now.email };
       busy = true;
       let moved;
-      try { moved = await activate(other); } finally { busy = false; }
+      try { moved = await activate(other, { same: true }); } finally { busy = false; }
       if (!moved.ok) { await told(moved.note); return; }
     }
     // Ninguna sesión puede seguir con su carpeta cuando se borra: se espera a las que la usan (las que

@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
 
   ptyCreate: (options) => ipcRenderer.invoke('pty:create', options),
   ptyWrite: (id, data) => ipcRenderer.send('pty:write', id, data),
+  ptyLeave: (id) => ipcRenderer.invoke('pty:leave', String(id)), // que Claude Code salga por sí mismo → ¿ha salido?
   ptyAutoBackground: (id, toolUseId) => ipcRenderer.invoke('pty:autoBackground', String(id), String(toolUseId)),
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ptyKill: (id) => ipcRenderer.invoke('pty:kill', id),

@@ -671,3 +671,50 @@ test('SuperPowers: el paso de la pasada final, su tarjeta con lo visto y la lín
   assert.equal(last().entries.find((e) => e.kind === 'pass').pass.codex, 'found');
   assert.equal(last().entries.filter((e) => e.kind === 'pass').pop().pass.codex, 'nothing');
 });
+
+// ── Con qué cuenta se pregunta ──
+// Cada pestaña trabaja con la cuenta con la que arrancó (al cambiar de cuenta, la que está trabajando
+// cambia al terminar): lo que se cuenta de ella sale con esa cuenta, no con la que esté en uso.
+test('lo de una pestaña se le pregunta a Haiku con la cuenta que tenía al hacerlo, aunque después cambie o se reinicie', async (t) => {
+  const dir = tempDir(t);
+  const tabs = new Map([['t1', { name: 'Uno', folder: dir, profile: 'cuenta-a' }], ['t2', { name: 'Dos', folder: dir, profile: 'cuenta-b' }]]);
+  const who = [];
+  const deepReply = JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify({ sin_respaldo: [] }) });
+  const narrator = createNarrator({
+    tabs, gather: 40, gap: 0, claimsDelay: 40, findClaude: () => 'claude.exe', workDir: () => dir, send: () => {},
+    run: async (_cmd, input, account) => {
+      const deep = /Lo que ClaudHome ha visto/.test(input);
+      who.push(`${deep ? 'contraste' : 'pasos'} con ${account}`);
+      return deep ? { code: 0, stdout: deepReply } : answer([{ tipo: 'otro', texto: `Sigo ${who.length}` }]);
+    },
+  });
+  t.after(() => narrator.stop());
+  const ev = (tabId, event, extra = {}) => narrator.event(tabId, { event, cwd: dir, ...extra, narr: { input: {}, ...(extra.narr || {}) } });
+  ev('t1', 'UserPromptSubmit', { request: 'Arregla el IVA' });
+  ev('t1', 'PreToolUse', { toolName: 'Read', toolUseId: 'a1', narr: { input: { file: 'calc.js' } } });
+  // Se cambia de cuenta antes de que a Haiku le llegue lo de esa tarea: sigue siendo de la anterior.
+  tabs.get('t1').profile = 'cuenta-b';
+  await waitFor(() => who.length >= 1);
+  assert.deepEqual(who, ['pasos con cuenta-a']);
+  // La otra termina y se reinicia con otra cuenta (al cerrar la sesión, la pestaña se olvida) antes de
+  // que se cuente su final y se contraste lo que dice (eso espera unos segundos).
+  ev('t2', 'UserPromptSubmit', { request: 'Otra cosa' });
+  ev('t2', 'PreToolUse', { toolName: 'Read', toolUseId: 'b1', narr: { input: { file: 'iva.js' } } });
+  ev('t2', 'Stop', { superPass: { tests: 'none', captures: 'skip', captured: 0, visual: [], codex: false, seconds: 3 }, narr: { last: 'Lo he probado.' } });
+  tabs.delete('t2');
+  tabs.set('t2', { name: 'Dos', folder: dir, profile: 'cuenta-a' });
+  await waitFor(() => who.includes('contraste con cuenta-b') && who.includes('pasos con cuenta-b'));
+  assert.deepEqual(who.filter((x) => !/cuenta-b$/.test(x)), ['pasos con cuenta-a']);
+});
+
+test('el lanzador de Haiku pide el entorno de quien pregunta (sin decirlo, el de siempre)', async (t) => {
+  const { createRunner } = require('../src/main/haiku');
+  const dir = tempDir(t);
+  const runner = createRunner({ env: (who) => ({ ...process.env, CLAUDHOME_PRUEBA: who || 'la-que-esta-en-uso' }), workDir: () => dir, timeout: 20000 });
+  const cmd = { file: process.execPath, args: ['-e', 'process.stdout.write(process.env.CLAUDHOME_PRUEBA)'], verbatim: false };
+  assert.equal((await runner.run(cmd, '', 't2')).stdout, 't2');
+  assert.equal((await runner.run(cmd, '')).stdout, 'la-que-esta-en-uso');
+  // Sin entorno (esa cuenta ya no está): no se lanza nada.
+  const none = createRunner({ env: () => null, workDir: () => dir, timeout: 20000 });
+  assert.deepEqual(await none.run(cmd, ''), { code: null, stdout: '' });
+});

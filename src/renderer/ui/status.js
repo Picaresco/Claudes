@@ -7,7 +7,6 @@ import { codexWait, settle } from './session-events.js';
 import { renderPowerButton } from './superpowers.js';
 import { showPendingIdea } from './ideas.js';
 import { showOptimizeCard } from './optimize.js';
-import { sleep } from './state.js';
 import { backgroundWrapUp } from './background.js';
 
 export function setStatus(view, status) {
@@ -67,19 +66,13 @@ export function cancelWrapUp(view) {
   settle(view);
 }
 
-// Deja que Claude salga por sí mismo, como al pulsar Ctrl+C hasta salir: la
-// primera pulsación vacía el cuadro si tenía texto, las siguientes cierran.
-// Quien llama termina después el proceso si en unos segundos no ha salido.
+// Deja que Claude salga por sí mismo, como al pulsar Ctrl+C hasta salir. Lo hace el proceso
+// principal (ptys.js): el ritmo de las pulsaciones importa, y los temporizadores de esta ventana se
+// frenan cuando está tapada o minimizada. Quien llama termina después el proceso si no ha salido.
 export async function gracefulExit(view) {
   if (!view.started) return;
   view.expectExit = true;
-  let exited = false;
-  const gone = new Promise((resolve) => { view.onExit = () => { exited = true; resolve(); }; });
-  for (let press = 0; press < 4 && !exited; press += 1) {
-    api.ptyWrite(view.tab.id, '\x03');
-    await Promise.race([gone, sleep(600)]);
-  }
-  await Promise.race([gone, sleep(5000)]); // Claude tarda unos 3 s en cerrarse
+  const exited = await api.ptyLeave(view.tab.id).catch(() => false);
   console.log(`[cierre] ${view.tab.name}: salida ${exited ? 'ordenada' : 'forzada'}`);
   api.log(`cierre ordenado de «${view.tab.name}»: salida ${exited ? 'por sí mismo' : 'forzada por la app'}`);
 }

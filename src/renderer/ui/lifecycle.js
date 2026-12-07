@@ -1,6 +1,8 @@
 // ── Arrancar y reiniciar la sesión de una pestaña: la lógica, sin nada de la pantalla ──
 // (se prueba en test/arranque.test.js; sessions.js, views.js y session-events.js la usan)
 
+import { wrote } from './account-switch.js';
+
 const RESUME_FAIL_MS = 8000; // si se cierra con error antes de esto, es que no la ha podido retomar
 
 // ¿Se puede arrancar? No, si ya lo está, si se ha cerrado sola (espera a Intro) o mientras se
@@ -34,12 +36,15 @@ export function afterStart(current, res, mode) {
 }
 
 // Un mensaje o una respuesta en la sesión: su conversación es ya la de la pestaña (también la que
-// abre /clear). Devuelve si ha cambiado.
+// abre /clear), y es de la cuenta con la que trabaja esa sesión (view.profile; account-switch.js).
+// Devuelve si ha cambiado algo que guardar.
 export function seen(view, ev) {
   if (!ev.sessionId || !['UserPromptSubmit', 'Stop'].includes(ev.event)) return false;
   view.mode = 'resume';
-  if (view.tab.sessionId === ev.sessionId) return false;
+  const owned = wrote(view.tab, ev.sessionId, view.profile);
+  if (view.tab.sessionId === ev.sessionId) return owned;
   view.tab.sessionId = ev.sessionId;
+  delete view.tab.fresh; // la marca de «empezar otra» era para la conversación anterior
   return true;
 }
 

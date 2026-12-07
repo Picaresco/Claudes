@@ -4,6 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.49.0 — 2026-12-08
+- Al cambiar de cuenta de Claude, ClaudHome te pregunta una vez, en español, qué hacer con las conversaciones abiertas. Claude Code ya no deja seguir con una cuenta una conversación empezada con otra, y lo preguntaba en inglés en cada terminal. Ahora eliges antes: «Empezar conversaciones nuevas» (lo que sale con Intro), «Seguir con una copia» o «Cancelar». Con «nuevas», la conversación de antes no se borra: si vuelves a la otra cuenta sin haber escrito, cada pestaña retoma la suya. Con «copia», Claude Code te lo sigue preguntando en la terminal: se elige «Copy to … and continue» y después «Continue». Solo pregunta si hay alguna conversación de otra cuenta.
+- Mientras ese aviso de Claude Code está en la terminal, la pestaña dice «Te necesita» y explica qué hacer. Antes decía «Activa, esperando tu mensaje», como si no pasara nada.
+- «Actividad» cuenta lo que hace cada pestaña con la cuenta con la que lo hizo. Antes, si cambiabas de cuenta mientras una sesión trabajaba, sus resúmenes salían con la cuenta nueva. Lo mismo las ideas de SuperPowers: lo que pediste con una cuenta ya no se usa para pensar una idea con otra.
+- «Guardar estado y cerrar» ya no pierde tiempo si la ventana de ClaudHome está tapada o minimizada. Tras dejar su resumen, Claude tiene que cerrarse solo; con la ventana fuera de la vista no lo conseguía, y ClaudHome esperaba unos 10 segundos y acababa cerrándolo a la fuerza. Ahora se cierra solo en unos 3 segundos, se vea o no la ventana. Pasaba al cerrar, y también al actualizar con Claude trabajando.
+
 ## 0.48.1 — 2026-12-07
 - Debajo de «Codex», en la barra de arriba, ahora se lee su modelo («6.2-Astra»): el que tiene activo para revisar y asesorar o, mientras dibuja el mapa «Workflow», el que está usando. Al pasar el ratón salen los nombres enteros.
 

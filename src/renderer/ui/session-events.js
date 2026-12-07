@@ -1,4 +1,5 @@
 // Lo que pasa en cada sesión: avisos de los hooks de Claude Code y salida del proceso.
+import { createPromptWatch } from './account-switch.js';
 import { createCodexWait } from './codex-wait.js';
 import { AT_WORK } from './constants.js';
 import { api } from './dom.js';
@@ -8,7 +9,7 @@ import { applyPendingModel } from './model.js';
 import { renderStatusbar } from './render.js';
 import { setStatus } from './status.js';
 import { isSandboxMissing, sandboxFix } from './toggles.js';
-import { backgroundHook, forgetBackground } from './background.js';
+import { backgroundHook, forgetBackground, screenOf } from './background.js';
 import { offerReviewGit } from './review-git.js';
 
 // Las pestañas que esperan a Codex con el turno terminado (codex.js le dice lo que hace Codex).
@@ -40,6 +41,31 @@ function needsYou(view, body) {
     api.notify({ tabId: view.tab.id, title: `${view.tab.name} te necesita`, body });
   }
 }
+
+// El aviso de Claude Code al retomar con una cuenta una conversación de otra («This session belongs
+// to another account», account-switch.js): mientras está en la terminal, la pestaña te necesita (sin
+// ningún aviso de Claude Code, decía «Activa, esperando tu mensaje»); al contestar, vuelve a esperar.
+export const promptWatch = createPromptWatch({
+  screenOf,
+  onWrite: (id, fn) => {
+    const view = views.get(id);
+    if (!view || !view.term) return () => {};
+    const sub = view.term.onWriteParsed(fn);
+    return () => sub.dispose();
+  },
+  changed: (id, on) => {
+    const view = views.get(id);
+    if (!view) return;
+    view.accountPrompt = on;
+    if (on) {
+      api.log(`«${view.tab.name}»: Claude Code pregunta qué hacer con la conversación, que es de otra cuenta`);
+      needsYou(view, view.copyAsked ? 'Confirma en la terminal la copia de la conversación.' : 'La conversación es de otra cuenta: elige en la terminal qué hacer.');
+      return;
+    }
+    view.copyAsked = false;
+    if (view.status === 'needs' && view.started) setStatus(view, 'idle');
+  },
+});
 
 // Devuelve el aviso de que las pruebas no pasan, si lo hay. Con `hold` no lo muestra: lo
 // enseña quien llama, junto a lo suyo (un mensaje posterior lo taparía).
@@ -120,6 +146,7 @@ export function onHook(tabId, ev) {
       setStatus(view, 'working');
       break;
     case 'UserPromptSubmit':
+      promptWatch.stop(tabId); // ya conversa: el aviso de la cuenta, si lo hubo, ha pasado
       view.testsFailing = null;
       setStatus(view, 'working');
       break;
@@ -254,12 +281,12 @@ export function onPtyExit(id, code) {
     return;
   }
   const view = views.get(id);
+  if (view) view.started = false;
+  promptWatch.stop(id); // con el aviso de la cuenta en pantalla («Exit Claude Code»), deja de marcarse
   if (!view) return;
-  view.started = false;
   view.exited = true;
   codexWait.forget(id);
   forgetBackground(id);
-  if (view.onExit) { const notify = view.onExit; view.onExit = null; notify(); }
   if (view.closing) view.closing.finish('failed', 'gone'); // ha salido antes de terminar el resumen
   if (view.expectExit) return; // salida pedida por la app al cerrar
   const { failed, text } = afterExit(view, code, Date.now());

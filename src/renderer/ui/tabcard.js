@@ -4,7 +4,8 @@
 // acciones de siempre (renombrar, color, nueva conversación, carpeta, cerrar).
 // El modelo, el esfuerzo y el autocompactar se aplican juntos con «Aplicar» (un solo reinicio,
 // ui/model.js). La tarjeta queda fijada a la pestaña pulsada aunque cambie la activa.
-import { COLORS, EFFORT_LEVELS, STATUS, colorHex } from './constants.js';
+import { statusOf } from './account-switch.js';
+import { COLORS, EFFORT_LEVELS, colorHex } from './constants.js';
 import { api, el } from './dom.js';
 import { limitsSnap } from './limits.js';
 import { modelName, modelKey, modelList, onModelList } from './families.js';
@@ -121,7 +122,7 @@ function paint() {
 function build(id) {
   const tab = byId(id);
   const view = views.get(id);
-  const st = STATUS[view ? view.status : 'asleep'] || STATUS.asleep;
+  const st = statusOf(view);
   const hex = colorHex(tab.color) || '#8B929D';
   const node = el('div', 'tc');
   node.setAttribute('role', 'dialog');

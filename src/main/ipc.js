@@ -53,6 +53,8 @@ function registerIpc({
     }
   });
   ipcMain.on('pty:write', (_e, id, data) => ptys.write(id, data));
+  // Salida ordenada de Claude Code al cerrar: las pulsaciones se dan desde aquí (ptys.js dice por qué). → ¿ha salido?
+  ipcMain.handle('pty:leave', (_e, id) => (typeof id === 'string' ? ptys.leave(id) : false));
   // Has escrito con una orden larga en marcha: Ctrl+B solo si sigue siendo esa misma (auto-background.js).
   ipcMain.handle('pty:autoBackground', (_e, id, toolUseId) => (typeof id === 'string' && typeof toolUseId === 'string' ? autoBackground.push(id, toolUseId) : false));
   ipcMain.on('pty:resize', (_e, id, cols, rows) => ptys.resize(id, cols, rows));

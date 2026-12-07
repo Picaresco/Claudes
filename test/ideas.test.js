@@ -153,3 +153,23 @@ test('la respuesta del modelo se limpia y lo que falta la invalida', () => {
   assert.match(prompt({ name: 'p', text: 'T' }), /\{"idea": null\}/);
   assert.match(tryPrompt({ ...parseIdea(JSON.stringify({ idea: { ...IDEA, tipo: 'funcional' } })) }, 'C:\\p\\api'), /añade las que hagan falta/);
 });
+
+test('lo pedido con una cuenta no se le pasa al modelo con otra, y se pregunta con la cuenta de la pestaña', async () => {
+  const saved = {};
+  const store = { get: (k, f) => (k in saved ? saved[k] : f), set: (k, v) => { saved[k] = JSON.parse(JSON.stringify(v)); } };
+  const tabs = new Tabs();
+  const tab = Object.assign(tabs.ensure('t1'), { folder: 'C:\\proy\\web-clinica', superpowers: true, profile: 'cuenta-a' });
+  const asked = [];
+  const ideas = createIdeas({
+    store, tabs, send: () => {}, material: async () => ({ text: 'ÁRBOL', used: ['a.html'], masked: 0, size: 5 }),
+    ask: async (text, account) => { asked.push({ text, account }); return answer(IDEA); },
+  });
+  for (let i = 0; i < EVERY - 1; i += 1) ideas.turnDone('t1', `cosa de A número ${i}`);
+  tab.profile = 'cuenta-b'; // se cambia de cuenta y la pestaña se reinicia con la otra
+  ideas.turnDone('t1', 'cosa de B');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].account, 'cuenta-b');
+  assert.match(asked[0].text, /cosa de B/);
+  assert.doesNotMatch(asked[0].text, /cosa de A/);
+});

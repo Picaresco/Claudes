@@ -456,3 +456,36 @@ test('el plan: Ultra sale como Ultra aunque Claude Code diga max_20x en planTier
   const plans = Object.fromEntries(s.profiles.list().map((p) => [p.email, p.plan]));
   assert.deepEqual(plans, { 'marketing@ejemplo.invalid': 'max_20x', 'informatica@ejemplo.invalid': 'ultra' });
 });
+
+// «Actividad» cuenta lo que hace cada pestaña con la cuenta con la que arrancó esa pestaña.
+test('los ayudantes de una pestaña usan su cuenta aunque esté en uso otra; si esa cuenta ya no está, no preguntan', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.refresh();
+  await s.profiles.add();
+  const second = { CLAUDE_CONFIG_DIR: path.join(s.root, 'cuenta-2') };
+  // En uso la principal; la pestaña sigue con la segunda (trabajaba al cambiar).
+  assert.deepEqual(s.profiles.envOf('cuenta-2'), second);
+  assert.deepEqual(s.profiles.envOf('principal'), {});
+  assert.equal(s.profiles.setActive('cuenta-2').ok, true);
+  assert.deepEqual(s.profiles.envOf('principal'), {}); // y al revés
+  // Sin decir de quién (lo que no es de ninguna pestaña): la que está en uso.
+  assert.deepEqual(s.profiles.envOf(undefined), second);
+  assert.deepEqual(s.profiles.envOf(null), second);
+  // Una cuenta que ya se quitó: sin entorno (lo de esa cuenta no sale por otra).
+  assert.equal(s.profiles.envOf('cuenta-9'), null);
+  assert.equal(s.profiles.has('cuenta-2'), true);
+  assert.equal(s.profiles.has('principal'), true);
+  assert.equal(s.profiles.has('cuenta-9'), false);
+});
+
+test('en main.js: los ayudantes preguntan con la cuenta que se les dice, y un arranque en marcha cuenta como uso de su cuenta', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  // Sin entorno (la cuenta ya no está), haikuEnv no inventa otro.
+  assert.match(main, /const haikuEnv = \(profile\) => \{\n\s+const own = profiles \? profiles\.envOf\(profile\) : \{\};\n\s+if \(!own\) return null;/);
+  // Mientras arranca (espera al contexto, a la versión…), su cuenta no se puede quitar.
+  assert.match(main, /startingWith\.set\(o\.id, profile\)/);
+  assert.match(main, /finally \{\n\s+startingWith\.delete\(/);
+  assert.match(main, /profiles\.inUse = \(id\) => \[\.\.\.startingWith\.values\(\)\]\.includes\(id\) \|\|/);
+  // Y si aun así ya no está al lanzar, no arranca con otra.
+  assert.match(main, /if \(profiles && !profiles\.has\(profile\)\) return \{ ok: false, error:/);
+});

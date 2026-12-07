@@ -1,4 +1,5 @@
 // La vista de cada pestaña y sus procesos: la sesión de Claude y la terminal extra.
+import { freshFor } from './account-switch.js';
 import { loadIdea } from './ideas.js';
 import { AT_WORK, SVG, THEME, THEME_EXTRA } from './constants.js';
 import { buildContextPanel, syncContextPanel, wireDropChoice } from './context.js';
@@ -6,7 +7,7 @@ import { api, el } from './dom.js';
 import { restart, afterStart, keyAfterExit } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
 import { renderToolbar } from './render.js';
-import { codexWait } from './session-events.js';
+import { codexWait, promptWatch } from './session-events.js';
 import { autoBackground, forgetBackground } from './background.js';
 import { S, views, terms, info, clamp, visibleIds, save, startDrag, toast } from './state.js';
 import { setStatus } from './status.js';
@@ -56,9 +57,9 @@ export function createView(tab, mode) {
     resting = still;
   });
   // Al contestar a una petición de permiso, la sesión vuelve a estar trabajando (o se para, si
-  // la respuesta es que no).
+  // la respuesta es que no). El aviso de la cuenta no es un permiso: tras contestarlo, Claude espera.
   view.term.onKey(({ domEvent }) => {
-    if (view.status !== 'needs' || !/^(Enter|Escape|[0-9])$/.test(domEvent.key)) return;
+    if (view.status !== 'needs' || view.accountPrompt || !/^(Enter|Escape|[0-9])$/.test(domEvent.key)) return;
     setStatus(view, 'working');
     api.maybeInterrupted(tab.id);
   });
@@ -165,6 +166,7 @@ export async function startClaude(view) {
     id: tab.id, kind: 'claude', name: tab.name, cwd: tab.cwd, sessionId: tab.sessionId, mode, exclude, context: tab.context,
     model: tab.model || null, effort: tab.effort || null, // los elegidos para la pestaña (su tarjeta)
     superpowers: tab.superpowers === true, // el botón «SuperPowers» de la barra (ui/superpowers.js)
+    fresh: freshFor(tab), // la cuenta con la que le toca empezar una conversación nueva (account-switch.js)
     initGit, // recién encendido con Codex: git local si la carpeta no tiene (src/main/git-init.js)
     // Autocompactar (null: «Automático») y el tamaño del contexto que se vio la última vez.
     compact: Number.isFinite(tab.compact) ? tab.compact : null, ctxSize: tab.ctxSize || null,
@@ -181,6 +183,9 @@ export async function startClaude(view) {
     return;
   }
   view.resumed = Boolean(res.resumed);
+  view.profile = res.profile || null; // la cuenta con la que trabaja esta sesión
+  // Al retomar una conversación de otra cuenta, Claude Code lo pregunta en la terminal: se mira.
+  if (res.resumed) promptWatch.start(tab.id);
   view.codex = Boolean(res.codex); // arrancó con la herramienta de imágenes de Codex
   view.compactApplied = Number.isFinite(res.compact) ? res.compact : null; // con el que arrancó
   view.gitRepo = typeof res.repo === 'boolean' ? res.repo : null; // con SuperPowers: sin git, Codex no revisa
@@ -218,6 +223,7 @@ export function restartSession(view, { prepare, rest = 'asleep' } = {}) {
   const id = view.tab.id;
   codexWait.forget(id);
   forgetBackground(id);
+  promptWatch.stop(id);
   return restart(view, {
     kill: () => api.ptyKill(id),
     exists: () => views.has(id),

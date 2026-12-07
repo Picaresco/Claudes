@@ -18,7 +18,7 @@ export function backgroundLost(tabId, what) {
 const pushed = new Map(); // pestaña → la orden que ClaudHome ha pasado a segundo plano (para el aviso)
 
 // Las filas de la pantalla viva de una pestaña (sin el historial), con las partidas unidas.
-function screenOf(tabId) {
+export function screenOf(tabId) {
   const view = views.get(tabId);
   if (!view || !view.term) return [];
   const buffer = view.term.buffer.active;

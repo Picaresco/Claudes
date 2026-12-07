@@ -16,10 +16,17 @@ function forceKill(pid) {
   });
 }
 
+// La salida ordenada de Claude Code: Ctrl+C cada `gap` ms, `presses` veces como mucho, y después
+// hasta `wait` ms a que termine de cerrarse (tarda unos 3 s). Claude Code solo sale con dos Ctrl+C
+// seguidos: medido el 2026-12-07 con la 2.1.337, con uno cada 0,6 s sale y con uno cada 0,9 s, nunca.
+// La primera pulsación a veces no cuenta (si llega justo al acabar el turno): por eso varias.
+const EXIT = { gap: 400, presses: 6, wait: 5000 };
+
 // pty es node-pty; send(canal, …) avisa a la interfaz; log(texto) anota en el registro
 // de la app; label(id) da el nombre de la pestaña para ese registro. wait: lo que se espera a
-// que salga un proceso (ms); alive(pid) y force(pid), para las pruebas.
-function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, force = forceKill }) {
+// que salga un proceso (ms); alive(pid) y force(pid), para las pruebas; exit: el ritmo de la
+// salida ordenada (EXIT).
+function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, force = forceKill, exit = EXIT }) {
   const ptys = new Map(); // id → { proc, killed, waiters, buffer, timer }
   // El tamaño que pide la interfaz mientras el proceso aún no existe o se está cerrando (al abrir
   // una pestaña, la app tarda un poco en lanzarlo y la terminal puede cambiar de ancho entretanto,
@@ -105,6 +112,29 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     ptys.clear();
   }
 
+  // Deja que Claude Code salga por sí mismo, como al pulsar Ctrl+C hasta salir, y dice si ha salido
+  // (si no, quien llama lo termina después). El ritmo se marca aquí, en el proceso principal, y no en
+  // la ventana: Chromium frena los temporizadores de una ventana tapada o minimizada a uno por
+  // segundo, y con las pulsaciones así de separadas Claude Code no sale nunca.
+  async function leave(id) {
+    const entry = ptys.get(id);
+    if (!entry) return true;
+    let gone = false;
+    const left = new Promise((resolve) => { entry.waiters.push(() => { gone = true; resolve(); }); });
+    // Espera a que salga, `ms` como mucho, sin dejar temporizadores pendientes.
+    const pause = async (ms) => {
+      let timer;
+      await Promise.race([left, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
+      clearTimeout(timer);
+    };
+    for (let press = 0; press < exit.presses && !gone && !entry.killed; press += 1) {
+      try { entry.proc.write('\x03'); } catch { break; } // el proceso acaba de salir
+      await pause(exit.gap);
+    }
+    if (!gone && !entry.killed) await pause(exit.wait);
+    return gone;
+  }
+
   // Lo que se teclea en la terminal.
   function write(id, data) {
     const entry = ptys.get(id);
@@ -123,7 +153,7 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     try { entry.proc.resize(cols | 0, rows | 0); } catch { /* el proceso acaba de salir */ }
   }
 
-  return { inOrder, spawn, kill, closeAll, killAll, write, resize, has: (id) => ptys.has(id) };
+  return { inOrder, spawn, kill, closeAll, killAll, leave, write, resize, has: (id) => ptys.has(id) };
 }
 
-module.exports = { createPtys };
+module.exports = { createPtys, EXIT };
