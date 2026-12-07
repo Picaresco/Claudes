@@ -448,3 +448,20 @@ test('con la tarjeta abierta, un cambio de la lista de modelos avisa a quien la 
   f.setModelList([list[0]]);
   assert.equal(calls, 2);
 });
+
+test('debajo de «Codex» va su modelo, en corto: el activo o el que está usando', async () => {
+  const f = await families();
+  const picks = { review: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' }, map: { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' } };
+  assert.equal(f.codexLine(null), null); // aún no se sabe: no se enseña nada
+  assert.equal(f.codexLine({}), null);
+  assert.deepEqual(f.codexLine(picks), { text: '6.2-Astra', full: 'GPT-6.2-Astra', off: false }); // en reposo, el del asesor
+  assert.equal(f.codexLine(picks, [{ kind: 'advise' }]).text, '6.2-Astra');
+  assert.equal(f.codexLine(picks, [{ kind: 'map' }]).text, '6.2-Sol'); // dibujando el mapa, el suyo
+  assert.equal(f.codexLine(picks, [{ kind: 'map' }, { kind: 'advise' }]).text, '6.2-Astra'); // las dos cosas: lo que espera Claude
+  assert.deepEqual(f.codexLine(picks, [{ kind: 'draw' }]), { text: '6.2-Astra', full: 'GPT-6.2-Astra', off: true }); // una imagen: ese modelo no es cosa de ClaudHome
+  assert.equal(f.codexLine(picks, [{ kind: 'draw' }, { kind: 'map' }]).off, false);
+  assert.equal(f.shortModel('GPT-6.1 Terra'), '6.1 Terra');
+  assert.equal(f.shortModel('gpt-7-nova'), '7-nova');
+  assert.equal(f.shortModel('Codex Auto Review'), 'Codex Auto Review'); // sin «GPT-» delante, tal cual
+  assert.equal(f.codexLine({ review: { id: 'gpt-7-astra' }, map: null }, [{ kind: 'map' }]).text, '7-astra'); // sin nombre, el id; sin el del mapa, el del asesor
+});

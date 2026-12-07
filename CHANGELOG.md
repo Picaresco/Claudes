@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.48.1 — 2026-12-07
+- Debajo de «Codex», en la barra de arriba, ahora se lee su modelo («6.2-Astra»): el que tiene activo para revisar y asesorar o, mientras dibuja el mapa «Workflow», el que está usando. Al pasar el ratón salen los nombres enteros.
+
 ## 0.48.0 — 2026-12-07
 - ClaudHome se pone al día solo con los modelos nuevos. Cada vez que arranca pregunta a Claude Code y a Codex qué modelos ofrecen (tarda menos de un segundo, no gasta de tus planes y no toca ninguna contraseña) y se ajusta sin esperar a una actualización de ClaudHome.
 - Claude: la tarjeta de la pestaña enseña los modelos que hay ahora, y las pestañas siguen a su familia (Opus, Sonnet, Haiku, Fable): cuando salga el siguiente Opus, las que usan Opus pasarán a él solas. Una pestaña que dejaste a propósito en un modelo más antiguo no se toca.

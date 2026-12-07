@@ -25,10 +25,18 @@ export const whenFree = (view) => (codexWait.pending(view.tab.id) ? 'cuando Code
   : bgTasks.count(view.tab.id) && !BUSY.includes(view.status) ? 'cuando termine lo que sigue en segundo plano' : 'cuando Claude termine lo que está haciendo');
 export const DEFAULT_COMPACT = null; // «Automático», el de todos los proyectos (src/main/project-card.js)
 
+// Los modelos de Codex de ahora ({ review, map }), para el indicador de la barra de arriba (codex.js).
+let codexPicks = null;
+const codexListeners = [];
+export const codexModels = () => codexPicks;
+export const onCodexModels = (fn) => { codexListeners.push(fn); };
+
 // Lo que dice el proceso principal de los modelos (al abrir la ventana y cada vez que lo comprueba).
 export function applyModels(snap) {
   if (!snap || typeof snap !== 'object') return;
   setModelList(snap.claude);
+  codexPicks = snap.codex && typeof snap.codex === 'object' ? snap.codex : codexPicks;
+  for (const fn of codexListeners) fn();
   // Solo con lo que ha dicho Claude Code: con la lista de siempre no se sabe a qué modelo lleva cada familia.
   if (snap.claudeKnown === true && followFamilies(S.tabs)) save();
   const news = Array.isArray(snap.news) ? snap.news.filter((text) => typeof text === 'string' && text) : [];

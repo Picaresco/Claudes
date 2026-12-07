@@ -258,7 +258,7 @@ h1, p { margin: 0; }
 #strip[data-compact="1"] .update-ver, #strip[data-compact="2"] .update-ver, #strip[data-compact="3"] .update-ver, #strip[data-compact="4"] .update-ver, #strip[data-compact="5"] .update-ver { display: none; }
 #strip[data-compact="2"] .brand-version, #strip[data-compact="3"] .brand-version, #strip[data-compact="4"] .brand-version, #strip[data-compact="5"] .brand-version { display: none; }
 #strip[data-compact="3"] .tab, #strip[data-compact="4"] .tab, #strip[data-compact="5"] .tab { min-width: 64px; }
-#strip[data-compact="4"] .update-text, #strip[data-compact="5"] .update-text, #strip[data-compact="4"] .cx-name, #strip[data-compact="5"] .cx-name { display: none; }
+#strip[data-compact="4"] .update-text, #strip[data-compact="5"] .update-text, #strip[data-compact="4"] .cx-id, #strip[data-compact="5"] .cx-id { display: none; }
 #strip[data-compact="5"] .brand-name { display: none; }
 .update-icon { display: flex; }
 .update-btn[data-state="working"] { border-color: var(--line2); color: var(--dim); font-weight: 500; cursor: default; }
@@ -280,6 +280,11 @@ h1, p { margin: 0; }
 .codex-status[data-state="ready"] { color: var(--ok); }
 .codex-status[data-state="partial"] { color: var(--warn); }
 .cx-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* «Codex» y, debajo, su modelo en pequeño (sin el «GPT-»: el nombre entero sale al pasar el ratón). */
+.cx-id { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.12; }
+.cx-model { font-size: 10px; font-weight: 500; letter-spacing: 0.01em; color: var(--mute); }
+.codex-status[data-working="true"] .cx-model { color: var(--dim); }
+.cx-model.off { visibility: hidden; } /* mientras solo dibuja: el modelo lo pone Codex; no se mueve nada */
 .codex-status[data-state="missing"] .cx-dot { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 /* Mientras Codex trabaja (asesora, revisa o dibuja), el punto y su nombre laten: que se note. */
 .codex-status[data-working="true"] .cx-dot { animation: cx-beat 1s ease-in-out infinite; }
@@ -325,7 +330,7 @@ h1, p { margin: 0; }
 @keyframes cx-stroke { 0%, 100% { stroke-dashoffset: 9; } 50% { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .cx-work * { animation: none; } }
 /* En ventanas estrechas queda el punto de color (y los iconos): el sitio es para las pestañas. */
-@media (max-width: 860px) { .cx-name, .cx-limit, .cx-time { display: none; } .codex-status { justify-content: center; min-width: 24px; padding: 0 6px; } }
+@media (max-width: 860px) { .cx-id, .cx-limit, .cx-time { display: none; } .codex-status { justify-content: center; min-width: 24px; padding: 0 6px; } }
 .settings-menu { width: 360px; }
 .opt-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 10px; border-radius: 6px; text-align: left; }
 .opt-row:hover, .opt-row:focus-visible { background: var(--bg1); }

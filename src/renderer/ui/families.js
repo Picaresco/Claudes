@@ -34,3 +34,19 @@ export function followFamilies(tabs) {
   }
   return changed;
 }
+
+// ── Codex: el modelo que se enseña debajo de su nombre ──
+// picks: { review: { id, name }, map: { id, name } } (src/main/models.js) · jobs: lo que hace ahora.
+// → { text, full, off }: el nombre corto (sin «GPT-»), el entero, y off si ahora solo dibuja (ese
+// modelo lo decide Codex, no ClaudHome). null si aún no se sabe.
+export const shortModel = (name) => String(name || '').replace(/^gpt[- ]/i, '');
+export function codexLine(picks, jobs = []) {
+  const named = (m) => (m && typeof m.name === 'string' && m.name ? m.name : m && typeof m.id === 'string' ? m.id : '');
+  const review = picks ? named(picks.review) : '';
+  const map = picks ? named(picks.map) : '';
+  if (!review) return null;
+  const kinds = jobs.map((job) => job && job.kind);
+  // Asesorando (lo que espera Claude) manda sobre el mapa; con solo el mapa, su modelo.
+  const full = kinds.includes('advise') || !kinds.includes('map') || !map ? review : map;
+  return { text: shortModel(full), full, off: kinds.length > 0 && kinds.every((kind) => kind === 'draw') };
+}

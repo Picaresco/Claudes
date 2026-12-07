@@ -3,7 +3,8 @@ import { codexFlights } from './codex-flight.js';
 import { setCodexReady } from './sp-ignite.js';
 import { api, $ } from './dom.js';
 import { renderCodexLimits } from './limits.js';
-import { isBusy } from './model.js';
+import { codexLine } from './families.js';
+import { isBusy, codexModels, onCodexModels } from './model.js';
 import { renderToolbar, renderStatusbar } from './render.js';
 import { codexWait } from './session-events.js';
 import { restartSession } from './sessions.js';
@@ -90,8 +91,16 @@ function renderCodexStatus() {
     const week = limits && limits.windowMins === 10080 ? ' semanal' : ' de uso';
     const limit = level === 'reached' ? ' Ha agotado su límite de uso: hasta que se renueve no puede asesorar ni dibujar (la barra inferior dice cuándo).'
       : level === 'high' ? ` Ojo: lleva el ${Math.round(limits.pct)} % de su límite${week} (la barra inferior dice cuándo se renueva).` : '';
-    text = `Codex detectado, con tu cuenta de ChatGPT.${doing ? ` Ahora mismo está ${doing}.` : ''}${limit} Pulsa para ver sus opciones.`;
+    const picks = codexModels();
+    const names = picks && picks.review && picks.map ? ` Modelos: ${picks.review.name} para revisar y asesorar, y ${picks.map.name} para el mapa.` : '';
+    text = `Codex detectado, con tu cuenta de ChatGPT.${names}${doing ? ` Ahora mismo está ${doing}.` : ''}${limit} Pulsa para ver sus opciones.`;
   }
+  // Debajo del nombre, el modelo: el activo para asesorar o, mientras trabaja, el que está usando.
+  const line = usable ? codexLine(codexModels(), jobs) : null;
+  const model = $('#codex-model');
+  model.hidden = !line;
+  model.textContent = line ? line.text : '';
+  model.classList.toggle('off', Boolean(line && line.off));
   badge.hidden = false;
   badge.dataset.state = !codexInfo.installed ? 'missing' : usable ? 'ready' : 'partial';
   badge.dataset.limit = level;
@@ -104,6 +113,8 @@ function renderCodexStatus() {
   for (const [icon, id] of Object.entries(JOB_ICONS)) $(id).hidden = !jobs.some((job) => iconOf(job) === icon);
   tickCodexStatus();
 }
+
+onCodexModels(() => { if (codexInfo) renderCodexStatus(); }); // llegan los modelos de ahora: se pone al día
 
 // El tiempo que lleva cada cosa (la más antigua de cada icono), al segundo mientras trabaja.
 let ticking = null;

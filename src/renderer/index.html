@@ -50,10 +50,11 @@
   <div class="gear-wrap">
     <!-- Codex: verde si está detectado, gris si no está instalado, ámbar si le falta la sesión o se le acaba el límite de uso.
          Mientras trabaja, un icono por cada cosa que hace, con el tiempo que lleva: revisar el código, criticar un plan,
-         dar una segunda opinión (un escudo si es de seguridad) o dibujar. -->
+         dar una segunda opinión (un escudo si es de seguridad) o dibujar. Debajo del nombre, su modelo: el que tiene
+         activo para asesorar o, mientras trabaja, el que está usando. -->
     <button id="codex-status" class="codex-status" data-state="missing" aria-controls="settings-menu" hidden>
       <span class="cx-dot" aria-hidden="true"></span>
-      <span class="cx-name">Codex</span>
+      <span class="cx-id"><span class="cx-name">Codex</span><span id="codex-model" class="cx-model" hidden></span></span>
       <span id="codex-limit" class="cx-limit" hidden></span>
       <span id="codex-job-review" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="cx-code-l" d="M8 7 3 12l5 5"/><path class="cx-code-r" d="M16 7l5 5-5 5"/><path class="cx-code-s" d="M14 4 10 20"/></svg><span class="cx-time"></span></span>
       <span id="codex-job-plan" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h11M10 12h11M10 18h11"/><path class="cx-tick" d="M3 6l1.5 1.5L7 5"/><path class="cx-tick cx-tick2" d="M3 12l1.5 1.5L7 11"/><path class="cx-tick cx-tick3" d="M3 18l1.5 1.5L7 17"/></svg><span class="cx-time"></span></span>
