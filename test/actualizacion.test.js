@@ -385,7 +385,10 @@ test('algo del usuario que se llama como una pieza nueva de la app no se pierde'
 // Las piezas de la app son las de la lista: lo demás se considera del usuario.
 test('la lista de piezas de la app está completa', (t) => {
   const dist = path.join(__dirname, '..', 'node_modules', 'electron', 'dist');
-  if (!fs.existsSync(dist)) { t.skip('Electron no está descargado'); return; }
+  // Descargado del todo: en GitHub otra prueba lo descarga a mitad de la batería, y con la carpeta a
+  // medio descomprimir (ya hay dist, aún no resources) esta fallaba. Electron escribe path.txt al acabar.
+  const ready = fs.existsSync(path.join(dist, 'resources')) && fs.existsSync(path.join(dist, '..', 'path.txt'));
+  if (!ready) { t.skip('Electron no está descargado (o se está descargando)'); return; }
   const code = fs.readFileSync(installer, 'utf8');
   const names = [...fs.readdirSync(dist), ...fs.readdirSync(path.join(dist, 'resources'))].filter((name) => name !== 'electron.exe');
   assert.deepEqual(names.filter((name) => !code.includes(`'${name}'`)), []);
