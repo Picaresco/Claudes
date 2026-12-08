@@ -51,6 +51,36 @@ function leftOut(rel) {
   return parts.some((dir) => OUT_DIRS.has(dir.toLowerCase())) || OUT_NAMES.some((re) => re.test(name));
 }
 
+// De esas carpetas, las que no siempre son lo que parecen: «dist», «build» y «coverage» suelen ser
+// resultados generados, pero a veces son código (scripts/build/…). Si alguna con archivos se queda
+// fuera se dice, porque Codex no revisará lo que cambie en ella. Las de dependencias y cachés
+// (node_modules, .venv…) nunca se revisan: no se nombran.
+const TELL_DIRS = new Set(['dist', 'build', 'coverage']);
+
+// Las carpetas de TELL_DIRS que se quedan fuera de la foto por estas reglas: ['dist', 'scripts/build'].
+// Las que el propio proyecto ya ignora (su .gitignore) no cuentan: no es cosa de la foto.
+async function leftFolders(run) {
+  const list = async (args) => {
+    const out = await run(['ls-files', '--others', '--ignored', '--directory', '-z', ...args]);
+    return out.ok ? out.stdout.split('\0').filter((rel) => rel.endsWith('/')).map((rel) => rel.slice(0, -1)) : [];
+  };
+  const ours = (await list(['--exclude-from=.git/info/exclude'])).filter((rel) => TELL_DIRS.has(rel.split('/').pop().toLowerCase()));
+  if (!ours.length) return [];
+  const theirs = await list(['--exclude-per-directory=.gitignore']);
+  return ours.filter((rel) => !theirs.some((own) => rel === own || rel.startsWith(`${own}/`))).sort();
+}
+
+// Para decírselo al usuario: una frase (o nada).
+function describeLeft(left) {
+  if (!Array.isArray(left) || !left.length) return '';
+  const names = left.slice(0, 3).map((rel) => `«${rel}»`);
+  const more = left.length - names.length;
+  const listed = more ? `${names.join(', ')} y ${more} más` : names.length > 1 ? `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}` : names[0];
+  return left.length === 1
+    ? `La carpeta ${listed} se ha quedado fuera porque por su nombre parece de resultados generados: Codex no revisará lo que cambie en ella.`
+    : `Las carpetas ${listed} se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.`;
+}
+
 // Lo que por su nombre suele llevar claves (de EXCLUDE): ni siquiera un archivo que git ya sigue
 // se guarda con ese nombre. Las plantillas (.env.example…) no las llevan.
 const SECRET_DIRS = new Set(['.ssh', '.aws']);
@@ -187,9 +217,10 @@ async function checkTree(git, tree, chosen) {
 
 const busy = new Map(); // una sola vez a la vez por carpeta
 
-// Crea el repositorio si hace falta. Devuelve { state, reason?, files?, excluded?, unchecked? }:
+// Crea el repositorio si hace falta. Devuelve { state, reason?, files?, excluded?, unchecked?, left? }:
 // 'exists' (ya lo era), 'created', 'skipped' (no se debe: reason) o 'failed' (reason). excluded:
-// los que parecen llevar una clave; unchecked: los que no se han podido revisar. run: runGit.
+// los que parecen llevar una clave; unchecked: los que no se han podido revisar; left: las carpetas
+// que se quedan fuera por llamarse dist, build o coverage (leftFolders). run: runGit.
 // message y label: el mensaje del commit y quién lo pide en el registro (por defecto, SuperPowers).
 function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL, message = MESSAGE, label = 'SuperPowers' } = {}) {
   const key = win ? String(folder).toLowerCase() : String(folder);
@@ -249,6 +280,7 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   const nested = files.find((rel) => rel.endsWith('/'));
   if (nested) return skip(`dentro hay otro repositorio git (${nested.replace(/\/$/, '')})`);
   if (files.length > maxFiles) return skip(`el proyecto tiene demasiados archivos para la foto (más de ${maxFiles})`);
+  const left = await leftFolders(run); // las carpetas que se quedan fuera solo por llamarse dist, build o coverage
   let total = 0;
   const chosen = new Set();
   const excluded = [];
@@ -283,9 +315,13 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   const sha = commit.stdout.trim();
   const update = await run(['update-ref', 'HEAD', sha, '0'.repeat(sha.length)], { config: who });
   if (!update.ok) return fail('git update-ref', update);
-  const left = [excluded.length ? `${excluded.length} fuera por parecer llevar una clave` : '', unchecked.length ? `${unchecked.length} fuera por no poder revisarse` : ''].filter(Boolean);
-  log(`git local de ${label} creado en ${dir}: ${chosen.size} archivo${chosen.size === 1 ? '' : 's'} en la foto${left.length ? `, ${left.join(' y ')}` : ''}`);
-  return { state: 'created', files: chosen.size, excluded, unchecked };
+  const notes = [
+    excluded.length ? `${excluded.length} fuera por parecer llevar una clave` : '',
+    unchecked.length ? `${unchecked.length} fuera por no poder revisarse` : '',
+    left.length ? `${left.length} carpeta${left.length === 1 ? '' : 's'} fuera por su nombre (${left.join(', ')})` : '',
+  ].filter(Boolean);
+  log(`git local de ${label} creado en ${dir}: ${chosen.size} archivo${chosen.size === 1 ? '' : 's'} en la foto${notes.length ? `, ${notes.join(' y ')}` : ''}`);
+  return { state: 'created', files: chosen.size, excluded, unchecked, left };
 }
 
-module.exports = { ensureRepo, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };
+module.exports = { ensureRepo, describeLeft, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };

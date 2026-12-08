@@ -210,7 +210,8 @@ export function gitNotice(tab, git) {
       git.excluded ? `${git.excluded === 1 ? 'Un archivo que parece llevar una clave se ha quedado' : `${git.excluded} archivos que parecen llevar una clave se han quedado`} fuera.` : '',
       git.unchecked ? `${git.unchecked === 1 ? 'Otro se ha quedado fuera porque no se ha podido revisar' : `${git.unchecked} se han quedado fuera porque no se han podido revisar`} (por ejemplo, por su tamaño).` : '',
     ].filter(Boolean).map((text) => ` ${text}`).join('');
-    toast(`«${tab.name}»: la carpeta no tenía git y he creado uno local con una foto del proyecto tal como está, para que Codex pueda revisar lo que cambie Claude. No tiene remoto: no se sube a ningún sitio.${out}`, 12000);
+    // (Con carpetas fuera por su nombre —dist, build…— hay más que leer: se queda más rato a la vista.)
+    toast(`«${tab.name}»: la carpeta no tenía git y he creado uno local con una foto del proyecto tal como está, para que Codex pueda revisar lo que cambie Claude. No tiene remoto: no se sube a ningún sitio.${out}${git.left ? ` ${git.left}` : ''}`, git.left ? 20000 : 12000);
   } else if (git.state === 'skipped' || git.state === 'failed') {
     toast(`«${tab.name}»: Codex no podrá revisar los cambios aquí, porque la carpeta no tiene git y no lo he creado: ${git.reason}.`, 12000);
   }

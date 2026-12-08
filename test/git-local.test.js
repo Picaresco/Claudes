@@ -239,3 +239,39 @@ test('muchos archivos: se revisan y guardan todos', { skip: noGit }, async (t) =
   assert.deepEqual([result.state, result.files], ['created', 400]);
   assert.equal(committed(dir).length, 400);
 });
+
+// Las carpetas llamadas dist, build o coverage se dejan fuera porque suelen ser resultados generados,
+// pero a veces son código (scripts/build/…): Codex no revisará lo que cambie en ellas, así que se dice.
+test('las carpetas que se quedan fuera por su nombre se dicen, salvo las que el proyecto ya ignora', { skip: noGit }, async (t) => {
+  const { dir, opts } = project(t, {
+    'index.js': 'console.log(1);\n',
+    'scripts/build/empaquetar.js': 'module.exports = 1;\n',
+    'dist/app.js': 'var a = 1;\n',
+    'coverage/lcov.info': 'TN:\n',
+    'salida/build/x.js': 'var b = 2;\n',
+    'node_modules/x/index.js': 'module.exports = 1;\n',
+    '.venv/lib/a.py': 'a = 1\n',
+    '.gitignore': 'coverage/\nsalida/\n',
+  });
+  const logs = [];
+  const result = await ensureRepo(dir, { ...opts, log: (text) => logs.push(text) });
+  assert.equal(result.state, 'created');
+  assert.deepEqual(result.left, ['dist', 'scripts/build']); // ni coverage ni salida (del proyecto), ni node_modules ni .venv (dependencias)
+  assert.deepEqual(run(dir, 'ls-files').split('\n').sort(), ['.gitignore', 'index.js']);
+  assert.match(logs.join('\n'), /2 carpetas fuera por su nombre \(dist, scripts\/build\)/);
+  // Sin ninguna, no se dice nada.
+  const plain = project(t, { 'index.js': 'console.log(1);\n', 'node_modules/x/index.js': 'module.exports = 1;\n' });
+  assert.deepEqual((await ensureRepo(plain.dir, plain.opts)).left, []);
+});
+
+test('el aviso de las carpetas que se quedan fuera, con palabras sencillas', () => {
+  const { describeLeft } = require('../src/main/git-init');
+  assert.equal(describeLeft([]), '');
+  assert.equal(describeLeft(undefined), '');
+  assert.equal(describeLeft(['scripts/build']), 'La carpeta «scripts/build» se ha quedado fuera porque por su nombre parece de resultados generados: Codex no revisará lo que cambie en ella.');
+  assert.equal(describeLeft(['dist', 'scripts/build']), 'Las carpetas «dist» y «scripts/build» se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.');
+  assert.equal(describeLeft(['a/build', 'b/build', 'c/dist', 'd/dist', 'e/coverage']), 'Las carpetas «a/build», «b/build», «c/dist» y 2 más se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.match(main, /left: describeLeft\(git\.left\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'sessions.js'), 'utf8'), /git\.left \? ` \$\{git\.left\}` : ''/);
+});

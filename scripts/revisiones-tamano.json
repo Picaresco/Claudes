@@ -1,7 +1,1 @@
-{
-  "test/revision.test.js": {
-    "lineas": 1031,
-    "fecha": "2026-11-28",
-    "nota": "Cada prueba monta su caso con las mismas ayudas; partirlo las repetiría. La última, dos casos en los que la pestaña se quedaba en «revisando»."
-  }
-}
+{}

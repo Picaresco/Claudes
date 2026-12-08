@@ -26,7 +26,7 @@ const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
 const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
-const { ensureRepo, unsuitable, networkDrives } = require('./git-init');
+const { ensureRepo, describeLeft, unsuitable, networkDrives } = require('./git-init');
 const { createReviewGit } = require('./review-git');
 const { Secrets } = require('./secrets');
 const { createTestReminder, detectTests } = require('./testcheck');
@@ -424,12 +424,13 @@ async function launchPty(o) {
 }
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
-// pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), repo }.
+// pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), left (la
+// frase de las carpetas que se quedan fuera por su nombre, o ''), repo }.
 // label: quién lo pide, para el registro ('SuperPowers' o 'Codex asesora').
 async function powerGit(folder, label = 'SuperPowers') {
   const git = await ensureRepo(folder, { log: appLog, label });
   if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de ${label} en ${folder}: no se crea (${git.reason})`);
-  return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, repo: isGitRepo(folder) };
+  return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, left: describeLeft(git.left), repo: isGitRepo(folder) };
 }
 
 // ¿Por qué no se debe crear git en esa carpeta? (null si se puede.) Lo mismo que mirará git-init.js al

@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.50.2 — 2026-12-08
+- Al crear el git local para que Codex pueda revisar, ClaudHome dice ahora qué carpetas se han quedado fuera solo por su nombre («dist», «build», «coverage»). Suelen ser resultados generados, pero a veces guardan código (por ejemplo, «scripts/build»): así sabes que Codex no revisará lo que cambie en ellas. No se nombran las que tu proyecto ya ignora ni las de dependencias (node_modules y parecidas).
+
 ## 0.50.1 — 2026-12-08
 - El porcentaje del límite de Claude de la barra inferior ya no se queda más alto que el real hasta la renovación. Antes, dentro del mismo periodo solo podía subir; ahora ClaudHome distingue un dato recién leído de uno que una sesión parada repite, y con uno recién leído también baja (por ejemplo, tras un cambio de plan o al entrar con otra cuenta).
 - La barra dice de cuándo es ese porcentaje: al pasar el ratón, siempre («Dato leído hoy a las 16:50»), y en la propia barra si tiene más de una hora («dato de hoy 13:52»). Llega con cada respuesta de Claude en ClaudHome, así que entre una y otra no incluye lo que uses en claude.ai o en otro equipo.
