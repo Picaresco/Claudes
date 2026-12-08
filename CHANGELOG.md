@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.49.2 — 2026-12-08
+- Una pestaña ya no se queda sin cambiar de cuenta, ni con «En segundo plano» para siempre, por la vigilancia de páginas publicadas que Claude Code pone por su cuenta («live updates for artifacts»: espera comentarios). No es trabajo y no termina nunca, pero ClaudHome la contaba como tal: la pestaña no cambiaba de cuenta ni de modelo, no se dormía y avisaba al cerrar. Ahora no cuenta.
+
 ## 0.49.1 — 2026-12-08
 - Al cambiar de cuenta, ClaudHome ya no pregunta «¿conversaciones nuevas o una copia?» cuando no hace falta. La 0.49.0 preguntaba también por conversaciones que Claude Code deja seguir sin más (las empezadas antes de que vigilara de qué cuenta es cada una, o las que ya son de la cuenta a la que pasas), y si elegías «Empezar conversaciones nuevas» dejabas aparcada una conversación que podías seguir. Ahora mira lo que Claude Code tiene apuntado en cada conversación y pregunta solo por las que de verdad no dejará seguir.
 

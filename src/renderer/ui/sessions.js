@@ -157,6 +157,7 @@ export async function startClaude(view) {
   view.images = new Map(); // otra sesión de Claude: su numeración de imágenes empieza de nuevo
   view.usage = null; // llenado de la conversación: llega con la línea de estado
   view.keepAwake = false; // pasa a true si Claude deja algo en marcha (no se duerme)
+  view.quietNoted = false; // lo que vigila Claude Code por su cuenta se anota una vez por sesión
   view.pendingModel = false; // ya arranca con lo que se haya elegido
   setStatus(view, 'starting');
   // Una misma conversación no se abre en dos pestañas a la vez.

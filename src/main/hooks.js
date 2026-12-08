@@ -218,7 +218,7 @@ function narration(eventName, payload) {
     // pararse Claude, el número de todo lo que sigue en marcha.
     leftRunning: eventName === 'PostToolUse' && payload.tool_response && typeof payload.tool_response === 'object' ? s(payload.tool_response.backgroundTaskId, 100) : null,
     running: eventName === 'Stop' && Array.isArray(payload.background_tasks)
-      ? payload.background_tasks.map((t) => (t && typeof t.id === 'string' ? t.id.slice(0, 100) : null)).filter(Boolean).slice(0, 200) : null,
+      ? workingTasks(payload).map((t) => (typeof t.id === 'string' ? t.id.slice(0, 100) : null)).filter(Boolean).slice(0, 200) : null,
   };
 }
 
@@ -259,6 +259,25 @@ function leavesRunning(tool, input) {
   if (LONG_LIVED_TOOLS.has(tool)) return true;
   return Boolean(input && typeof input === 'object' && input.run_in_background);
 }
+// Lo que Claude Code deja en segundo plano por su cuenta sin que sea trabajo: la vigilancia de las
+// páginas publicadas desde la conversación («live updates for artifacts …»: espera comentarios). No
+// hace nada mientras tanto, no termina nunca y, si se corta, la vuelve a poner sola. Visto el
+// 2026-12-08: contaba como trabajo en marcha, y la pestaña ni cambiaba de cuenta ni se dormía, con
+// «En segundo plano» sin fin. Se reconoce por cómo la llama Claude Code (2.1.339), que es lo que salía en la
+// cabecera; si la llama de otra forma, vuelve a contar (como antes).
+const QUIET = /^live updates for artifacts?\b/i;
+// (Con el mismo texto que saldría en la cabecera: su orden o, si no lleva, su descripción.)
+const quietText = (t) => String(t.command || t.description || '').trim();
+const isQuiet = (t) => QUIET.test(quietText(t));
+const listed = (payload) => (Array.isArray(payload.background_tasks) ? payload.background_tasks.filter((t) => t && typeof t === 'object') : []);
+// De lo que sigue en segundo plano al pararse, lo que es trabajo…
+const workingTasks = (payload) => listed(payload).filter((t) => !isQuiet(t));
+// …y lo que se deja fuera: [{ type, label }], para decirlo en el registro.
+function quietTasks(eventName, payload) {
+  if (eventName !== 'Stop') return [];
+  return listed(payload).filter(isQuiet).slice(0, 10).map((t) => ({ type: typeof t.type === 'string' ? t.type.slice(0, 40) : null, label: bgLabel(quietText(t)) }));
+}
+
 // Y lo que Claude Code pasa solo a segundo plano: una orden que llega a su límite de tiempo sigue
 // trabajando (su respuesta trae `backgroundTaskId`), y al pararse, `background_tasks` dice lo que
 // sigue en marcha. Visto el 2026-12-03: «Juego-Edificio» se durmió con un ajuste de 10 minutos
@@ -266,7 +285,7 @@ function leavesRunning(tool, input) {
 function leftInBackground(eventName, payload) {
   const response = payload.tool_response;
   if (eventName === 'PostToolUse' && response && typeof response === 'object' && typeof response.backgroundTaskId === 'string' && response.backgroundTaskId) return true;
-  return eventName === 'Stop' && Array.isArray(payload.background_tasks) && payload.background_tasks.length > 0;
+  return eventName === 'Stop' && workingTasks(payload).length > 0;
 }
 
 // Lo que Claude le pide a Codex. Si tarda más de 2 minutos, pasa a segundo plano: Claude Code contesta
@@ -304,8 +323,8 @@ function backgroundStart(eventName, payload) {
 // p. ej. en un aviso demasiado grande): entonces no se quita nada de lo que se sabía.
 function backgroundList(eventName, payload) {
   if (eventName !== 'Stop' || !Array.isArray(payload.background_tasks)) return null;
-  return payload.background_tasks
-    .filter((t) => t && typeof t.id === 'string' && (t.status === undefined || t.status === 'running'))
+  return workingTasks(payload)
+    .filter((t) => typeof t.id === 'string' && (t.status === undefined || t.status === 'running'))
     .slice(0, 50)
     .map((t) => ({ id: t.id.slice(0, 100), label: bgLabel(t.command || t.description || t.type) || 'Una tarea' }));
 }
@@ -527,6 +546,7 @@ class HookServer {
         backgroundTask: backgroundTask(eventName, payload),
         backgroundStart: backgroundStart(eventName, payload),
         backgroundList: backgroundList(eventName, payload),
+        backgroundQuiet: quietTasks(eventName, payload), // lo que no cuenta como trabajo (la vigilancia de artefactos)
         finishedTasks: eventName === 'UserPromptSubmit' ? finishedTasks({ request: payload.prompt }) : [],
         stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,
         // Para emparejar el antes y el después de una misma llamada.
@@ -657,4 +677,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts, backgroundStart, backgroundList };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks };

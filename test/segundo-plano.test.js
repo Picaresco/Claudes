@@ -5,10 +5,34 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { backgroundStart, backgroundList } = require('../src/main/hooks');
+const { backgroundStart, backgroundList, quietTasks, narration } = require('../src/main/hooks');
 const { createAutoBackground: createMainPush, CTRL_B } = require('../src/main/auto-background');
 
 const load = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'background-tasks.js')));
+
+// Visto el 2026-12-08: Claude Code deja en segundo plano, por su cuenta, una vigilancia de las páginas
+// publicadas desde la conversación («live updates for artifacts»: espera comentarios). No trabaja en
+// nada ni termina nunca, y contaba como trabajo en marcha: la pestaña no cambiaba de cuenta, no se
+// dormía y enseñaba «En segundo plano» sin fin.
+const WATCH = { id: 'm1', type: 'monitor', status: 'running', description: 'live updates for artifacts 484fa94c' };
+const SHELL = { id: 'b1', type: 'shell', status: 'running', command: 'python descargar_bots.py' };
+
+test('la vigilancia de artefactos de Claude Code no cuenta como trabajo en segundo plano', () => {
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [WATCH] }), []);
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [WATCH, SHELL] }), [{ id: 'b1', label: 'python descargar_bots.py' }]);
+  assert.deepEqual(narration('Stop', { background_tasks: [WATCH, SHELL] }).running, ['b1']);
+  // Queda dicho aparte qué se ha dejado fuera y de qué tipo es (para el registro).
+  assert.deepEqual(quietTasks('Stop', { background_tasks: [WATCH, SHELL] }), [{ type: 'monitor', label: 'live updates for artifacts 484fa94c' }]);
+  assert.deepEqual(quietTasks('Stop', { background_tasks: [SHELL] }), []);
+  assert.deepEqual(quietTasks('PostToolUse', { background_tasks: [WATCH] }), []);
+  // Venga el nombre como descripción o como orden (lo que sale en la cabecera), es la misma vigilancia.
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [{ id: 'm2', status: 'running', command: 'live updates for artifact 718d9b0d' }] }), []);
+  // Una orden de verdad descrita parecido sí cuenta: lo que manda es la orden.
+  const order = { id: 'b2', type: 'shell', status: 'running', description: 'live updates for artifacts', command: 'node servir.js' };
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [order] }), [{ id: 'b2', label: 'node servir.js' }]);
+  // Y otra tarea sin orden (un agente) también.
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [{ id: 'a1', type: 'local_agent', description: 'Revisar los artifacts' }] }), [{ id: 'a1', label: 'Revisar los artifacts' }]);
+});
 
 test('de los hooks: la tarea que pasa a segundo plano y la lista al pararse, sin claves ni salida', () => {
   const post = (tool, input, response, more = {}) => backgroundStart('PostToolUse', { tool_name: tool, tool_input: input, tool_response: response, ...more });

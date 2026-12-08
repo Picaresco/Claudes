@@ -66,7 +66,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   await waitFor(() => events.length === 1);
   assert.deepEqual({ ...events[0], size: null }, {
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
-    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, backgroundStart: null, backgroundList: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, reason: null, readCut: false,
+    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, backgroundStart: null, backgroundList: null, backgroundQuiet: [], stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, reason: null, readCut: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
     toolUseId: 'tu1', relayed: false, shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».
@@ -421,6 +421,12 @@ test('lo que Claude Code pasa solo a segundo plano también cuenta como «deja a
   await post(urlOf('PostToolUse'), { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'tu2', tool_response: { stdout: 'a', stderr: '', interrupted: false } });
   await post(urlOf('Stop'), { session_id: 's1', background_tasks: [{ id: 'beo1ij010', type: 'shell', status: 'running', command: 'node ajuste.js' }] });
   await post(urlOf('Stop'), { session_id: 's1', background_tasks: [] });
-  await waitFor(() => events.length === 4);
-  assert.deepEqual(events.map((e) => e.background), [true, false, true, false]);
+  // La vigilancia de artefactos que pone Claude Code por su cuenta no es «algo en marcha» (la pestaña se
+  // puede dormir y cambiar de cuenta), pero se dice aparte.
+  await post(urlOf('Stop'), { session_id: 's1', background_tasks: [{ id: 'm1', type: 'monitor', status: 'running', description: 'live updates for artifacts 484fa94c' }] });
+  await waitFor(() => events.length === 5);
+  assert.deepEqual(events.map((e) => e.background), [true, false, true, false, false]);
+  assert.deepEqual(events[4].backgroundList, []);
+  assert.deepEqual(events[4].backgroundQuiet, [{ type: 'monitor', label: 'live updates for artifacts 484fa94c' }]);
+  assert.deepEqual(events[3].backgroundQuiet, []);
 });

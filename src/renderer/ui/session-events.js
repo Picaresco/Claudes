@@ -124,6 +124,12 @@ export function onHook(tabId, ev) {
   // El chip «En segundo plano» y el Ctrl+B por ti (background.js). Si cambia lo que sigue en segundo
   // plano, se vuelve a contar lo que hay en marcha (el aviso al cerrar), aunque no cambie el estado.
   if (backgroundHook(tabId, ev)) renderStatusbar();
+  // Lo que Claude Code deja en segundo plano sin que sea trabajo (su vigilancia de artefactos): no
+  // cuenta, y se anota una vez por sesión qué es.
+  if (ev.backgroundQuiet && ev.backgroundQuiet.length && !view.quietNoted) {
+    view.quietNoted = true;
+    api.log(`«${view.tab.name}»: Claude Code vigila en segundo plano (${ev.backgroundQuiet.map((t) => `${t.type || 'sin tipo'}: ${t.label}`).join('; ')}); no cuenta como trabajo en marcha`);
+  }
   if (ev.background && !view.keepAwake) {
     view.keepAwake = true; // ha dejado algo en marcha: esta sesión no se duerme
     api.log(`«${view.tab.name}» deja ${ev.toolName || 'una tarea en segundo plano'} en marcha: no se dormirá`);
