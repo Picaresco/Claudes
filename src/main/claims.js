@@ -20,12 +20,22 @@ const clean = (text) => maskSecrets(redact(String(text || '')));
 // «Las pruebas pasan», «todas las pruebas han pasado», «la suite está en verde», «all tests
 // pass», «pruebas: 24/24 ✓»… dicho de todas y como resultado de ahora («the test passed», en
 // singular, es de una).
+// También con el número («las 923 pruebas pasan»), con «tests» y con «la batería».
 const PASS = new RegExp([
-  String.raw`\b(?:todas\s+)?las\s+pruebas\s+(?:ya\s+|siguen\s+)?(?:pasan|han\s+pasado|están\s+en\s+verde|salen\s+bien)\b`,
-  String.raw`\bpasan\s+(?:ya\s+)?(?:todas\s+)?las\s+pruebas\b`,
-  String.raw`\b(?:la\s+)?suite\s+(?:pasa|está\s+en\s+verde|en\s+verde)\b`,
-  String.raw`\b(?:all\s+)?(?:the\s+)?tests\s+(?:now\s+)?(?:pass(?:ed)?|are\s+(?:passing|green))\b`,
+  String.raw`\b(?:tod[ao]s\s+)?(?:las|los)\s+(?:\d+\s+)?(?:pruebas|tests)\s+(?:ya\s+)?(?:pasan|han\s+pasado|siguen\s+pasando|siguen\s+en\s+verde|están\s+en\s+verde|salen\s+bien)\b`,
+  String.raw`\bpasan\s+(?:ya\s+)?(?:tod[ao]s\s+)?(?:las|los)\s+(?:\d+\s+)?(?:pruebas|tests)\b`,
+  String.raw`\b\d+\s+(?:pruebas|tests)\s+(?:pasan|han\s+pasado)\b`,
+  String.raw`\b(?:la\s+)?(?:suite|bater[ií]a)(?:\s+de\s+pruebas)?\s+(?:pasa|está\s+en\s+verde|en\s+verde)\b`,
+  String.raw`\b(?:all\s+)?(?:the\s+)?(?:\d+\s+)?tests\s+(?:now\s+|still\s+)?(?:pass(?:ed)?|are\s+(?:passing|green))\b`,
+  String.raw`\btests?:?\s+\d+\s+passed\b`,
+  String.raw`\b(?:test\s+)?suite\s+(?:passes|passed|is\s+green)\b`,
 ].join('|'), 'i');
+// «Sin fallos», «0 fallos», «no failures»: dicen que no falla ninguna, no niegan nada.
+const NO_FAILS = /\b(?:sin|0|cero|ning[uú]n|ninguna?|no|without|zero)\s+(?:fallos?|fallan?|fallando|errores|error|failures?|failed|failing|errors?)\b/gi;
+// Lo que, dicho antes, la deja en un encargo o en algo por hacer («falta ver que las pruebas pasan»,
+// «comprueba que…»). Dicho después habla de otra cosa («las pruebas pasan, queda subir el cambio»).
+const PENDING = /\b(?:faltan?|quedan?|luego|comprueba|compruebe|verifica|verifique|asegúrate|hay\s+que|antes\s+de|para\s+que|needs?\s+to|make\s+sure|check\s+(?:that|whether|if)|verify\s+that|still\s+have\s+to)\b/i;
+const QUESTION = /¿|\?[\s)"'»*_]*$/;
 // «Pruebas: 24/24 ✓»: solo si son todas (23/24 no lo es).
 const FRACTION = /\b(?:pruebas|tests?)\s*:?\s*(\d+)\s*\/\s*(\d+)\s*(?:✓|✔|ok|pasan|passed|en\s+verde)/i;
 // Lo que hace que la frase no afirme que ahora pasan todas: condiciones y futuros, negaciones y
@@ -47,9 +57,17 @@ function passClaim(text) {
   const body = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/^\s*>.*$/gm, ' ');
   for (const sentence of body.split(/(?<=[.!?])\s+|\n+/)) {
     const s = sentence.replace(/`[^`]*`/g, ' ').trim();
-    if (!s || NOT_NOW.test(s) || NEGATED.test(s) || PARTIAL.test(s)) continue;
+    if (!s) continue;
+    const plain = s.replace(NO_FAILS, ' ');
+    if (NOT_NOW.test(s) || NEGATED.test(plain) || PARTIAL.test(s)) continue;
+    // La pregunta y lo pendiente se miran en la parte de la frase que lo afirma: «las pruebas pasan,
+    // ¿publicamos?» y «queda documentarlo, las pruebas pasan» sí afirman; «¿las pruebas pasan?», no.
+    const claimed = plain.split(/[,;]|\s+(?:y|and)\s+/).some((part) => {
+      const said = PASS.exec(part);
+      return Boolean(said) && !QUESTION.test(part) && !PENDING.test(part.slice(0, said.index));
+    });
     const fraction = FRACTION.exec(s);
-    if (!PASS.test(s) && !(fraction && fraction[1] === fraction[2] && Number(fraction[1]) > 0)) continue;
+    if (!claimed && !(fraction && fraction[1] === fraction[2] && Number(fraction[1]) > 0 && !QUESTION.test(s))) continue;
     return clip(clean(s).replace(/^[-*\d.)\s]+/, '').replace(/\*\*/g, ''), 160);
   }
   return null;
@@ -63,8 +81,9 @@ function contrast(text, facts) {
     return { said, seen: `la última vez que se pasaron en esta tarea terminaron con error${facts.failed ? ` (${facts.failed})` : ''}`, hard: true };
   }
   if (!facts.ran) return { said, seen: 'en esta tarea no se han visto pasar', hard: false };
-  if (facts.launched) return { said, seen: 'se lanzaron en segundo plano y no se ha visto cómo acabaron', hard: false };
+  if (facts.launched || facts.verdict === 'launched') return { said, seen: 'se lanzaron en segundo plano y no se ha visto cómo acabaron', hard: false };
   if (facts.verdict === 'pending') return { said, seen: 'se cambió código después de la última vez que se pasaron', hard: false };
+  if (facts.verdict === 'partial') return { said, seen: 'solo se ha visto pasar una parte de la batería', hard: false };
   return null;
 }
 
@@ -126,7 +145,8 @@ const DEEP_ARGS = haikuArgs(DEEP_SYSTEM);
 function seenText(facts) {
   const f = facts || {};
   const verdict = {
-    ok: 'pasadas después del último cambio', failing: 'la última vez fallaron', pending: 'hay cambios sin probar después',
+    ok: 'pasadas después del último cambio', partial: 'solo se ha pasado una parte de la batería después del último cambio',
+    launched: 'lanzadas en segundo plano; no se ha visto cómo acabaron', failing: 'la última vez fallaron', pending: 'hay cambios sin probar después',
     none: 'no se han pasado (no había o no hacía falta)', unknown: 'no se sabe cómo han ido',
   }[f.verdict] || 'no se sabe cómo han ido';
   const counts = f.tests ? ` (última ejecución: ${f.tests.pass} pasan, ${f.tests.fail} fallan)` : '';

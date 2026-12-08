@@ -115,7 +115,7 @@ function coverageOfChanges({ dir, coverageDir, diff }) {
     if (!MEASURABLE.test(name)) { sinMedir.push(name); continue; }
     let text;
     try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
-    const counted = new Set(significant(text).map((s) => s.i));
+    const counted = new Set(significant(text, name).map((s) => s.i));
     const lines = [...set].map((n) => n - 1).filter((i) => counted.has(i));
     if (lines.length) wanted.set(name, { text, lines });
   }
@@ -183,4 +183,4 @@ function coverageOfChanges({ dir, coverageDir, diff }) {
   return { medida: true, motivo: null, lineas, ejecutadas, parte: lineas ? ejecutadas / lineas : 1, sinEjecutar, sinMedir };
 }
 
-module.exports = { coverageOfChanges, changedLines, projectLoaded, paint, MIN_COVERED };
+module.exports = { coverageOfChanges, changedLines, projectLoaded, paint, MIN_COVERED, TEST_PATH };

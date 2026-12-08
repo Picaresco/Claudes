@@ -42,12 +42,19 @@ const BORING = /^[\s{}()[\];,]*$/;
 const COMMENT = /^(?:\/\/|\/\*|\*|#(?!include|define|if|endif)|--|<!--|'|REM\b)/i;
 const IMPORT = /^(?:import\b|from\s+\S+\s+import\b|export\s+\*\s+from|(?:const|let|var)\s+[\w{},\s]+=\s*require\(|using\s+[\w.]+;|#include\b|package\s+[\w.]+;?$|require\s*\()/;
 
-// Las líneas con contenido de un texto: [{ i (número de línea), key (normalizada) }].
-function significant(text) {
+// En los lenguajes de llaves (JavaScript, C, Java…), una línea que empieza por una comilla, una
+// almohadilla, dos guiones o un asterisco pegado a un nombre es código («'suma': …», «#total = 0;»,
+// «--pendientes;», «*generador() {»): allí solo son comentarios «//», «/*» y las líneas de un bloque.
+const COMMENT_BRACES = /^(?:\/\/|\/\*|\*(?:\s|\/|$)|<!--|#!)/;
+
+// Las líneas con contenido de un texto: [{ i (número de línea), key (normalizada) }]. name: el
+// archivo, para saber qué es un comentario en su lenguaje (sin él, lo que lo sea en alguno).
+function significant(text, name = '') {
+  const comment = BRACES.test(name) ? COMMENT_BRACES : COMMENT;
   const out = [];
   text.split(/\r?\n/).forEach((line, i) => {
     const t = line.trim();
-    if (!t || BORING.test(t) || COMMENT.test(t) || IMPORT.test(t)) return;
+    if (!t || BORING.test(t) || comment.test(t) || IMPORT.test(t)) return;
     out.push({ i, key: t.replace(/\s+/g, ' ') });
   });
   return out;
@@ -303,7 +310,9 @@ function measureTexts(files) {
   let funciones = 0;
   let anidadas = 0;
   const per = [];
-  files.forEach(({ name, text }, f) => {
+  // Un cuaderno vacío o dañado no se puede medir: no cuenta (y se quita antes, para no descolocar a los demás).
+  const readable = files.filter(({ name, text }) => { try { codeLines(name, text); return true; } catch { return false; } });
+  readable.forEach(({ name, text }, f) => {
     const lines = codeLines(name, text);
     lineas += lines;
     const overFile = Math.max(0, lines - LONG_FILE);
@@ -313,7 +322,7 @@ function measureTexts(files) {
     funciones += ownFunctions;
     const ownNested = nested(text);
     anidadas += ownNested;
-    const s = significant(text);
+    const s = significant(text, name);
     sig.push(s);
     for (let k = 0; k + WINDOW <= s.length; k += 1) {
       const hash = crypto.createHash('sha1').update(s.slice(k, k + WINDOW).map((x) => x.key).join('\n')).digest('base64');

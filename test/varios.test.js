@@ -133,3 +133,73 @@ test('el plugin de diseño incluido está completo, con su skill y su licencia',
   assert.match(head[1], /^description: .{20,}$/m); // con ella decide Claude cuándo usarla
   assert.match(fs.readFileSync(path.join(dir, 'LICENSE'), 'utf8'), /Apache License/);
 });
+
+test('«Continuar» no retoma la conversación de otra carpeta de nombre parecido', (t) => {
+  // Claude Code guarda juntas las de «mi-app» y «mi.app» (cambia por «-» lo que no es letra ni cifra);
+  // cada conversación apunta su carpeta en sus líneas ("cwd").
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const mine = path.join(cfg, 'mi-app');
+  const other = path.join(cfg, 'mi.app');
+  const dir = path.join(cfg, 'projects', path.resolve(mine).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const [own, theirs, bare] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
+  const line = (cwd) => `${JSON.stringify({ type: 'user', cwd, message: { content: 'hola' } })}\n`;
+  fs.writeFileSync(path.join(dir, `${own}.jsonl`), line(mine));
+  fs.writeFileSync(path.join(dir, `${theirs}.jsonl`), line(other)); // la más reciente, pero de la otra carpeta
+  fs.writeFileSync(path.join(dir, `${bare}.jsonl`), ''); // sin apuntar carpeta: como hasta ahora, vale
+  const at = (name, ago) => { const time = Date.now() / 1000 - ago; fs.utimesSync(path.join(dir, `${name}.jsonl`), time, time); };
+  at(own, 600); at(bare, 1200); at(theirs, 0);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).sessionId, own);
+  assert.equal(sessions.plan({ cwd: other, mode: 'continue' }).sessionId, theirs);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue', exclude: [own] }).sessionId, bare);
+  // Escrita con otras mayúsculas o con la barra al final, es la misma carpeta (en Windows).
+  if (process.platform === 'win32') assert.equal(sessions.plan({ cwd: mine.toUpperCase() + path.sep, mode: 'continue' }).sessionId, own);
+});
+
+test('«Continuar» mira la carpeta de la conversación aunque la apunte lejos del principio', (t) => {
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const mine = path.join(cfg, 'mi-app');
+  const dir = path.join(cfg, 'projects', path.resolve(mine).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const theirs = '22222222-2222-4222-8222-222222222222';
+  const long = `${JSON.stringify({ type: 'summary', summary: 'x'.repeat(300 * 1024) })}\n`; // una primera línea larga, sin carpeta
+  fs.writeFileSync(path.join(dir, `${theirs}.jsonl`), `${long}${JSON.stringify({ type: 'user', cwd: path.join(cfg, 'mi.app') })}\n`);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).resumed, false);
+  assert.equal(sessions.plan({ cwd: path.join(cfg, 'mi.app'), mode: 'continue' }).sessionId, theirs);
+});
+
+test('«Continuar» no retoma una conversación enorme de la que no llega a saberse la carpeta', (t) => {
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const mine = path.join(cfg, 'mi-app');
+  const dir = path.join(cfg, 'projects', path.resolve(mine).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const huge = '22222222-2222-4222-8222-222222222222';
+  const filler = `${JSON.stringify({ type: 'summary', summary: 'x'.repeat(1024 * 1024) })}\n`;
+  const fd = fs.openSync(path.join(dir, `${huge}.jsonl`), 'w');
+  for (let i = 0; i < 17; i += 1) fs.writeSync(fd, filler); // 17 MB sin apuntar carpeta
+  fs.writeSync(fd, `${JSON.stringify({ type: 'user', cwd: path.join(cfg, 'mi.app') })}\n`);
+  fs.closeSync(fd);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).resumed, false);
+});
+
+test('«Continuar»: la carpeta de una conversación es la de su línea, no una que aparezca dentro', (t) => {
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const mine = path.join(cfg, 'repo');
+  const dir = path.join(cfg, 'projects', path.resolve(mine).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const only = '11111111-1111-4111-8111-111111111111';
+  fs.writeFileSync(path.join(dir, `${only}.jsonl`), `${JSON.stringify({ toolUseResult: { cwd: path.join(cfg, 'tmp') }, cwd: mine })}\n`);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).sessionId, only);
+});

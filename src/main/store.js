@@ -5,6 +5,8 @@
 //   nada hasta volver a abrir la app: guardar pisaría lo que no se ha podido leer.
 // - Si falta o está dañado (entonces se aparta, sin pisar lo apartado antes), se recupera la copia
 //   buena. Si la copia está ocupada, tampoco se guarda nada: es lo único que queda.
+// - Un archivo válido pero vacío («{}») con una copia buena que sí tiene datos se trata como dañado:
+//   la app nunca lo deja así una vez que ha guardado algo, y darlo por bueno borraría la copia.
 // - Se escribe en un archivo aparte, se lleva al disco (fsync) y se cambia de una vez. Cada
 //   pocos minutos, lo que había antes de guardar pasa a ser la copia buena («state.json.bak»).
 // Lo que haya salido mal queda en `problem` ({ kind, detail }) y se avisa con onProblem:
@@ -20,6 +22,7 @@ const SAVE_RETRY = 5000;
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const isState = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const hasData = (value) => isState(value) && Object.keys(value).length > 0;
 function parse(raw) {
   try {
     const value = JSON.parse(raw);
@@ -69,13 +72,19 @@ class Store {
   load() {
     const main = this.readFile(this.file);
     const data = 'raw' in main ? parse(main.raw) : null;
-    if (data) {
+    if (hasData(data)) {
       this.data = data;
       this.saveBackup();
       return;
     }
     const copy = this.readFile(this.backup);
     const saved = 'raw' in copy ? parse(copy.raw) : null;
+    // Vacío pero válido: es lo que hay, salvo que la copia buena tenga datos (o no se pueda leer ahora).
+    if (data && !hasData(saved) && !copy.error) {
+      this.data = data;
+      this.saveBackup();
+      return;
+    }
     if (main.missing && copy.missing) return; // primera vez: aún no hay nada guardado
     this.data = saved || {};
     const busy = main.error || copy.error;
@@ -143,7 +152,13 @@ class Store {
 
   // Antes de guardar: lo que hay en disco, si está bien, pasa a ser la copia buena.
   refreshBackup() {
-    try { if (parse(fs.readFileSync(this.file, 'utf8'))) this.saveBackup(); } catch { /* aún no hay archivo */ }
+    try {
+      const now = parse(fs.readFileSync(this.file, 'utf8'));
+      if (!now) return;
+      // Un archivo que alguien ha vaciado no sustituye a una copia con datos.
+      if (!hasData(now)) { let kept = null; try { kept = parse(fs.readFileSync(this.backup, 'utf8')); } catch { /* sin copia */ } if (hasData(kept)) return; }
+      this.saveBackup();
+    } catch { /* aún no hay archivo */ }
   }
 
   close() {

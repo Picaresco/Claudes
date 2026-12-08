@@ -131,7 +131,10 @@ function parseLines(stdout) {
 // gather, gap: esperas (ms).
 // La pasada final de SuperPowers en una frase (lo que se ve al pasar el ratón por la tarjeta).
 function passText(pass) {
-  const tests = { ok: 'pruebas pasadas', failing: 'pruebas que fallan', pending: 'cambios sin probar', none: 'sin pruebas que pasar', unknown: 'pruebas sin saber' }[pass.tests] || 'pruebas sin saber';
+  const tests = {
+    ok: 'pruebas pasadas', partial: 'solo una parte de las pruebas', launched: 'pruebas en segundo plano, sin resultado', failing: 'pruebas que fallan',
+    pending: 'cambios sin probar', none: 'sin pruebas que pasar', unknown: 'pruebas sin saber',
+  }[pass.tests] || 'pruebas sin saber';
   const shots = { ok: `${pass.captured} captura${pass.captured === 1 ? '' : 's'}`, missing: 'algo visual sin capturas después del cambio', skip: 'nada visual' }[pass.captures] || '';
   const codex = { running: 'Codex revisa', clean: 'Codex sin objeciones', found: `Codex: ${pass.found || 0} posibles problemas`, nothing: 'Codex sin cambios que revisar', none: 'Codex no ha podido revisar', off: 'sin Codex' }[pass.codex] || '';
   const repro = { ok: 'fallo reproducido antes del arreglo', missing: 'fallo sin reproducir antes del arreglo' }[pass.repro] || '';
@@ -815,4 +818,4 @@ function createNarrator({
   return { event, review, exited, captured, setEnabled, isEnabled: () => isOn, get, forget, stop };
 }
 
-module.exports = { createNarrator, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };
+module.exports = { createNarrator, passText, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };

@@ -126,16 +126,38 @@ const sameRepo = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b
 // («could not find any issues» sí es un veredicto: no encontró nada).
 const INCONCLUSIVE = /\b(?:could not|couldn't|cannot|can't|unable to|was not able to|wasn't able to|failed to)\b[^.\n]{0,80}\b(?:review|inspect|read|access|run|load|open|determine)\b|\bplease (?:provide|share|paste|send)\b|\bno (?:he|ha|hemos|han|se ha) podido\b|\bno (?:puedo|pude|es posible)\b|\b(?:proporciona|comparte|pega)(?:me)? el diff\b/i;
 
+// …o que no ha llegado a ver los cambios (sin acceso, sin el diff, cortada a medias).
+const NOT_SEEN = /\b(?:did not|didn't|have not|haven't|was not able to|wasn't able to|not able to)\s+(?:\w+\s+){0,2}(?:review|inspect|examin|check|read|look)\w*\b|\b(?:did not|didn't|do not|don't|does not|doesn't) have (?:access\b|(?:the |any )?(?:diff|changes|files|repository|repo)\b)|\b(?:no|without) access to\b|\bsandbox (?:prevented|blocked|denied|rejected)\b|\b(?:review|analysis) (?:was )?(?:stopped|interrupted|cut short|truncated|incomplete)\b|\b(?:my|our) context window\b|\bran out of context\b|\b(?:review|analysis|session|i|we)\s+(?:\w+\s+){0,2}timed out\b|\b(?:diff|changes) (?:is|are|was|were) (?:not available|unavailable|missing|empty)\b|\bno tengo acceso\b|\bsin acceso a\b|\bno (?:he|ha|hemos|han|se han?) (?:revisado|mirado|comprobado|le[ií]do|visto|inspeccionado)\b/i;
+// …o que dice que el cambio está mal sin etiquetar ningún hallazgo.
+const WRONG = /\b(?:patch|change|diff|code|fix) is (?:incorrect|wrong|broken|unsafe)\b|\bshould not be merged\b|\bdo not merge\b|\bel (?:cambio|parche) (?:es incorrecto|está mal)\b/i;
+// Un hallazgo sin su etiqueta [Pn]: una viñeta que acaba señalando un archivo y sus líneas
+// («- Falta comprobar el usuario — src/auth.js:10-12»).
+const BARE_FINDING = /^[ \t]*[-*] \S.*\s[—–-]\s\S+:\d+(?:-\d+)?[ \t]*$/gm;
+const FINDINGS_HEAD = /^[ \t]*(?:(?:full )?review comments?|findings?|issues?|problems?|hallazgos?|problemas?):[ \t]*$/im;
+// Dicho de todo el cambio («No issues found.»), no de una parte («No issues in the UI.»).
+const SAYS_CLEAN = /\bno (?:issues?|findings?|problems?|bugs?|defects?|concerns?)(?: (?:were |was )?(?:found|detected|identified|to report))?\s*(?:[.!]|$)|\blooks? (?:good|correct|fine)\b|\bsin (?:problemas|hallazgos|fallos)\s*(?:[.!]|$)|\bno (?:he|ha) encontrado (?:ning[uú]n |ninguna? )?(?:problemas?|fallos?|errores?)\b/im;
+
 // Lo que dice la revisión: { state: 'found' | 'clean' | 'unclear', parsed, count, priorities }.
-// Sin hallazgos legibles pero con marcas [Pn], se trata como hallazgos (se pasa el texto
-// tal cual); sin texto, no hay veredicto.
+// Sin hallazgos legibles pero con marcas [Pn] o con viñetas que señalan un archivo y sus líneas,
+// se trata como hallazgos (se pasa el texto tal cual; sin etiqueta, prioridad media). «Limpio»
+// es lo que queda cuando hay texto y no dice que no ha podido revisar, que no ha visto los
+// cambios ni que están mal: Codex no tiene una frase fija para «sin problemas» (lo normal es un
+// resumen del cambio), así que no se puede exigir una.
 function verdict(parsed, text) {
   if (parsed.findings.length) {
     return { state: 'found', count: parsed.findings.length, priorities: parsed.findings.map((f) => f.priority) };
   }
-  const marks = [...String(text).matchAll(/\[P([0-3])\]/g)].map((m) => Number(m[1]));
+  const said = String(text).replace(/[‘’]/g, "'"); // «didn’t» con apóstrofo tipográfico
+  const marks = [...said.matchAll(/\[P([0-3])\]/g)].map((m) => Number(m[1]));
   if (marks.length) return { state: 'found', count: marks.length, priorities: marks };
-  const clear = String(text).trim() && !INCONCLUSIVE.test(String(text));
+  // Tras decir que no ve problemas, esas viñetas son lo que ha comprobado («- Verified retry
+  // behavior — src/net.js:12»), no hallazgos; bajo un encabezado de hallazgos, siempre lo son. Dicho
+  // después de ellas no cuenta: puede hablar de otra cosa («No issues in the UI»).
+  const first = said.search(new RegExp(BARE_FINDING.source, 'm'));
+  const before = first < 0 ? said : said.slice(0, first);
+  const bare = FINDINGS_HEAD.test(said) || !SAYS_CLEAN.test(before) ? said.match(BARE_FINDING) || [] : [];
+  if (bare.length) return { state: 'found', count: bare.length, priorities: bare.map(() => 2) };
+  const clear = said.trim() && !INCONCLUSIVE.test(said) && !NOT_SEEN.test(said) && !WRONG.test(said);
   return { state: clear ? 'clean' : 'unclear', count: 0, priorities: [] };
 }
 
@@ -523,7 +545,9 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       return null;
     }
     log(`revisión de Codex: ${v.count} hallazgos en ${result.seconds} s`);
-    post({ state: v.state, count: v.count, priorities: v.priorities, seconds: result.seconds, file, partial });
+    // ids: cada hallazgo por su título y su archivo (sin las líneas, que cambian al corregir), para no contarlo dos veces.
+    const ids = v.state === 'found' ? parsed.findings.map((f) => `${f.title}|${String(f.location || '').replace(/:[0-9-]+$/, '')}`) : [];
+    post({ state: v.state, count: v.count, priorities: v.priorities, seconds: result.seconds, file, partial, ...(ids.length ? { ids } : {}) });
     if (v.state !== 'found') return null;
     const reason = reasonFor(parsed, result.text, result.effort, result.model);
     return { decision: 'block', reason: partial ? `Aviso: Codex no ha podido leer parte del proyecto (${readWhy()}), así que su revisión puede estar incompleta.\n\n${reason}` : reason };

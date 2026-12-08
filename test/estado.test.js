@@ -155,3 +155,39 @@ test('si no se puede guardar lo dice una vez, no pierde los datos y lo consigue 
   assert.ok(!fs.existsSync(path.join(blocker, 'state.json.tmp')));
   store.close(); // sin reintentos pendientes
 });
+
+test('un archivo vacío pero válido no borra la copia buena', (t) => {
+  const file = scene(t, '{}'); // p. ej. lo deja así un programa de copias o una mano ajena
+  fs.writeFileSync(`${file}.bak`, JSON.stringify(GOOD));
+  const problems = [];
+  const store = new Store(file, { ...quick, onProblem: (p) => problems.push(p.kind) });
+  assert.deepEqual(store.get('ui'), GOOD.ui); // se recupera de la copia…
+  assert.deepEqual(problems, ['recovered']); // …y se dice
+  assert.deepEqual(read(`${file}.bak`), GOOD); // …sin pisarla
+  // Al guardar y volver a abrir, todo sigue ahí.
+  store.set('nota', 'x');
+  assert.equal(store.flush(), true);
+  store.close();
+  const again = new Store(file, quick);
+  assert.deepEqual(again.get('ui'), GOOD.ui);
+  assert.equal(again.get('nota'), 'x');
+  assert.deepEqual(read(`${file}.bak`).ui, GOOD.ui);
+  again.close();
+  // Sin copia con datos, un archivo vacío es lo que hay (la primera vez, a medias).
+  const empty = scene(t, '{}');
+  const first = new Store(empty, quick);
+  assert.equal(first.problem, null);
+  first.close();
+});
+
+test('al poner la copia al día, un archivo vacío no sustituye a una copia con datos', (t) => {
+  let clock = 0;
+  const file = scene(t, JSON.stringify(GOOD));
+  const store = new Store(file, { ...quick, now: () => clock });
+  fs.writeFileSync(file, '{}'); // algo lo vacía con la app abierta
+  clock += 10 * 60 * 1000; // toca renovar la copia
+  store.set('nota', 'x');
+  assert.equal(store.flush(), true);
+  assert.deepEqual(read(`${file}.bak`).ui, GOOD.ui); // la copia buena no se cambia por el archivo vacío
+  store.close();
+});

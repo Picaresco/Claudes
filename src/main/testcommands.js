@@ -7,8 +7,10 @@
 //   cuentan. Tampoco lo que puede no haberse ejecutado («lint || npm test»).
 // - Si han pasado o han fallado se sabe por cómo termina la orden (Claude Code lo dice) y,
 //   cuando eso no lo aclara («npm test | tail», «npm test; git status»), por el resumen
-//   que escriben las herramientas de pruebas («1 failed»). Ante la duda, no se da por
-//   fallado.
+//   que escriben las herramientas de pruebas («1 failed», «ℹ fail 0»). Ante la duda no se
+//   dan por falladas ni por pasadas: sin un resumen a la vista, no se sabe (null).
+// - De cada orden se dice también si pasa solo una parte de la batería (un archivo, un caso
+//   o un filtro por nombre): `part`, con `sel` (qué parte; no se enseña ni se guarda).
 const os = require('os');
 const path = require('path');
 
@@ -116,6 +118,65 @@ function noRun(exe, args) {
   return args.some((arg) => { const name = arg.split('=')[0]; return NO_RUN.has(name.toLowerCase()) || own.includes(name); });
 }
 
+// ¿Pasa solo una parte de la batería? Un archivo o un caso concretos, o un filtro por nombre.
+// Devuelve qué parte ('' si es la batería entera). Con un gestor de paquetes solo cuenta lo que
+// llega al guion de pruebas («npm test -- archivo», «yarn test archivo»); lo que elige paquetes
+// de un monorepo (--filter, -w) ya lo dicen `scope` y `select`.
+const PACKAGERS = new Set(['pnpm', 'yarn', 'bun']);
+const PART_FLAGS = new Set(['-t', '--testNamePattern', '--test-name-pattern', '--grep', '-g', '--fgrep', '-k', '--lf', '--last-failed', '-run', '--filter', '--tests',
+  '--only', '--test-only', '--onlyChanged', '--changed', '--findRelatedTests', '--testPathPattern', '--testPathPatterns', '--onlyFailures', '-Dtest']);
+// Opciones cuyo valor es un archivo que no es una prueba (--import ./preparar.js).
+const FILE_FLAGS = new Set(['--import', '--require', '-r', '--loader', '--experimental-loader', '--config', '-c', '--setupFiles', '--reporter', '--rootdir', '--rootDir',
+  '--cov-config', '--project', '-p', '--tsconfig', '--env-file', '--test-reporter', '--test-reporter-destination', '--outputFile', '--junitxml', '--log-file', '-o', '--output',
+  '-f', '--file', '--manifest-path', '--settings', '--basetemp', '--cache-dir', '--coverageDirectory', '--results-directory']);
+const TEST_FILE = /::|\.(?:[cm]?[jt]sx?|py|rb|php|go|rs|cs|java|kt|ps1)$/i;
+const LAUNCHER = /(^|[\\/])(?:(?:jest|vitest|mocha)(?:\.[cm]?js)?|manage\.py|artisan)$/i; // el programa que las lanza, no una prueba
+// Una carpeta de dentro («tests/unit», «./pkg/a»): tampoco es la batería entera («tests/» y «./...» sí).
+function subFolder(arg) {
+  const p = arg.replace(/^\.[\\/]/, '').replace(/[\\/]+$/, '');
+  return /[\\/]/.test(p) && !p.endsWith('...');
+}
+// Un patrón que no coge todas: «test/optimi*.test.js», «test/unit/**/*.test.js». («test/**/*.test.js»
+// y «*.test.js», en la carpeta de pruebas o en la del código, sí son todas.)
+function narrowGlob(arg) {
+  const p = arg.replace(/^\.[\\/]/, '').split('\\').join('/').replace(/^(?:tests?|__tests__|specs?|src)\//i, '');
+  return !/^(?:\*\*\/)*\*{1,2}(?:\.[\w{},]+)*$/.test(p);
+}
+const GO_SWITCHES = new Set(['-v', '-race', '-short', '-cover', '-json', '-failfast', '-x', '-a', '-i', '-msan', '-asan', '-trimpath', '-work', '-benchmem', '-fullpath']);
+function partOf(exe, args) {
+  if (MONOREPO.has(exe)) return '';
+  const cut = args.indexOf('--');
+  let own = args;
+  if (exe === 'npm' || PACKAGERS.has(exe)) {
+    // Lo que va detrás del nombre del guion («npm test archivo») y lo que va detrás de «--».
+    const at = args.findIndex((a) => isTestScript(a) || (exe === 'npm' && (a === 't' || a === 'tst')) || RUNNERS.has(exeName(a)));
+    const after = at >= 0 ? args.slice(at + 1, cut > at ? cut : undefined) : [];
+    own = [...after, ...(cut >= 0 ? args.slice(cut + 1) : [])];
+  }
+  // Sin las redirecciones («> /dev/null», «2>errores.txt»): su destino no es lo que se prueba.
+  own = own.filter((a, i) => !/^(?:\d*>>?|&>>?|<)/.test(a) && !(i > 0 && /^(?:\d*>>?|&>>?|<)$/.test(own[i - 1])));
+  const chosen = own.filter((a, i) => {
+    if (a.startsWith('-')) return PART_FLAGS.has(a.split('=')[0]) && !(a === '--filter' && exe !== 'dotnet' && exe !== 'php' && exe !== 'phpunit');
+    if (i > 0 && PART_FLAGS.has(own[i - 1])) return true; // el valor de un filtro
+    if (i > 0 && (FILE_FLAGS.has(own[i - 1]) || VALUE_FLAGS.has(own[i - 1]))) return false; // el de otra opción, no
+    if (a.includes('*')) return narrowGlob(a);
+    return !LAUNCHER.test(a) && (TEST_FILE.test(a) || subFolder(a));
+  });
+  // go test <paquete>: cualquiera que no sea «./...» (todos) es una parte.
+  // (Solo lo que tiene forma de paquete, «./pkg» o «ejemplo.com/app/pkg»: el «1» de «-count 1» no lo es.)
+  // Ni el valor de una opción («-coverprofile ./cobertura.out»): solo las de sí o no van sin valor.
+  if (exe === 'go') {
+    const valueOf = (i) => i > 0 && own[i - 1].startsWith('-') && !own[i - 1].includes('=') && !GO_SWITCHES.has(own[i - 1].replace(/^--/, '-'));
+    chosen.push(...own.filter((a, i) => /^\.{1,2}[\\/]|\//.test(a) && !a.startsWith('-') && a !== './...' && !valueOf(i) && !chosen.includes(a)));
+  }
+  // cargo test <nombre>: un filtro sin opción.
+  if (exe === 'cargo') {
+    const names = positionals(own, new Set([...VALUE_FLAGS, ...FILE_FLAGS])).pos.filter((a) => !['test', 't', 'nextest', 'run'].includes(a));
+    chosen.push(...names);
+  }
+  return chosen.join(' ');
+}
+
 // Argumentos sin opciones: { pos, dir, flags, values, first }. `first` es dónde empieza el
 // primero; `values(…opciones)`, los valores dados a esas opciones. Lo que va tras «--» es
 // para el programa, no cuenta.
@@ -163,7 +224,11 @@ function testSegment(words, shell = 'bash', depth = 0) {
   const args = words.slice(1);
   const { pos, dir, flags, values, first } = positionals(args, exe === 'pnpm' ? PNPM_VALUE_FLAGS : VALUE_FLAGS);
   const dry = noRun(exe, args);
-  const yes = (ok, scope = 'exact', select = null) => (ok && !dry ? { dir, scope, select, label: labelOf(exe, pos) } : null);
+  const yes = (ok, scope = 'exact', select = null) => {
+    if (!ok || dry) return null;
+    const sel = partOf(exe, args);
+    return { dir, scope, select, label: labelOf(exe, pos), ...(sel ? { part: true, sel } : {}) };
+  };
   const again = (rest) => testSegment(rest, shell, depth + 1);
   // Lo que encuentra otra orden a la que esta llama, con la carpeta y el alcance de esta.
   const through = (rest, scope = 'exact', select = null) => {
@@ -337,11 +402,13 @@ const isCmdlet = (words) => !words.length || /^\$/.test(words[0]) || /^[a-z]+-[a
 
 // Lo que el código de salida de la línea dice de la orden `i`:
 //   cond  'always' se ejecuta siempre · 'and' si lo anterior va bien («a && pruebas») ·
+//         'cd' lo mismo, cuando lo anterior solo cambia de carpeta («cd app && pruebas») ·
 //         'or' solo si lo anterior falla («a || pruebas») · 'maybe' va en una rama o un
 //         bucle («if …; then pruebas; fi»): puede no ejecutarse
 //   exit  'own' el código de la línea es el suyo · 'and' lo es si la línea va bien («pruebas
 //         && b») · 'pipe' va por una tubería al final («pruebas | tail»: un fallo de la
 //         línea es suyo, un éxito no dice nada) · 'hidden' no dice nada de ella
+const HARMLESS = new Set(['true', ':', 'echo', 'printf', 'export', 'set', 'unset', 'pwd']);
 function exitInfo(segs, i, shell) {
   let start = i;
   while (start > 0 && segs[start].op !== ';') start -= 1;
@@ -349,7 +416,11 @@ function exitInfo(segs, i, shell) {
   while (end + 1 < segs.length && segs[end + 1].op !== ';') end += 1;
   const before = segs.slice(start + 1, i + 1).map((s) => s.op);
   const after = segs.slice(i + 1, end + 1).map((s) => s.op);
-  const cond = before.includes('||') ? 'or' : before.includes('&&') ? 'and' : 'always';
+  // (Un «cd» con la salida desviada, «cd x 2>/dev/null», puede fallar sin que se vea: no cuenta como solo «cd».)
+  // Lo mismo si delante solo va algo que no puede fallar («true», «export CI=1», «echo…»).
+  const assigns = (s) => s.words.length > 0 && s.words.every((w) => /^[A-Za-z_]\w*=/.test(w)); // «CI=true»
+  const onlyCd = segs.slice(start, i).every((s) => (CD.has(exeName(s.words[0] || '')) || HARMLESS.has(exeName(s.words[0] || '')) || assigns(s)) && !/[<>]/.test(s.text));
+  const cond = before.includes('||') ? 'or' : before.includes('&&') ? (onlyCd && before.every((op) => op === '&&') ? 'cd' : 'and') : 'always';
   const piped = after[0] === '|';
   const tail = after.includes('||') ? 'or' : after.includes('&&') ? 'and' : 'end';
   let last = i; // la última orden de su tubería: es la que lleva el «&»
@@ -369,7 +440,7 @@ function exitInfo(segs, i, shell) {
 // Lo mismo para unas pruebas que van dentro de otra línea (bash -c "…").
 function mergeExit(outer, inner) {
   const conds = [outer.cond, inner.cond];
-  const cond = ['or', 'maybe', 'and'].find((c) => conds.includes(c)) || 'always';
+  const cond = ['or', 'maybe', 'and', 'cd'].find((c) => conds.includes(c)) || 'always';
   let exit = 'hidden';
   if (outer.exit === 'own') exit = inner.exit;
   else if (outer.exit === 'and' && (inner.exit === 'own' || inner.exit === 'and')) exit = 'and';
@@ -388,7 +459,13 @@ function testRuns(command, { shell = 'bash', depth = 0 } = {}) {
   let before = ''; // la carpeta anterior, para «cd -»
   const scopes = []; // la carpeta al abrir cada subproceso «( … )»
   const pushed = []; // y al hacer cada pushd
+  let over = false; // tras un «exit» o un «return» que se ejecuta siempre, lo demás no se ejecuta
+  let blocks = 0; // dentro de un «if … fi» o de un bucle, lo que haya puede no ejecutarse
   segs.forEach((seg, i) => {
+    if (over) return;
+    const lead = (seg.words[0] || '').toLowerCase();
+    if (['if', 'for', 'while', 'until', 'case'].includes(lead)) blocks += 1;
+    if (CLOSERS.has(lead)) blocks = Math.max(0, blocks - 1);
     const head = seg.raw[0] || '';
     const foot = seg.raw[seg.raw.length - 1] || '';
     const opens = isQuoted(head) ? 0 : (/^\(+/.exec(head) || [''])[0].length;
@@ -399,11 +476,16 @@ function testRuns(command, { shell = 'bash', depth = 0 } = {}) {
     if (shell === 'powershell' && words.length > 2 && /^\$[\w:]+$/.test(words[0]) && words[1] === '=') words = words.slice(2);
     // Lo que va delante de la orden: «& npm.cmd …», VAR=x, y las palabras de un bucle o una condición.
     let branch = false;
+    let negated = false; // «! pruebas»: la línea termina bien si fallan
     while (words.length && (words[0] === '&' || /^\$?[A-Za-z_][\w:]*=/.test(words[0]) || KEYWORDS.has(words[0]))) {
       if (BRANCHES.has(words[0])) branch = true;
+      if (words[0] === '!') negated = true;
       words = words.slice(1);
     }
     const exe = words.length ? exeName(words[0]) : '';
+    // (En una tubería, «exit 0 | cat», solo termina su propio proceso.)
+    const piped = seg.op === '|' || (segs[i + 1] || {}).op === '|';
+    if ((exe === 'exit' || exe === 'return') && !branch && !piped && !blocks && !seg.background && !scopes.length && exitInfo(segs, i, shell).cond === 'always') { over = true; return; }
     if (CD.has(exe)) {
       if (exe === 'pushd' || exe === 'push-location') pushed.push(cd);
       let to = words.slice(1).find((w) => !w.startsWith('-') && !/^\/[a-z]$/i.test(w)) || ''; // sin opciones ni el «/d» de cmd
@@ -424,10 +506,11 @@ function testRuns(command, { shell = 'bash', depth = 0 } = {}) {
       if (found) {
         const info = exitInfo(segs, i, shell);
         if (branch && info.cond !== 'or') info.cond = 'maybe';
+        if (negated) info.exit = 'hidden';
         if (found.weakExit && info.exit === 'own') info.exit = 'pipe'; // un fallo es suyo; un éxito no dice nada
         const place = (dir) => { const d = nativeDir(expandHome(dir || ''), shell); return d && !path.isAbsolute(d) ? path.join(cd, d) : (d || cd); };
         if (found.nested) for (const run of found.nested) runs.push({ ...run, ...mergeExit(info, run), dir: place(run.dir) });
-        else runs.push({ ...info, dir: place(found.dir), scope: found.scope, select: found.select || null, text: found.label });
+        else runs.push({ ...info, dir: place(found.dir), scope: found.scope, select: found.select || null, text: found.label, ...(found.part ? { part: true, sel: found.sel } : {}) });
       }
     }
     // Al cerrar un subproceso, la carpeta vuelve a ser la de antes.
@@ -439,11 +522,12 @@ function testRuns(command, { shell = 'bash', depth = 0 } = {}) {
 const testInvocation = (command, options) => { const runs = testRuns(command, options); return runs.length ? runs[0].dir : null; };
 const isTestCommand = (command, options) => testRuns(command, options).length > 0;
 
-// El resumen con el que las herramientas de pruebas dicen que algo ha fallado. Y, por si
-// de la salida solo queda el final («| tail -12»), el detalle de una comprobación fallida.
+// Por si de la salida solo queda el final («| tail -12»), el detalle de una comprobación fallida. Solo
+// cuenta si no se ve un resumen de éxito: una prueba que pasa puede llamarse «lanza AssertionError».
+const FAIL_DETAIL = [/\bAssertionError\b/, /^\s*code: 'ERR_(?:ASSERTION|TEST_FAILURE)'/m, /^\s+at .*\(node:internal\/test_runner\//m, /^\s*(?:operator: '\w+'|generatedMessage: (?:true|false)|diff: 'simple'),?\s*$/m];
+// El resumen con el que las herramientas de pruebas dicen que algo ha fallado.
 const FAIL_OUTPUT = [
-  /\bAssertionError\b/, /^\s*code: 'ERR_(?:ASSERTION|TEST_FAILURE)'/m, /^\s+at .*\(node:internal\/test_runner\//m, /^\s*(?:operator: '\w+'|generatedMessage: (?:true|false)|diff: 'simple'),?\s*$/m,
-  /^\s*(?:ℹ|#) fail [1-9]\d*\s*$/m, /^✖ failing tests:/m, /^\s*✖ .+\(\d+(?:\.\d+)?ms\)\s*$/m, /^\s*not ok \d+(?!.*#\s*(?:TODO|SKIP))/im, // node --test, TAP
+  /^\s*(?:ℹ|#) (?:fail|cancelled) [1-9]\d*\s*$/m, /^✖ failing tests:/m, /^\s*✖ .+\(\d+(?:\.\d+)?ms\)\s*$/m, /^\s*not ok \d+(?!.*#\s*(?:TODO|SKIP))/im, // node --test, TAP
   /^\s*Tests?(?: Suites| Files)?:?\s+(?:.*\D)?[1-9]\d* failed\b/m, // jest, vitest
   /^\s*[1-9]\d* failing\b/m, // mocha
   /^(?:=+ )?(?:.*, )?[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s/m, // pytest
@@ -459,22 +543,57 @@ const FAIL_OUTPUT = [
   /^npm (?:ERR!|error) (?:Test failed|Lifecycle script .?test\S*.? failed)/m, // npm
 ];
 
+// El resumen con el que dicen que han pasado. Solo se usa cuando el código de salida no es el
+// suyo («npm test | tail», «npm test; echo fin»): sin él, que no se vea un fallo no dice nada (la
+// salida puede ir a un archivo, o quedar solo su principio).
+const PASS_OUTPUT = [
+  /^\s*(?:ℹ|#) fail 0\s*$/m, // node --test, TAP
+  /^\s*Tests?:?\s+(?:.*\D)?[1-9]\d* passed\b/m, /^\s*Test Files\s+[1-9]\d* passed\b/m, // jest, vitest
+  /^\s*[1-9]\d* passing\b/m, // mocha
+  /^(?:=+ )?[1-9]\d* passed\b.* in [\d.]+s/m, // pytest
+  /^OK(?: \(.*\))?\s*$/m, // unittest, PHPUnit
+  /^(?:ok\s+\S+\s+[\d.]+s|PASS\s*$)/m, // go test
+  /^test result: ok\./m, // cargo
+  /^(?:Passed!|Correctas!|Superado!)\s+-\s/m, // dotnet
+  /^\[INFO\] Tests run: [1-9]\d*, Failures: 0, Errors: 0/m, /^\[INFO\] BUILD SUCCESS\b/m, /^BUILD SUCCESSFUL\b/m, // Maven, Gradle
+  /^[1-9]\d* examples?, 0 failures\b/m, // RSpec
+  /^Tests Passed: [1-9]\d*, Failed: 0\b/m, // Pester
+];
+// …salvo que diga que no se ha ejecutado ninguna.
+const NONE_OUTPUT = [/^\s*(?:ℹ|#) (?:tests|pass) 0\s*$/m, /\bno tests ran\b/i, /^Ran 0 tests\b/m, /^\s*0 passing\b/m, /^0 examples?,/m, /\bNo tests found\b/i, /^\[INFO\] Tests run: 0,/m];
+// «cd carpeta && pruebas» que falla porque no existe la carpeta: no han llegado a ejecutarse.
+const CD_FAILED = /\bcd: .{0,300}(?:No such file or directory|Not a directory|Permission denied|too many arguments)|Cannot find path|No se encuentra la ruta|cannot find the path/i;
+
 // Cómo han ido unas pruebas, por cómo ha terminado su línea: 'passed', 'failed', 'launched'
-// (en segundo plano: aún no se sabe) o null si no se puede decir ni que se hayan ejecutado.
+// (en segundo plano: aún no se sabe) o null si no se puede decir (ni que se hayan ejecutado).
 // failed: la línea terminó con error; output: el final de lo que escribió.
 // partial: no se tiene lo que escribió (el aviso era demasiado grande).
-function outcome(run, { failed = false, output = '', interrupted = false, background = false, partial = false } = {}) {
+// shared: la línea pasa más de una batería (el resumen de una no acredita la otra).
+function outcome(run, { failed = false, output = '', interrupted = false, background = false, partial = false, shared = false } = {}) {
   if (interrupted) return null;
   if (background || run.background) return failed ? null : 'launched'; // si falla al lanzarlas, no se han lanzado
   if (run.cond === 'or') return failed && run.exit === 'own' ? 'failed' : null; // «a || pruebas»: si a va bien, no se ejecutan
-  const bad = () => !partial && FAIL_OUTPUT.some((re) => re.test(output || ''));
+  const text = partial ? '' : String(output || ''); // sin su salida no se puede decir
+  const summary = () => PASS_OUTPUT.some((re) => re.test(text)) && !NONE_OUTPUT.some((re) => re.test(text));
+  // (Con dos baterías en la línea, el resumen de éxito de una no quita el detalle del fallo de la otra.)
+  // El detalle de un fallo cuenta siempre, salvo en la línea de una prueba que pasa (su nombre puede
+  // decir «AssertionError»): un resumen de éxito no lo quita, que el guion puede pasar dos baterías.
+  const bad = () => FAIL_OUTPUT.some((re) => re.test(text)) || FAIL_DETAIL.some((re) => re.test(text.replace(/^\s*(?:[✔✓√]|ok \d+\b|PASS\b).*$/gm, '')));
+  const good = () => !shared && summary();
   const clear = failed ? run.exit === 'own' || run.exit === 'pipe' : run.exit === 'own' || run.exit === 'and'; // ¿lo dice el código de salida?
   // En una rama o un bucle solo se sabe que se han ejecutado si la línea falla por ellas o se ve su resumen.
   if (run.cond === 'maybe') return (failed && clear) || bad() ? 'failed' : null;
+  // «a && pruebas» que falla: puede haber fallado «a», y entonces ni se han ejecutado.
+  if (failed && clear && run.cond === 'and') return bad() ? 'failed' : null;
+  // Sin su salida no se sabe si falló el «cd»; con el resumen de fallo a la vista, sí han fallado ellas.
+  if (failed && clear && run.cond === 'cd' && !bad() && (partial || CD_FAILED.test(text))) return null;
+  // Termina bien, pero dice que no ha ejecutado ninguna («No tests found»): eso no acredita nada.
+  if (clear && !failed && NONE_OUTPUT.some((re) => re.test(text)) && !PASS_OUTPUT.some((re) => re.test(text))) return null;
   if (clear) return failed ? 'failed' : 'passed';
+  // Con dos baterías en la línea no se sabe de cuál es el resumen de fallo, pero han fallado: se apunta
+  // a las dos (de más, se resuelve pasando cada una; de menos, dejaría en verde lo que falla).
   if (bad()) return 'failed';
-  if (partial) return null; // sin su salida no se puede decir
-  return failed && run.exit !== 'hidden' ? null : 'passed'; // «pruebas && b» que falla: no se sabe cuál de las dos
+  return good() ? 'passed' : null; // con el resultado tapado, solo vale un resumen de éxito a la vista
 }
 
 module.exports = { splitCommands, testRuns, testInvocation, isTestCommand, outcome, nativeDir, baseName };

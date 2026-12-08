@@ -252,6 +252,8 @@ function passRows(pass) {
   return [
     ({
       ok: ['ok', 'Pruebas: pasadas después del último cambio'],
+      partial: ['warn', 'Pruebas: solo ha pasado una parte (no la batería entera)'],
+      launched: ['warn', 'Pruebas: lanzadas en segundo plano; no se ha visto cómo acaban'],
       failing: ['bad', 'Pruebas: fallan (lo explica en su respuesta)'],
       pending: ['warn', 'Pruebas: hay cambios sin probar después'],
       none: ['off', 'Pruebas: no ha pasado ninguna (no hay o no hacía falta)'],

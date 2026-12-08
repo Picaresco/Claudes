@@ -1137,3 +1137,79 @@ test('si el modelo de ahora no admite el esfuerzo que tocaba, se pide uno que ad
   assert.equal(calls.at(-1).effort, 'medium');
   assert.match(answer.reason, /Codex \(gpt-7-luna, razonamiento medium\)/);
 });
+
+test('«no ha encontrado problemas» solo si Codex ha revisado y no señala nada', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  // No ha podido revisar: no es un visto bueno.
+  for (const text of [
+    'I did not have access to the repository files, so there is nothing I can flag.',
+    "I don't have the diff available here and can't verify the changes.",
+    'The sandbox prevented every command from running; no findings.',
+    'Review stopped early because the context window was exhausted.',
+    'No tengo acceso a los archivos del proyecto.',
+    'The diff is empty, so there was nothing to check.',
+    'The review timed out before the files could be read.',
+  ]) assert.equal(state(text), 'unclear', text);
+  // Dice que está mal, aunque no lo etiquete: tampoco.
+  for (const text of [
+    'The patch is incorrect: saveAll() now returns before writing the file, so data is lost on every save.',
+    'This change is incorrect and should not be merged.',
+  ]) assert.equal(state(text), 'unclear', text);
+  // Un hallazgo sin etiqueta de prioridad es un hallazgo, y a Claude le llega tal cual.
+  const bare = 'The change drops a guard.\n\nReview comment:\n\n- Missing null check on user — src/auth.js:10-12\n  `user` can be undefined here.\n';
+  assert.deepEqual(verdict(parseReview(bare), bare), { state: 'found', count: 1, priorities: [2] });
+  assert.match(reasonFor(parseReview(bare), bare), /Missing null check on user — src\/auth\.js:10-12/);
+  const two = 'Resumen.\n* Rompe la búsqueda vacía - a.js:1\n* Falta cerrar el archivo — C:/x/b.py:20-22\n';
+  assert.equal(verdict(parseReview(two), two).count, 2);
+  // Lo que sí es un visto bueno (respuestas reales de Codex sin hallazgos).
+  for (const text of [
+    'The change looks correct.',
+    'The change adds a method without altering behavior.',
+    'Relative positioning makes the rename input paint above the selected tab’s background without changing its layout. The new CSS regression test passes.',
+    'I could not find any issues with this change.',
+    'No findings.\n\nThe refactor keeps the same behaviour and the tests cover it.',
+    'The update reads the list from disk (src/main/store.js:40) and keeps the old behaviour.', // nombrar un archivo no es un hallazgo
+  ]) assert.equal(state(text), 'clean', text);
+});
+
+test('«no he revisado» no es un visto bueno, y una nota de lo comprobado no es un hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  for (const text of ['I did not review the changes.', "I haven't actually inspected the diff.", 'I was not able to check the modified files.']) assert.equal(state(text), 'unclear', text);
+  assert.equal(state('No issues found.\n\n- Verified retry behavior — src/net.js:12\n- Checked the empty case — src/net.js:40-44\n'), 'clean');
+  assert.equal(state('The change looks good.\n\n* Confirmed the fallback — a.js:3\n'), 'clean');
+  assert.equal(state('Findings:\n\n- Verified retry never stops — src/net.js:12\n'), 'found'); // bajo su encabezado, sí
+});
+
+test('un hallazgo sin etiqueta no lo borra una frase posterior, y «no he revisado» se entiende con cualquier apóstrofo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  assert.equal(state('- Loses data on retry — src/net.js:12\n\nNo issues in the UI.\n'), 'found');
+  assert.equal(state('No issues found.\n\n- Verified retry behavior — src/net.js:12\n'), 'clean');
+  assert.equal(state('I didn\u2019t review the diff.'), 'unclear');
+});
+
+test('un «sin problemas» de una parte no tapa un hallazgo, y «no he revisado» se entiende en español', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  assert.equal(state('No issues in the UI.\n\n- Loses data on retry - src/net.js:12\n'), 'found');
+  assert.equal(state('No issues found.\n\n- Verified retry behavior — src/net.js:12\n'), 'clean');
+  for (const text of ['No he revisado los cambios.', 'No se han revisado los archivos.', 'No he mirado el diff.']) assert.equal(state(text), 'unclear', text);
+  assert.equal(state('No he encontrado problemas en el cambio.'), 'clean');
+});
+
+test('hablar de esperas o de contexto en el cambio revisado no es «no he podido revisar»', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  for (const text of ['No issues found. The patch handles requests that timed out.', 'The change trims the context window before each call and looks correct.']) assert.equal(state(text), 'clean', text);
+  for (const text of ['The review timed out before the files could be read.', 'Review stopped early because the context window was exhausted.', 'I ran out of context before finishing.']) assert.equal(state(text), 'unclear', text);
+});
+
+test('«context window» en lo revisado no es de la revisión', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  assert.equal(state('No issues found. The patch retries when the context window was exhausted.'), 'clean');
+  assert.equal(state('I ran out of context before finishing the review.'), 'unclear');
+  assert.equal(state('Review stopped early because the context window was exhausted.'), 'unclear');
+});
+
+test('describir cómo trata el programa un repositorio que falta no es «no he podido revisar»', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  assert.equal(state('The change correctly handles the case where the repository is unavailable.'), 'clean');
+  assert.equal(state('The diff is empty, so there was nothing to check.'), 'unclear');
+});

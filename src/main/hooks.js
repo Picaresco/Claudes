@@ -171,18 +171,29 @@ function testCounts(text) {
     for (let m = g.exec(t); m; m = g.exec(t)) found = m;
     return found;
   };
+  // Lo que no llega a pasar también es un fallo: los «errors» de pytest (no cargan o no arrancan).
   const both = (line) => {
     const pass = /(\d+) passed/.exec(line);
     const fail = /(\d+) failed/.exec(line);
-    return pass || fail ? { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 } : null;
+    const errors = /(\d+) errors?\b/.exec(line);
+    return pass || fail ? { pass: pass ? Number(pass[1]) : 0, fail: (fail ? Number(fail[1]) : 0) + (errors ? Number(errors[1]) : 0) } : null;
   };
   const tapPass = lastMatch(/^(?:ℹ|#) pass (\d+)\s*$/m);
   if (tapPass) {
     const fail = lastMatch(/^(?:ℹ|#) fail (\d+)\s*$/m);
-    return { pass: Number(tapPass[1]), fail: fail ? Number(fail[1]) : 0 };
+    const cancelled = lastMatch(/^(?:ℹ|#) cancelled (\d+)\s*$/m); // las que se cortan no han pasado
+    return { pass: Number(tapPass[1]), fail: (fail ? Number(fail[1]) : 0) + (cancelled ? Number(cancelled[1]) : 0) };
   }
   const jest = lastMatch(/^\s*Tests:?\s+(.*\d+ (?:passed|failed).*)$/m);
-  if (jest && both(jest[1])) return both(jest[1]);
+  if (jest && both(jest[1])) {
+    const counts = both(jest[1]);
+    // Un archivo de pruebas que no carga no suma ninguna prueba fallida: lo dice la línea de los
+    // archivos («Test Suites: 1 failed»). Con alguna prueba fallida no se suma: su archivo ya falla por ella.
+    const files = lastMatch(/^\s*Test (?:Suites|Files):?\s+(.*)$/m);
+    const broken = files && /(\d+) failed/.exec(files[1]);
+    if (!counts.fail && broken) counts.fail = Number(broken[1]);
+    return counts;
+  }
   const mocha = lastMatch(/^\s*(\d+) passing\b/m);
   if (mocha) {
     const fail = lastMatch(/^\s*(\d+) failing\b/m);

@@ -26,6 +26,7 @@ const { removeTree } = require('./fs-tree');
 const STEP_A_MS = 10 * 60 * 1000;
 const STEP_B_MS = 40 * 60 * 1000;
 const REVIEW_MS = 12 * 60 * 1000;
+const STOP_GRACE_MS = 5000; // lo que se espera a que un paso cortado cierre su salida
 const TURNS_A = 60;
 const TURNS_B = 250;
 const BASELINE_RUNS = 4;
@@ -177,16 +178,25 @@ function createPreparer({ findClaude, env, guard, root, bash, reviewWith = null,
         while (nl >= 0) { line(pending.slice(0, nl)); pending = pending.slice(nl + 1); nl = pending.indexOf('\n'); }
       });
       child.stderr.on('data', () => { /* sin uso */ });
-      const kill = () => killTree(child);
-      const timer = setTimeout(() => { timedOut = true; kill(); }, timeout);
-      if (signal) signal.addEventListener('abort', kill, { once: true });
+      // Al cortarlo (por plazo o al parar) solo se espera un momento a que cierre: si ha dejado algo
+      // en marcha con su salida abierta, «close» no llegaría hasta que eso acabe (y nada más se prepararía).
+      let settled = false;
+      let grace = null;
       const done = (code) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        clearTimeout(grace);
         if (signal) signal.removeEventListener('abort', kill);
         if (pending) line(pending);
         if (out) out.end();
+        child.stdout.destroy();
+        child.stderr.destroy();
         resolve({ code, text, timedOut });
       };
+      function kill() { killTree(child); if (!grace) grace = setTimeout(() => done(null), STOP_GRACE_MS); }
+      const timer = setTimeout(() => { timedOut = true; kill(); }, timeout);
+      if (signal) signal.addEventListener('abort', kill, { once: true });
       child.on('error', () => done(null));
       child.on('close', done);
       child.stdin.on('error', () => { /* se cerró antes de tiempo */ });

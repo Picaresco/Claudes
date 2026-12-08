@@ -11,7 +11,7 @@ const { testCounts } = require('./hooks');
 const { commandProblem, MEASURE_DIR } = require('./optimize-guard');
 const { measureRepo, compareStructure } = require('./structure');
 const { removeTree } = require('./fs-tree');
-const { coverageOfChanges, MIN_COVERED } = require('./optimize-coverage');
+const { coverageOfChanges, MIN_COVERED, TEST_PATH } = require('./optimize-coverage');
 
 const ROUNDS = 6; // rondas de medida (par: la mitad empieza cada versión)
 const MAX_NOISE = 0.05; // ruido máximo de una medida (desviación absoluta mediana / mediana)
@@ -101,6 +101,9 @@ function judge(manifest, base, nueva, structure = null, cobertura = null) {
   const no = (reason) => ({ offer: false, reason, rows, estructura: structure, cobertura });
   if (!base.tests || !base.tests.ok) return no('las pruebas de partida no pasan');
   if (!nueva.tests || !nueva.tests.ok) return no('las pruebas no pasan con la mejora');
+  // Si la mejora toca sus pruebas, las de partida tienen que seguir pasando con el código nuevo
+  // (nueva.original, de originalTests): si no, lo que ha cambiado es lo que se comprueba.
+  if (nueva.original && !nueva.original.ok) return no(`con la mejora no pasan las pruebas de partida: ${nueva.original.why}`);
   const before = base.tests.counts;
   const after = nueva.tests.counts;
   if (before && after && Number.isFinite(before.pass) && Number.isFinite(after.pass) && after.pass < before.pass) return no('con la mejora pasan menos pruebas');
@@ -123,6 +126,9 @@ function judge(manifest, base, nueva, structure = null, cobertura = null) {
   const tidier = structure ? structure.better : [];
   if (!better.length && !tidier.length) return no('ninguna medida mejora lo bastante');
   if (!better.length && cobertura && !cobertura.medida) return no(`no se ha podido comprobar qué parte del cambio ejecutan las pruebas (${cobertura.motivo}), y una mejora solo de estructura no se ofrece sin eso`);
+  // Lo medido puede ser una parte pequeña del cambio: si el resto está en archivos que no se pueden medir, tampoco.
+  const blind = cobertura ? cobertura.sinMedir || [] : [];
+  if (!better.length && blind.length) return no(`no se puede comprobar qué ejecutan las pruebas de ${blind.slice(0, 3).map((n) => path.posix.basename(n)).join(', ')}${blind.length > 3 ? '…' : ''} (solo se mide en JavaScript que ejecuta Node), y una mejora solo de estructura no se ofrece sin eso`);
   const said = [
     ...better.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % mejor`),
     ...tidier.map((r) => `«${r.nombre}» ${Math.round(r.ganancia * 100)} % menos`),
@@ -145,15 +151,23 @@ function killTree(child) {
 }
 
 // Ejecuta una orden del manifiesto con Git Bash, en `cwd`, tras pasarla por la guardia.
-// → { code, out, ms, timedOut, problem }
+// → { code, out, ms, timedOut, stopped, incomplete, problem } (code: null si se cortó por el plazo o al
+// parar; incomplete: no se ha esperado a que cierre su salida, así que puede faltar lo último)
+// Si la orden deja algo en marcha con su salida abierta («servidor & echo listo»), el aviso de que
+// ha terminado («close») no llega hasta que eso acabe: desde que termina o se corta solo se espera
+// GRACE_MS. Lo que quede en marcha ya no se escucha (en Windows no se puede cortar: su padre ya no está).
+const GRACE_MS = 4000;
 function runCommand(command, { cwd, bash, env, timeout = TEST_MS, signal = null }) {
   const problem = commandProblem(command, { root: cwd });
-  if (problem) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, problem });
-  if (!bash) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, problem: 'no hay Git Bash' });
+  if (problem) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, stopped: false, incomplete: false, problem });
+  if (!bash) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, stopped: false, incomplete: false, problem: 'no hay Git Bash' });
+  if (signal && signal.aborted) return Promise.resolve({ code: null, out: '', ms: 0, timedOut: false, stopped: true, incomplete: false, problem: null }); // ya parada: ni se lanza
   return new Promise((resolve) => {
     const started = process.hrtime.bigint();
     let out = '';
     let timedOut = false;
+    let stopped = false;
+    let grace = null;
     let settled = false;
     // Sin NODE_TEST_CONTEXT: si ClaudHome corre dentro de `node --test` (sus propias pruebas), un
     // `node --test` del proyecto se creería un subproceso suyo y terminaría siempre bien.
@@ -163,18 +177,24 @@ function runCommand(command, { cwd, bash, env, timeout = TEST_MS, signal = null 
     const keep = (d) => { out += d; if (out.length > KEEP_OUTPUT * 2) out = out.slice(-KEEP_OUTPUT); };
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
-    const stop = () => { killTree(child); };
-    const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
-    if (signal) signal.addEventListener('abort', stop, { once: true });
-    const done = (code) => {
+    const done = (code, closed = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', stop);
-      resolve({ code, out: out.slice(-KEEP_OUTPUT), ms: Number(process.hrtime.bigint() - started) / 1e6, timedOut, problem: null });
+      clearTimeout(grace);
+      if (signal) signal.removeEventListener('abort', onAbort);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({ code: timedOut || stopped ? null : code, out: out.slice(-KEEP_OUTPUT), ms: Number(process.hrtime.bigint() - started) / 1e6, timedOut, stopped, incomplete: !closed, problem: null });
     };
+    const soon = (code) => { if (!grace) grace = setTimeout(() => done(code), GRACE_MS); };
+    const stop = () => { killTree(child); soon(null); };
+    const timer = setTimeout(() => { timedOut = true; stop(); }, timeout);
+    function onAbort() { stopped = true; stop(); }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', () => done(null));
-    child.on('close', (code) => done(timedOut ? null : code));
+    child.on('exit', (code) => soon(code));
+    child.on('close', (code) => done(code, true));
   });
 }
 
@@ -238,6 +258,10 @@ async function cloneAt({ from, sha, dest, deps = null, files = {}, git = runGit 
   if (!checkout.ok) return { ok: false, error: `no se ha podido sacar ${sha.slice(0, 8)} (${checkout.stderr.trim().slice(0, 200)})` };
   const head = await git(['rev-parse', 'HEAD'], { cwd: dest });
   if (!head.ok || head.stdout.trim() !== sha) return { ok: false, error: 'la copia no está en el commit esperado' };
+  // La copia no guarda el camino a la carpeta de la que sale (el proyecto del usuario): lo que se
+  // ejecute en ella no lo tiene a mano para leerlo ni para empujarle nada.
+  const cut = await git(['remote', 'remove', 'origin'], { cwd: dest });
+  if (!cut.ok) return { ok: false, error: 'no se ha podido desligar la copia de su origen' };
   // Lo que no va en git no se confirma por error (si el proyecto no lo ignora ya).
   const exclude = path.join(dest, '.git', 'info', 'exclude');
   fs.mkdirSync(path.dirname(exclude), { recursive: true });
@@ -262,13 +286,90 @@ async function cloneAt({ from, sha, dest, deps = null, files = {}, git = runGit 
 // Pruebas y comprobación funcional en una copia: { tests: { ok, counts }, check: { ok } }.
 async function testCopy(manifest, dir, opts) {
   const tests = await (opts.run || runCommand)(manifest.pruebas, { ...opts, cwd: dir, timeout: TEST_MS });
-  const result = { tests: { ok: tests.code === 0, counts: testCounts(tests.out), problem: tests.problem, timedOut: tests.timedOut } };
+  // (Con la salida a medias no se dan por pasadas: no se ha visto cómo acaban.)
+  // Ni si su propio resumen cuenta fallos, termine como termine la orden.
+  const counts = testCounts(tests.out);
+  const result = { tests: { ok: tests.code === 0 && !tests.incomplete && !(counts && counts.fail > 0), counts, problem: tests.problem, timedOut: tests.timedOut } };
   if (manifest.comprobacion === manifest.pruebas) result.check = { ok: result.tests.ok };
   else {
     const check = await (opts.run || runCommand)(manifest.comprobacion, { ...opts, cwd: dir, timeout: TEST_MS });
-    result.check = { ok: check.code === 0, problem: check.problem };
+    result.check = { ok: check.code === 0 && !check.incomplete, problem: check.problem };
   }
   return result;
+}
+
+// Lo que decide qué se prueba y cómo, además de los archivos de pruebas (TEST_PATH): su configuración.
+const TEST_SETUP = /(^|\/)(?:package\.json|jest\.config\.(?:[cm]?[jt]s|json)|vitest\.config\.[cm]?[jt]s|\.mocharc(?:\.\w+)?|karma\.conf\.[cm]?js|playwright\.config\.[cm]?[jt]s|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|phpunit\.xml(?:\.dist)?|Makefile|test_[^/]*\.py|[^/]*_test\.(?:py|go)|[^/]*\.tests\.ps1|[^/]*Tests?\.(?:cs|java|kt)|test-[^/]*\.[cm]?[jt]s|[^/]*[-_.]test\.[cm]?[jt]sx?|test\.[cm]?[jt]s|[^/]*\.snap)$/i; // (y las instantáneas de Jest: son lo que se espera)
+
+const TEST_CONFIG = /(^|\/)(?:package\.json|jest\.config\.(?:[cm]?[jt]s|json)|vitest\.config\.[cm]?[jt]s|\.mocharc(?:\.\w+)?|karma\.conf\.[cm]?js|playwright\.config\.[cm]?[jt]s|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py|phpunit\.xml(?:\.dist)?|Makefile)$/i;
+const PACKAGE_JSON = /(^|\/)package\.json$/i;
+const TEST_KEYS = ['scripts', 'jest', 'mocha', 'ava', 'vitest', 'tap', 'c8', 'nyc']; // lo que en package.json decide cómo se prueba
+
+// Deja en el package.json de la copia `dest` los guiones y la configuración de pruebas de la
+// versión de partida, sin tocar lo demás. → false si no se puede (se recupera entero).
+async function mergeTestSetup({ git, base, dest, name }) {
+  try {
+    const before = await git(['show', `${base.sha}:${name}`], { cwd: dest, maxBuffer: 8 * 1024 * 1024 });
+    if (!before.ok) return false;
+    const was = JSON.parse(before.stdout);
+    const now = JSON.parse(fs.readFileSync(path.join(dest, name), 'utf8'));
+    if (!was || !now || typeof was !== 'object' || typeof now !== 'object') return false;
+    for (const key of TEST_KEYS) { if (key in was) now[key] = was[key]; else delete now[key]; }
+    fs.writeFileSync(path.join(dest, name), `${JSON.stringify(now, null, 2)}\n`);
+    return true;
+  } catch { return false; } // borrado en la mejorada, o no es JSON
+}
+
+// Las pruebas de partida, con el código mejorado. Si la mejora cambia, borra o mueve archivos de
+// pruebas (o lo que decide cuáles se pasan), que pasen «las suyas» no dice que el código siga
+// haciendo lo mismo: en otra copia de la versión mejorada (dest) se dejan esos archivos como
+// estaban en la de partida y se pasan otra vez. Una mejora puede añadir pruebas; lo que no puede
+// es dejar de cumplir las que había. seen: una copia donde están los dos commits.
+// → null si la mejora no toca nada de eso; si no, { ok, why, counts, files }.
+async function originalTests({ manifest, base, nueva, seen, dest, deps, files, git, opts, before }) {
+  const diff = await git(['-c', 'core.quotePath=false', 'diff', '-M', '--name-status', '-z', `${base.sha}..${nueva.sha}`], { cwd: seen, maxBuffer: 16 * 1024 * 1024 });
+  if (!diff.ok) return { ok: false, why: 'no se ha podido ver qué pruebas cambia la mejora', counts: null, files: [] };
+  const parts = diff.stdout.split('\0');
+  const touched = []; // como se llamaban en la versión de partida (los nuevos no estaban)
+  const added = []; // lo que no estaba (nuevo, o con otro nombre)
+  for (let i = 0; i < parts.length && parts[i];) {
+    const status = parts[i][0];
+    const moved = status === 'R' || status === 'C';
+    if (status === 'A') added.push(parts[i + 1]); else touched.push(parts[i + 1]);
+    if (moved) added.push(parts[i + 2]);
+    i += moved ? 3 : 2;
+  }
+  const old = touched.filter((name) => TEST_PATH.test(name) || TEST_SETUP.test(name));
+  // Una configuración de pruebas nueva también cambia cuáles se pasan (un jest.config.js que solo
+  // incluya una prueba nueva): en la copia se quita. Un package.json nuevo no: el código puede necesitarlo.
+  const extra = added.filter((name) => TEST_CONFIG.test(name) && !PACKAGE_JSON.test(name));
+  const mine = [...old, ...extra];
+  if (!mine.length) return null;
+  const names = `${mine.slice(0, 3).map((n) => path.posix.basename(n)).join(', ')}${mine.length > 3 ? '…' : ''}`;
+  const copy = await cloneAt({ from: nueva.from, sha: nueva.sha, dest, deps, files, git });
+  if (!copy.ok) return { ok: false, why: copy.error, counts: null, files: mine };
+  const failed = () => ({ ok: false, why: `no se han podido recuperar las pruebas de partida (${names})`, counts: null, files: mine });
+  // De un package.json que sigue ahí solo se recupera lo que decide cómo se prueba (los guiones y
+  // la configuración de las herramientas de pruebas): lo demás puede necesitarlo el código nuevo
+  // (un alias en «imports», «type»…).
+  const whole = [];
+  for (const name of old) {
+    const merged = PACKAGE_JSON.test(name) && await mergeTestSetup({ git, base, dest, name });
+    if (!merged) whole.push(name);
+  }
+  if (whole.length && !(await git(['checkout', '--quiet', base.sha, '--', ...whole], { cwd: dest, timeout: CLONE_MS })).ok) return failed();
+  for (const name of extra) {
+    const target = path.join(dest, name);
+    if (!target.startsWith(dest + path.sep)) return failed();
+    try { fs.rmSync(target, { force: true }); } catch { return failed(); }
+  }
+  const run = await (opts.run || runCommand)(manifest.pruebas, { ...opts, cwd: dest, timeout: TEST_MS });
+  const counts = testCounts(run.out);
+  if (run.code !== 0 || run.incomplete || (counts && counts.fail > 0)) return { ok: false, why: `la mejora cambia ${names}, y como estaban antes fallan con el código nuevo`, counts, files: mine };
+  if (before && counts && Number.isFinite(before.pass) && Number.isFinite(counts.pass) && counts.pass < before.pass) {
+    return { ok: false, why: `la mejora cambia ${names}, y como estaban antes pasan menos pruebas`, counts, files: mine };
+  }
+  return { ok: true, why: '', counts, files: mine };
 }
 
 // Las medidas, alternando: una vez cada versión para calentar (no cuenta) y después ROUNDS rondas
@@ -284,7 +385,7 @@ async function measureBoth(manifest, baseDir, newDir, opts) {
   const nueva = manifest.medidas.map(() => []);
   const once = async (m, dir) => {
     const r = await run(m.orden, { ...opts, cwd: dir, timeout: MEASURE_MS });
-    return r.code === 0 ? readNumber(r.out) : null;
+    return r.code === 0 && !r.incomplete ? readNumber(r.out) : null; // con la salida a medias, el último número puede no serlo
   };
   for (const m of manifest.medidas) { await once(m, baseDir); await once(m, newDir); } // calentar
   for (let round = 0; round < rounds; round += 1) {
@@ -307,10 +408,11 @@ async function measureBoth(manifest, baseDir, newDir, opts) {
 async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env, signal = null, log = () => {}, review = null, git = runGit, run = null, rounds = ROUNDS }) {
   const vbase = path.join(work, 'vbase');
   const vnueva = path.join(work, 'vnueva');
+  const voriginal = path.join(work, 'voriginal'); // la mejorada con las pruebas de partida (originalTests)
   const covDir = path.join(work, 'cobertura'); // fuera de las copias: no se mezcla con el proyecto
   const no = (reason, extra = {}) => ({ offer: false, reason, rows: [], tests: null, review: null, ...extra });
   try {
-    for (const dir of [vbase, vnueva, covDir]) removeTree(dir);
+    for (const dir of [vbase, vnueva, voriginal, covDir]) removeTree(dir);
     for (const [spec, dest] of [[base, vbase], [nueva, vnueva]]) {
       const copy = await cloneAt({ from: spec.from, sha: spec.sha, dest, deps, files, git });
       if (!copy.ok) return no(copy.error);
@@ -328,6 +430,13 @@ async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env
     fs.mkdirSync(covDir, { recursive: true });
     const n = await testCopy(manifest, vnueva, { ...opts, env: { ...env, NODE_V8_COVERAGE: covDir } });
     if (signal && signal.aborted) return no('parada');
+    // Si la mejora toca sus pruebas, las de partida también tienen que pasar con el código nuevo.
+    if (b.tests.ok && n.tests.ok) {
+      const original = await originalTests({ manifest, base, nueva, seen: vnueva, dest: voriginal, deps, files, git, opts, before: b.tests.counts });
+      if (signal && signal.aborted) return no('parada');
+      if (original) n.original = original;
+      if (original && !original.ok) return { ...judge(manifest, b, n, null, null), tests: { antes: b.tests.counts, despues: n.tests.counts }, review: null };
+    }
     const changes = await git(['-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', `${base.sha}..${nueva.sha}`], { cwd: vnueva, maxBuffer: 64 * 1024 * 1024 });
     const cobertura = changes.ok ? coverageOfChanges({ dir: vnueva, coverageDir: covDir, diff: changes.stdout })
       : { medida: false, motivo: 'no se ha podido sacar el cambio', lineas: 0, ejecutadas: 0, parte: null, sinEjecutar: [], sinMedir: [] };
@@ -352,7 +461,7 @@ async function verify({ manifest, files = {}, base, nueva, work, deps, bash, env
     log(`Optimiza: comprobada (${verdict.reason})`);
     return { ...verdict, tests, review: opinion };
   } finally {
-    for (const dir of [vbase, vnueva, covDir]) {
+    for (const dir of [vbase, vnueva, voriginal, covDir]) {
       try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch { /* en uso: se limpia al arrancar */ }
     }
   }

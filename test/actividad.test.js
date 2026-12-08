@@ -391,6 +391,15 @@ test('del aviso salen las líneas cambiadas (del parche) y las pruebas (del resu
   assert.deepEqual(testCounts('====== 1 failed, 20 passed in 1.2s ======'), { pass: 20, fail: 1 });
   assert.deepEqual(testCounts('Failed!  - Failed:     1, Passed:    20, Skipped: 0'), { pass: 20, fail: 1 });
   assert.equal(testCounts('Compilando… listo'), null);
+  // Lo que no llega a pasar también cuenta como fallo: errores de pytest, pruebas canceladas y
+  // archivos de pruebas que no cargan (sin contar dos veces una prueba que falla y su archivo).
+  assert.deepEqual(testCounts('==== 5 passed, 3 errors in 0.3s ===='), { pass: 5, fail: 3 });
+  assert.deepEqual(testCounts('==== 1 failed, 5 passed, 1 error in 0.3s ===='), { pass: 5, fail: 2 });
+  assert.deepEqual(testCounts('==== 5 passed, 1 xfailed, 2 warnings in 0.3s ===='), { pass: 5, fail: 0 });
+  assert.deepEqual(testCounts('ℹ tests 5\nℹ pass 3\nℹ fail 0\nℹ cancelled 2\nℹ skipped 0'), { pass: 3, fail: 2 });
+  assert.deepEqual(testCounts('Test Suites: 1 failed, 1 passed, 2 total\nTests:       3 passed, 3 total'), { pass: 3, fail: 1 });
+  assert.deepEqual(testCounts(' Test Files  1 failed | 2 passed (3)\n      Tests  8 passed (8)'), { pass: 8, fail: 1 });
+  assert.deepEqual(testCounts('Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 3 passed, 4 total'), { pass: 3, fail: 1 });
   const n = narration('PostToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'ℹ pass 3\nℹ fail 0\n' } });
   assert.deepEqual(n.tests, { pass: 3, fail: 0 });
   assert.deepEqual(narration('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'a.js' }, tool_response: { structuredPatch: [{ lines: ['+a'] }] } }).diff, { add: 1, del: 0 });
@@ -659,6 +668,14 @@ test('SuperPowers: el paso de la pasada final, su tarjeta con lo visto y la lín
   assert.equal(card.pass.codex, 'found');
   assert.equal(card.pass.found, 2);
   assert.match(card.text, /Codex: 2 posibles problemas/);
+  // Una parte de la batería o unas lanzadas en segundo plano no son «pruebas pasadas».
+  const { passText } = require('../src/main/narrator');
+  assert.match(passText({ tests: 'partial', captures: 'skip' }), /solo una parte de las pruebas/);
+  assert.match(passText({ tests: 'launched', captures: 'skip' }), /pruebas en segundo plano, sin resultado/);
+  assert.doesNotMatch(passText({ tests: 'partial' }) + passText({ tests: 'launched' }), /pruebas pasadas/);
+  const rows = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'activity.js'), 'utf8');
+  assert.ok(rows.includes("partial: ['warn', 'Pruebas: solo ha pasado una parte"));
+  assert.ok(rows.includes("launched: ['warn', 'Pruebas: lanzadas en segundo plano"));
   // «Sin cambios que revisar» no es «sin objeciones».
   ev('UserPromptSubmit', { request: 'Y esto' });
   ev('Stop', { reviewing: true, superPass: { tests: 'ok', captures: 'skip', captured: 0, visual: [], codex: true, seconds: 5 }, narr: { last: 'Hecho.' } });

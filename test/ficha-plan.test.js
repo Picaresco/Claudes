@@ -895,3 +895,25 @@ test('si mirar la carpeta tarda más de 1,5 s, Claude deja de esperar y el medid
   assert.ok(Date.now() - began < 1900, 'no espera más de 1,5 s');
   assert.equal(s.plans.detail('t1').meter.timeouts, 1);
 });
+test('lo que se cambia a mano entre dos ediciones de Claude tampoco es del punto en curso', async () => {
+  const d = fakeDisk({ 'a.js': 'a\n', 'b.js': 'b\n', 'c.js': 'c\n' });
+  const s = setup({ look: d.look });
+  s.add('1', 'Uno');
+  s.set('1', 'in_progress');
+  await s.seen();
+  // Como main.js: el aviso de una edición lleva su archivo (y la respuesta espera a que se mire lo anterior).
+  const edit = async (file) => {
+    const id = `e-${file}`;
+    const input = { file_path: path.join(FOLDER, file) };
+    s.ev('PreToolUse', { tool_name: 'Edit', tool_input: input, tool_use_id: id });
+    await s.plans.ready('t1', { event: 'PreToolUse', toolName: 'Edit', toolUseId: id, cwd: FOLDER, toolInput: toolInputSummary('Edit', input) });
+    d.disk.set(file, 'cambiado por Claude\n');
+    s.post(id, 'Edit', input, PATCH(1, 0));
+  };
+  await edit('a.js');
+  s.tick(5);
+  d.disk.set('b.js', 'a mano\n'); // el usuario, en su editor, mientras Claude piensa
+  await edit('c.js');
+  await s.seen();
+  assert.deepEqual([names(s.step('1')).sort(), s.plans.detail('t1').loose.names], [['a.js', 'c.js'], ['b.js']]);
+});

@@ -4,6 +4,21 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.50.0 — 2026-12-08
+- ClaudHome ya no da por pasadas unas pruebas que no ha visto pasar. Si Claude las lanza tapando su resultado (con la salida a un archivo, con «; echo» detrás, cortando la salida…), antes contaban como pasadas; ahora solo valen si se ve su resumen de éxito y, si no, se le pide que las pase. Tampoco cuentan unas que dicen «ninguna prueba encontrada».
+- La tarjeta de la pasada final de SuperPowers distingue tres casos que antes salían como «Pruebas: pasadas»: la batería entera, «solo ha pasado una parte» (un archivo o un caso concretos) y «lanzadas en segundo plano; no se ha visto cómo acaban».
+- Un fallo de las pruebas ya no se borra porque después pase otra parte distinta o se relancen en segundo plano: solo se da por resuelto al verlas pasar (la batería entera, o la misma parte que falló).
+- «Codex ha revisado y no ha encontrado problemas» ya no sale cuando Codex dice que no ha podido ver los cambios, que el cambio está mal o señala algo sin su etiqueta de prioridad. En esos casos se avisa de que no ha podido revisar, o se le pasan los hallazgos a Claude.
+- «Optimiza» ya no ofrece como comprobada una mejora que cambia a la vez el código y sus propias pruebas (o la orden que las lanza): ahora pasa también las pruebas de antes sobre el código nuevo. Tampoco una mejora solo de orden cuando parte del cambio no se puede medir, ni un manifiesto con órdenes que siempre terminan bien («|| true», «| tail»).
+- «Optimiza» ya no se queda colgado si una orden deja algo en marcha: el plazo y «Parar» cortan igual. Y la copia de trabajo donde se prepara la mejora ya no guarda el camino a tu proyecto.
+- El aviso de claves y contraseñas ve muchas más formas corrientes (TOKEN="…", DB_PASS, cadenas de conexión, tokens de GitLab, npm y Hugging Face, contraseñas con espacios, claves PGP) y ya no salta con nombres de campos, selectores o rutas. Así no se envían claves a Codex ni se salta su revisión por un texto inocente.
+- El aviso «dices que las pruebas pasan, pero…» entiende las frases corrientes («Las 923 pruebas pasan», «Los tests pasan», «sin fallos») y ya no salta con una pregunta («¿Las pruebas pasan?»).
+- El contador de pruebas de «Actividad» ya no sale en verde cuando hay errores de pytest, pruebas canceladas o archivos de pruebas que no cargan.
+- La estadística de SuperPowers de cada proyecto mide la tarea cuando termina de verdad (no a mitad de la pasada final), no cuenta como corrección un guion de comprobación fuera del proyecto y no suma dos veces el mismo hallazgo de Codex.
+- En la ficha del plan, lo que cambias tú a mano mientras Claude trabaja ya no se apunta al punto en curso.
+- Si el archivo de estado de ClaudHome aparece vacío y hay una copia buena con tus pestañas, se recupera la copia en vez de pisarla.
+- «Continuar» ya no retoma la conversación de otra carpeta de nombre casi igual («mi-app» y «mi.app»).
+
 ## 0.49.2 — 2026-12-08
 - Una pestaña ya no se queda sin cambiar de cuenta, ni con «En segundo plano» para siempre, por la vigilancia de páginas publicadas que Claude Code pone por su cuenta («live updates for artifacts»: espera comentarios). No es trabajo y no termina nunca, pero ClaudHome la contaba como tal: la pestaña no cambiaba de cuenta ni de modelo, no se dormía y avisaba al cerrar. Ahora no cuenta.
 

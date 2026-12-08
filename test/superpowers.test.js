@@ -226,6 +226,10 @@ test('lo que aporta en el proyecto: con y sin, medias, correcciones, pruebas y C
   assert.deepEqual(got.with, { turns: 2, minutes: 121, fixed: 1, tested: 1, green: 1 });
   assert.deepEqual(got.without, { turns: 1, minutes: 1, fixed: 0, tested: 1, green: 0 });
   assert.equal(got.codex, 2);
+  // Una parte de la batería o unas en segundo plano: se han pasado pruebas, pero no están «en verde».
+  stats.record('C:/q', { mode: 'with', seconds: 60, fixed: false, tests: 'partial' });
+  stats.record('C:/q', { mode: 'with', seconds: 60, fixed: false, tests: 'launched' });
+  assert.deepEqual(stats.get('C:/q').with, { turns: 2, minutes: 1, fixed: 0, tested: 2, green: 0 });
 });
 
 test('pasada proporcional: ligera en un cambio pequeño del proyecto, completa en uno grande', () => {
@@ -298,4 +302,59 @@ test('lo que Claude deja fuera del proyecto no impide la revisión de Codex («v
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test('la medida no se toma a mitad de la pasada final, ni cuenta como corrección un guion de fuera, ni dos veces lo que repite Codex', () => {
+  const path = require('path');
+  const { sp, tabs, tick } = make();
+  const dir = path.resolve('proyecto-de-prueba');
+  tabs.get('t1').folder = dir;
+  sp.turnStarted('t1', 'Arregla el cálculo');
+  sp.toolUsed('t1', 'Edit', 'calc.js', dir);
+  assert.equal(sp.willAsk('t1'), true); // se le pide la pasada… y Codex, lanzado a la vez, termina antes
+  assert.equal(sp.turnEnded('t1', 'none', { early: true }), null); // la tarea no ha terminado: no se mide aún
+  // En la pasada escribe un guion de comprobación en su carpeta temporal: no es corregir el proyecto.
+  sp.toolUsed('t1', 'Write', path.resolve('temporal-de-claude', 'comprobar.js'), dir);
+  tick(60_000);
+  assert.ok(sp.summary('t1', { tests: 'ok' })); // termina la pasada
+  assert.deepEqual(sp.turnEnded('t1', 'ok', { early: true }), { mode: 'with', seconds: 60, fixed: false, tests: 'ok' });
+  // Otra tarea: en la pasada sí corrige algo del proyecto.
+  sp.turnStarted('t1', 'Y esto');
+  sp.toolUsed('t1', 'Edit', 'calc.js', dir);
+  sp.willAsk('t1');
+  sp.toolUsed('t1', 'Edit', 'calc.js', dir);
+  sp.summary('t1', { tests: 'ok' });
+  assert.equal(sp.turnEnded('t1', 'ok').fixed, true);
+  // Codex: la segunda ronda repite el hallazgo de la primera (se cuenta una vez) y añade otro.
+  sp.turnStarted('t1', 'Otra más');
+  assert.equal(sp.codexFound('t1', 2, ['A|a.js', 'B|b.js']), 2);
+  assert.equal(sp.codexFound('t1', 2, ['A|a.js', 'B|b.js']), 0);
+  assert.equal(sp.codexFound('t1', 3, ['A|a.js', 'B|b.js', 'C|c.js']), 1);
+  sp.turnStarted('t1', 'Y otra');
+  assert.equal(sp.codexFound('t1', 1, ['A|a.js']), 1); // una tarea nueva empieza de cero
+  assert.equal(sp.codexFound('sin-pestaña', 4), 4);
+});
+
+test('Codex: un hallazgo nuevo en la segunda ronda cuenta, y el que se repite no', () => {
+  const { sp } = make();
+  sp.turnStarted('t1', 'Arregla esto');
+  assert.equal(sp.codexFound('t1', 1, ['Rompe la búsqueda vacía|a.js']), 1);
+  assert.equal(sp.codexFound('t1', 1, ['Falta cerrar el archivo|b.js']), 1); // otro distinto, tras corregir el primero
+  assert.equal(sp.codexFound('t1', 2, ['Falta cerrar el archivo|b.js', 'Rompe la búsqueda vacía|a.js']), 0); // los dos, ya contados
+  assert.equal(sp.codexFound('t1', 3, []), 3); // sin saber cuáles son, se cuentan todos
+});
+
+test('la sexta revisión: hallazgos sin identidad se cuentan todos, y un archivo «..config.js» es del proyecto', () => {
+  const path = require('path');
+  const { sp, tabs } = make();
+  const dir = path.resolve('proyecto-de-prueba');
+  tabs.get('t1').folder = dir;
+  sp.turnStarted('t1', 'Arregla esto');
+  assert.equal(sp.codexFound('t1', 1), 1);
+  assert.equal(sp.codexFound('t1', 1), 1); // sin saber cuáles son, no se puede decir que sea el mismo
+  sp.toolUsed('t1', 'Edit', 'a.js', dir);
+  sp.willAsk('t1');
+  sp.toolUsed('t1', 'Edit', '..config.js', dir);
+  sp.summary('t1', { tests: 'ok' });
+  assert.equal(sp.turnEnded('t1', 'ok').fixed, true);
 });

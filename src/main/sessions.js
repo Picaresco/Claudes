@@ -32,19 +32,69 @@ function transcriptExists(cwd, sessionId) {
   return Boolean(dir && sessionId && fs.existsSync(path.join(dir, `${sessionId}.jsonl`)));
 }
 
+// La carpeta que apunta una conversación en sus primeras líneas ("cwd"); null si no la apunta
+// (vacía, o de una versión que no lo hacía); undefined si no se ha podido saber (no se puede leer, o
+// no aparece en lo que se lee).
+// La primera línea puede ser larga (un resumen): se lee por trozos hasta dar con ella, CWD_MAX como mucho.
+const CWD_CHUNK = 256 * 1024;
+const CWD_MAX = 16 * 1024 * 1024;
+const CWD_MARK = /"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/;
+function recordedCwd(file) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const chunk = Buffer.alloc(CWD_CHUNK);
+    // Por líneas enteras (en latin1: cada byte, una letra): la carpeta es el "cwd" de la propia línea,
+    // no uno que aparezca dentro (el de una herramienta).
+    const own = (line) => {
+      if (!CWD_MARK.test(line)) return undefined;
+      try {
+        const entry = JSON.parse(Buffer.from(line, 'latin1').toString('utf8'));
+        return entry && typeof entry.cwd === 'string' && entry.cwd ? entry.cwd : undefined;
+      } catch { return undefined; }
+    };
+    let rest = ''; // el principio de una línea que sigue en el trozo siguiente
+    for (let pos = 0; pos < CWD_MAX;) {
+      const read = fs.readSync(fd, chunk, 0, CWD_CHUNK, pos);
+      if (!read) return own(rest) || null; // leída entera: la última línea, o no la apunta
+      const lines = (rest + chunk.toString('latin1', 0, read)).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        const found = own(line);
+        if (found) return found;
+      }
+      pos += read;
+    }
+    return undefined; // demasiado grande para saberlo: no se da por buena
+  } catch { return undefined; } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* ya cerrado */ } }
+  }
+}
+const samePath = (a, b) => {
+  const [x, y] = [path.resolve(a), path.resolve(b)];
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+
+// La conversación más reciente de la carpeta que no esté en uso. Claude Code guarda juntas las de
+// carpetas cuyo nombre solo cambia en signos («mi-app» y «mi.app»): la que apunta otra carpeta no
+// es de esta (retomarla aquí mezclaría dos proyectos).
 function latestSession(cwd, inUse) {
   const dir = projectDir(cwd);
   if (!dir) return null;
-  let best = null;
+  const found = [];
   for (const name of fs.readdirSync(dir)) {
     if (!UUID_FILE.test(name)) continue;
     const id = name.slice(0, -'.jsonl'.length);
     if (inUse.has(id)) continue;
-    let mtime;
-    try { mtime = fs.statSync(path.join(dir, name)).mtimeMs; } catch { continue; }
-    if (!best || mtime > best.mtime) best = { id, mtime };
+    try { found.push({ id, file: path.join(dir, name), mtime: fs.statSync(path.join(dir, name)).mtimeMs }); } catch { /* ya no está */ }
   }
-  return best ? best.id : null;
+  found.sort((a, b) => b.mtime - a.mtime);
+  for (const { id, file } of found) {
+    const where = recordedCwd(file);
+    if (where === undefined) continue; // no se ha podido saber de qué carpeta es
+    if (!where || samePath(where, cwd)) return id;
+  }
+  return null;
 }
 
 // mode:

@@ -104,9 +104,10 @@ let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stat
 let reviewGit = null; // «Codex no puede revisar aquí»: ofrecer git donde falta (review-git.js)
 const capturesDir = () => path.join(app.getPath('userData'), 'capturas');
 // Una tarea que ha cambiado algo termina: se mide con o sin SuperPowers (power-stats.js).
-function measureTurn(tabId) {
+// early: lo pide el final de la revisión de Codex, que puede llegar con la pasada final a medias.
+function measureTurn(tabId, early = false) {
   if (!superpowers || !powerStats) return;
-  const ended = superpowers.turnEnded(tabId, testcheck.verdict(tabId));
+  const ended = superpowers.turnEnded(tabId, testcheck.verdict(tabId), { early });
   const folder = (tabs.get(tabId) || {}).folder;
   if (ended && folder) powerStats.record(folder, ended);
 }
@@ -507,8 +508,9 @@ if (!app.requestSingleInstanceLock()) {
         // no encuentra nada (o no revisa), la tarea termina ahí y se mide.
         const result = channel === 'review:result' && args[1] && typeof args[1].state === 'string' ? args[1] : null;
         const reviewed = result ? tabs.get(args[0]) : null;
-        if (reviewed && result.state === 'found' && reviewed.superpowers && powerStats) powerStats.codexFound(reviewed.folder, Number(result.count) || 0);
-        if (reviewed && REVIEW_FINAL.has(result.state) && !(result.state === 'blocked' && result.op !== 'review')) measureTurn(args[0]);
+        // (Sin contar dos veces lo que repite la segunda ronda: superpowers.codexFound.)
+        if (reviewed && result.state === 'found' && reviewed.superpowers && powerStats) powerStats.codexFound(reviewed.folder, superpowers.codexFound(args[0], result.count, result.ids));
+        if (reviewed && REVIEW_FINAL.has(result.state) && !(result.state === 'blocked' && result.op !== 'review')) measureTurn(args[0], true);
         send(channel, ...args);
       },
       detailedLogs: () => logger.enabled, // la salida completa, solo con la depuración activada

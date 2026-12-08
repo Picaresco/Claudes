@@ -19,6 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { findGit, runGit, projectPrograms, readsEnvConfig } = require('./git');
 const { norm } = require('./growth');
+const { holdsSecret, endsInSecret, passwordName, ANYWHERE } = require('./secret-names');
 
 const MAX_BYTES = 2 * 1024 * 1024; // un archivo mayor no se escribe a mano
 const DEFAULT_BUDGET = 1500; // ms: el hook espera 2 s a la respuesta
@@ -34,26 +35,51 @@ const MAX_UNTRACKED = 2000; // archivos nuevos como mucho (si hay más, no se co
 // `raw`: el valor no se compara con los de ejemplo (el contenido de una clave privada).
 // Todos los tramos tienen límite: una línea muy larga (código minificado) no puede dejar
 // colgado el proceso principal.
-const SECRET_NAMES = '(?:password|passwd|pwd|contrase(?:ñ|n)a|secret|api[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret|private[_-]?key)';
+// `name`: el grupo con el nombre al que se da el valor; solo cuenta si ese nombre lleva un
+// secreto (secret-names.js: por palabras, y sin los que solo hablan de él, como passwordSelector).
+// `strict`: el nombre tiene que acabar en la palabra de la contraseña.
 const mixed = (v) => /\d/.test(v) && /[a-z]/.test(v) && /[A-Z]/.test(v);
 const hasDigit = (v) => /\d/.test(v);
+// Una contraseña con espacios («Rio Azul 2026!»): pocas palabras y con alguna cifra (una frase no lo es).
+const spaced = (v) => /\S\s+\S/.test(v) && /\d/.test(v) && v.trim().split(/\s+/).length <= 5;
+const CODE = 'una contraseña o clave escrita en el código';
 const PATTERNS = [
   { kind: 'una clave de Anthropic', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/g, check: mixed },
   { kind: 'una clave de OpenAI', re: /\bsk-(?!ant-)(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/g, check: mixed },
   { kind: 'un token de GitHub', re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/g, check: hasDigit },
+  { kind: 'un token de GitLab', re: /\bglpat-[\w-]{20,}/g, check: hasDigit },
+  { kind: 'un token de npm', re: /\bnpm_[A-Za-z0-9]{36,}/g, check: hasDigit },
+  { kind: 'un token de Hugging Face', re: /\bhf_[A-Za-z0-9]{30,}/g, check: mixed },
   { kind: 'una clave de AWS', re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, check: hasDigit },
   { kind: 'una clave de Google', re: /\bAIza[0-9A-Za-z_-]{35}/g, check: hasDigit },
   { kind: 'un token de Slack', re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/g, check: hasDigit },
+  { kind: 'una dirección de Slack con su clave', re: /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/g, check: hasDigit },
   { kind: 'una clave de Stripe', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}/g, check: hasDigit },
-  { kind: 'una clave privada', re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----([A-Za-z0-9+/=\s]{40,400})/g, group: 1, raw: true, check: (v) => v.replace(/\s/g, '').length >= 40 },
+  { kind: 'una clave de SendGrid', re: /\bSG\.[\w-]{16,}\.[\w-]{16,}/g, check: hasDigit },
+  { kind: 'un token de sesión (JWT)', re: /\beyJ[\w-]{10,2000}\.[\w-]{10,4000}\.[\w-]{10,2000}/g, check: mixed },
+  { kind: 'una clave privada', re: /-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----(?:\s{0,4}(?:Version|Comment|Hash|Charset|Proc-Type|DEK-Info): [^\n]{0,200}\n){0,6}([A-Za-z0-9+/=\s]{40,400})/g, group: 1, raw: true, check: (v) => v.replace(/\s/g, '').length >= 40 },
   { kind: 'una contraseña dentro de una dirección de conexión', re: /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/'"`]{1,64}:([^\s@/'"`]{3,128})@/gi, group: 1 },
+  { kind: 'un token de acceso', re: /\bBearer[ \t]{1,4}([A-Za-z0-9._~+/=-]{20,400})/g, group: 1, check: mixed },
+  { kind: 'un token de npm', re: /:_authToken=([^\s"']{8,200})/g, group: 1 },
+  // Una cadena de conexión: «…;Password=valor;…» (también AccountKey, de Azure)
+  { kind: 'una contraseña dentro de una cadena de conexión', re: /(?<=[;"'])[ \t]{0,4}(?:password|pwd|accountkey|sharedaccesskey)[ \t]{0,4}=[ \t]{0,4}([^;"'\s]{6,200})(?=[;"'])/gi, group: 1, generic: true },
+  // <add key="Password" value="…" />
+  { kind: 'una contraseña o clave escrita en la configuración', re: /\b(?:key|name)=(["'])([\w.:-]{1,120})\1[ \t]{1,8}value=(["'])([^"'\s]{6,200})\3/gi, name: 2, group: 4, generic: true },
+  // ConvertTo-SecureString "…" (PowerShell) y mysql -pclave
+  { kind: CODE, re: /\bConvertTo-SecureString[ \t]{1,8}(?:-String[ \t]{1,8})?(["'])([^"'\n]{6,200})\1/gi, group: 2, generic: true },
+  { kind: CODE, re: /\b(?:mysql\w{0,12}|mariadb[\w-]{0,12})(?:\.exe)?["']?[ \t](?:[^|;&\n]{0,300}?[ \t])?-p([^\s"'-][^\s"']{5,199})/g, group: 1, generic: true },
   // nombre = "valor" (también nombre: 'valor', "nombre": "valor", nombre => "valor")
-  { kind: 'una contraseña o clave escrita en el código', re: new RegExp(`(?<![\\w.-])[\\w.-]{0,40}${SECRET_NAMES}[\\w.-]{0,40}["']?[ \\t]{0,8}(?::|=>|=)[ \\t]{0,8}(["'\`])([^"'\`\\s]{6,200})\\1`, 'gi'), group: 2, generic: true },
+  { kind: CODE, re: /(?<![\p{L}\p{N}_.-])([\p{L}\p{N}_.-]{1,120})["']?[ \t]{0,8}(?::|=>|=)[ \t]{0,8}(["'`])([^"'`\s]{6,200})\2/giu, name: 1, group: 3, generic: true, labels: true },
+  // …y con espacios en el valor, solo si el nombre es el de una contraseña
+  { kind: CODE, re: /(?<![\p{L}\p{N}_.-])([\p{L}\p{N}_.-]{1,120})["']?[ \t]{0,8}(?::|=>|=)[ \t]{0,8}(["'`])([^"'`\n]{6,80})\2/giu, name: 1, strict: true, group: 3, generic: true, check: spaced },
   // NOMBRE=valor en un .env o en un guion (export, set, $env:)
-  { kind: 'una contraseña o clave escrita en el código', re: /^[ \t]{0,40}(?:export[ \t]{1,8}|set[ \t]{1,8}|\$env:)?[A-Za-z0-9_]{0,40}(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Za-z0-9_]{0,40}[ \t]{0,8}=[ \t]{0,8}([^\s"'`#<>]{6,200})(?:[ \t]+#[^\n]*)?[ \t]*$/gim, group: 1, generic: true },
+  { kind: CODE, re: /^[ \t]{0,40}(?:export[ \t]{1,8}|set[ \t]{1,8}|\$env:)?([A-Za-z0-9_]{1,120})[ \t]{0,8}=[ \t]{0,8}([^\s"'`#<>]{6,200})(?:[ \t]+#[^\n]*)?[ \t]*$/gim, name: 1, group: 2, generic: true, legacy: /PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY/i },
   // nombre: valor sin comillas, en archivos de configuración (YAML, INI, TOML…)
-  { kind: 'una contraseña o clave escrita en la configuración', re: new RegExp(`^[ \\t-]{0,40}[\\w.-]{0,40}${SECRET_NAMES}[\\w.-]{0,40}[ \\t]{0,8}:[ \\t]{0,8}([^\\s"'\`#<>]{6,200})(?:[ \\t]+#[^\\n]*)?[ \\t]*$`, 'gim'), group: 1, generic: true, files: /\.(ya?ml|ini|conf|cfg|properties|toml)$/i },
+  { kind: 'una contraseña o clave escrita en la configuración', re: /^[ \t-]{0,40}([\p{L}\p{N}_.-]{1,120})[ \t]{0,8}:[ \t]{0,8}([^\s"'`#<>]{6,200})(?:[ \t]+#[^\n]*)?[ \t]*$/gimu, name: 1, group: 2, generic: true, files: /\.(ya?ml|ini|conf|cfg|properties|toml)$/i },
 ];
+// ¿Vale el nombre al que se da el valor? (Sin grupo de nombre, el propio patrón ya lo dice.)
+// (legacy: lo que ese patrón reconocía antes en cualquier parte del nombre; en un .env, también TOKEN.)
+const named = ({ name, strict, legacy }, m) => !name || (strict ? endsInSecret(m[name] || '') : holdsSecret(m[name] || '', legacy || ANYWHERE));
 
 // Valores de ejemplo, plantillas y referencias a variables: no son claves de verdad.
 const PLACEHOLDER = /example|ejemplo|sample|muestra|dummy|fake|placeholder|changeme|c[aá]mbiame|redacted|xxx|\*\*\*|\.\.\.|\$\{[^}]*\}|\{\{|\}\}|<[^>]*>|^\$[A-Za-z_]\w*$|%[A-Za-z_]\w*%|%[sd(]|^(?:your|tu)[_-]/i;
@@ -64,10 +90,21 @@ const REPEATED = /(.)\1{5,}/;
 // de una expresión.
 const CODE_LIKE = /[()[\]]|[;,]$|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 
-function plausible(value, generic) {
+// Una etiqueta, no un valor: dos o tres palabras en minúsculas unidas por guiones, puntos o barras
+// («required-string», «login.forgot-password»). Solo se mira en valores entre comillas del código
+// (`labels`): en un .env o en la configuración todo valor es un dato, y una contraseña puede ser
+// varias palabras («olmo-cobre-luna-nube»); con cuatro o más, también en el código.
+const WORDS_ONLY = /^\p{Ll}+(?:[-._/]\p{Ll}+)+$/u;
+
+const DATA_FILE = /[.](?:ya?ml|ini|conf|cfg|properties|toml|env|json)$/i;
+
+// data: el valor viene de un archivo de datos (un .env, la configuración): allí no hay código, así
+// que unos paréntesis o un punto no lo descartan.
+function plausible(value, generic, labels = false, data = false) {
   if (PLACEHOLDER.test(value) || NAME_ONLY.test(value) || REPEATED.test(value)) return false;
   if (!generic) return true;
-  if (CODE_LIKE.test(value)) return false;
+  if (!data && CODE_LIKE.test(value)) return false;
+  if (labels && WORDS_ONLY.test(value) && value.split(/[-._/]/).length <= 3) return false;
   // Una palabra corta («Bearer», «basic») o un número corto (un puerto, un plazo) no es una contraseña.
   if (!/[^A-Za-z]/.test(value) && value.length < 16) return false;
   if (/^\d+$/.test(value) && value.length < 12) return false;
@@ -83,14 +120,17 @@ function scanText(input, file = '', { allPatterns = false } = {}) {
   const seen = new Set();
   const covered = []; // [inicio, fin) de los valores ya encontrados
   if (typeof input !== 'string' || !input || input.includes('\0')) return out; // vacío o binario
+  const name = typeof file === 'string' ? file : ''; // puede venir sin nombre (un texto suelto)
+  const dataFile = Boolean(name) && (isEnvFile(name) || DATA_FILE.test(name)); // allí todo valor es un dato, también entre comillas
   const text = input.replace(/\r\n?/g, '\n'); // saltos de Windows: «$» es el final de la línea
-  for (const { kind, re, group, generic, check, files, raw } of PATTERNS) {
+  for (const pattern of PATTERNS) {
+    const { kind, re, group, generic, check, files, raw, labels } = pattern;
     if (files && !files.test(file) && !allPatterns) continue; // en un texto libre (una pregunta, un plan), todos
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(text)) && out.length < 20) {
       const value = group ? m[group] : m[0];
-      if ((!raw && !plausible(value, generic)) || (check && !check(value))) continue;
+      if (!named(pattern, m) || (!raw && !plausible(value, generic, labels && !dataFile && !passwordName(m[pattern.name] || ''), dataFile)) || (check && !check(value))) continue;
       const start = m.index + m[0].indexOf(value);
       if (covered.some(([a, b]) => start < b && start + value.length > a)) continue; // ya contada
       const fp = fingerprint(kind, raw ? value.replace(/\s/g, '') : value);
@@ -149,15 +189,32 @@ function maskPrivateKeys(text) {
 // Para lo que se le pasa a otro modelo (el panel «Actividad», narrator.js; las fichas del contexto…).
 function maskSecrets(input) {
   if (typeof input !== 'string' || !input) return '';
-  let text = maskPrivateKeys(input);
-  for (const { re, group, generic, check, raw } of PATTERNS) {
-    text = text.replace(re, (...m) => {
+  const text = maskPrivateKeys(input);
+  // Todo se busca en el texto tal cual y se tapa al final, de una vez: si se fuera tapando patrón a
+  // patrón, una clave dentro de otra (una contraseña que acaba como un token) dejaría la de fuera a
+  // medias, porque el siguiente patrón ya vería «****» en su valor.
+  const found = []; // [inicio, fin) de cada valor
+  for (const pattern of PATTERNS) {
+    const { re, group, generic, check, raw } = pattern;
+    re.lastIndex = 0;
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      if (!m[0]) { re.lastIndex += 1; continue; }
       const value = group ? m[group] : m[0];
-      if (typeof value !== 'string' || (!raw && !plausible(value, generic)) || (check && !check(value))) return m[0];
-      return m[0].replace(value, '****');
-    });
+      // (Sin mirar si es una etiqueta: aquí no se sabe de qué archivo viene y, ante la duda, se tapa.)
+      if (typeof value !== 'string' || !value || !named(pattern, m) || (!raw && !plausible(value, generic)) || (check && !check(value))) continue;
+      // En todos los sitios de lo encontrado (la asignación y, si lo repite, su comentario).
+      for (let at = m[0].indexOf(value); at >= 0; at = m[0].indexOf(value, at + value.length)) found.push([m.index + at, m.index + at + value.length]);
+    }
   }
-  return text;
+  if (!found.length) return text;
+  found.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  let out = '';
+  let done = 0;
+  for (const [from, to] of found) {
+    if (from >= done) out += `${text.slice(done, from)}****`; // (si se pisa con el anterior, ya está tapado: solo se alarga)
+    done = Math.max(done, to);
+  }
+  return out + text.slice(done);
 }
 
 // .env, .env.local, .env.production… (no las plantillas: .env.example, .env.sample…).

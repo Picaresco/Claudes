@@ -6,20 +6,9 @@
 // (DB_PASSWORD=…, "apiKey": "…", --client-secret …) y cómo se escriben las contraseñas en los
 // programas corrientes (mysql -p…, plink -pw …, net use…).
 const { maskSecrets } = require('./secrets');
+const { isSecretName } = require('./secret-names'); // qué nombres llevan un secreto
 
 const HIDDEN = '****';
-
-// ¿Lleva un secreto lo que tiene este nombre? Se mira por palabras (DB_PASSWORD, apiToken,
-// client-secret) o por cómo acaba una (PGPASSWORD): así, «max_tokens», «tokenizer» o «bypass» no.
-const SECRET_WORDS = new Set(['password', 'passwd', 'pwd', 'pass', 'passphrase', 'contraseña', 'contrasena', 'clave', 'token', 'secret', 'secreto', 'apikey', 'community']);
-const SECRET_END = /(?:password|passwd|passphrase|secret|apikey|accesstoken|authtoken)$/;
-const SECRET_KEYS = /\b(?:api|access|account|private|client|auth|encryption|signing|storage|master|shared|subscription|license) key\b/;
-const ABOUT_IT = new Set(['stdin', 'file', 'path', 'name', 'length', 'type', 'count', 'policy', 'expires']); // PASSWORD_FILE, --password-stdin…
-function isSecretName(name) {
-  const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1 $2').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  if (ABOUT_IT.has(words[words.length - 1])) return false;
-  return words.some((word) => SECRET_WORDS.has(word) || SECRET_END.test(word)) || SECRET_KEYS.test(words.join(' '));
-}
 
 // Un valor: entre comillas escapadas (\"…\"), entre comillas (aunque no se cierren) o suelto. En
 // un JSON dentro de otro, una comilla del propio valor lleva más barras que las que lo cierran

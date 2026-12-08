@@ -19,8 +19,13 @@
 // - «Ha pasado las pruebas» = ha ejecutado con Bash o PowerShell una orden de pruebas en
 //   ese proyecto después del cambio. Qué es una orden de pruebas y cómo ha ido lo decide
 //   testcommands.js.
-// - Unas pruebas lanzadas en segundo plano cuentan como pasadas: Claude Code avisa a Claude
-//   cuando terminan (la app no ve ese aviso), y si luego corrige algo, se le vuelve a pedir.
+// - Unas pruebas lanzadas en segundo plano bastan para no pedírselas otra vez: Claude Code avisa
+//   a Claude cuando terminan (la app no ve ese aviso), y si luego corrige algo, se le vuelve a
+//   pedir. Pero no se dan por pasadas: el veredicto es «lanzadas» (no se sabe cómo acaban). Lo
+//   mismo con una parte de la batería (un archivo, un caso): vale para no pedirlas, y el
+//   veredicto es «una parte».
+// - Un fallo conocido solo lo resuelve verlas pasar: la batería entera, o la misma parte que
+//   falló. Unas lanzadas en segundo plano lo dejan en «no se sabe» solo si antes se cambió código.
 // - Como el aviso de archivos que crecen, no ve lo que Claude cambia con comandos.
 const fs = require('fs');
 const os = require('os');
@@ -40,6 +45,7 @@ const MAX_UP_OUTSIDE = 4; // y fuera de la carpeta de la pestaña
 const MAX_LISTED = 25; // proyectos que se nombran en un recordatorio
 const MAX_LOG = 400; // cambios y pruebas que se recuerdan de un turno
 const BOM = String.fromCharCode(0xfeff);
+const [LAUNCHED, PART, FULL] = [1, 2, 3]; // lo que acreditan unas pruebas que no fallan, de menos a más
 const key = (dir) => (process.platform === 'win32' ? path.resolve(dir).toLowerCase() : path.resolve(dir));
 // ¿Está `child` dentro de la carpeta `parent`? (`orEqual`: o es ella misma.)
 function isInside(child, parent, orEqual = false) {
@@ -294,7 +300,8 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     const kept = [];
     for (let i = tab.testsLog.length - 1; i >= 0; i -= 1) {
       const item = tab.testsLog[i];
-      const id = item.kind === 'edit' ? `e:${key(item.dir)}` : `t:${item.scope}:${key(item.dir)}:${(item.select || []).join(',')}`;
+      // (De cada parte de la batería, lo suyo: que una pase muchas veces no borra el fallo de otra.)
+      const id = item.kind === 'edit' ? `e:${key(item.dir)}` : `t:${item.scope}:${key(item.dir)}:${(item.select || []).join(',')}:${item.part ? item.sel : ''}`;
       if (seen.has(id)) continue;
       seen.add(id);
       kept.push(item);
@@ -342,11 +349,14 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     } else if (toolName === 'Bash' || toolName === 'PowerShell') {
       const command = shell && typeof shell.command === 'string' && shell.command ? shell.command : input.command;
       const covers = launched === undefined ? tab.testsSeq : launched;
-      for (const run of testRuns(command, { shell: toolName === 'PowerShell' ? 'powershell' : 'bash' })) {
+      const runs = testRuns(command, { shell: toolName === 'PowerShell' ? 'powershell' : 'bash' });
+      for (const run of runs) {
         const result = outcome(run, {
           failed, background, output: shell ? shell.output : '', interrupted: Boolean(shell && shell.interrupted), partial: Boolean(shell && shell.partial),
+          shared: runs.length > 1,
         });
-        if (result) note(tab, { kind: 'test', result, scope: run.scope, select: run.select, dir: path.resolve(base, run.dir || '.'), covers, command: run.text });
+        // part, sel: solo una parte de la batería, y cuál (sel no sale de aquí: lleva los argumentos).
+        if (result) note(tab, { kind: 'test', result, scope: run.scope, select: run.select, dir: path.resolve(base, run.dir || '.'), covers, command: run.text, part: Boolean(run.part), sel: run.sel || '' });
         // La orden entera, como la escribió, y la carpeta donde corren (la ficha mira si es la del proyecto).
         seen.push({ command, result, clear: run.exit === 'own' || run.exit === 'and', dir: path.resolve(base, run.dir || '.') });
       }
@@ -354,11 +364,13 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     return seen;
   }
 
-  // Cómo está el turno: { unsure, run, bad }. run: proyectos con cambios y sin pruebas
+  // Cómo está el turno: { unsure, run, bad, all }. run: proyectos con cambios y sin pruebas
   // pasadas después; bad: aquellos cuyas últimas pruebas han fallado; unsure: aún no se
-  // sabe qué proyecto han probado unas pruebas (no se puede decidir).
+  // sabe qué proyecto han probado unas pruebas (no se puede decidir). De cada proyecto, proof:
+  // lo mejor que se ha visto después de su último cambio (LAUNCHED < PART < FULL; 0, nada).
+  const proofOf = (item) => (item.result === 'launched' ? LAUNCHED : item.part ? PART : FULL);
   function status(tab) {
-    const state = new Map(); // proyecto → { root, file, editSeq, needsRun, failing, judged, command }
+    const state = new Map(); // proyecto → { root, file, editSeq, needsRun, failing, judged, command, proof, fails }
     const get = (k, root) => {
       if (!state.has(k)) state.set(k, { root, file: null, editSeq: 0, needsRun: false, failing: false, judged: -1, command: '' });
       return state.get(k);
@@ -367,7 +379,7 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     for (const item of tab.testsLog || []) {
       if (item.kind === 'edit') {
         if (!item.root) continue; // sin proyecto de pruebas, o aún buscándolo
-        Object.assign(get(key(item.root.dir), item.root), { root: item.root, file: item.file, editSeq: item.seq, needsRun: true });
+        Object.assign(get(key(item.root.dir), item.root), { root: item.root, file: item.file, editSeq: item.seq, needsRun: true, proof: 0 });
         continue;
       }
       if (item.root === undefined) { unsure = true; continue; }
@@ -395,21 +407,45 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
       }
       for (const k of targets) {
         const s = get(k, item.scope === 'under' ? null : item.root);
-        if (s.editSeq <= item.covers) s.needsRun = false; // lo cambiado hasta lanzarlas está probado
-        // El resultado de unas pruebas lanzadas antes que las del último veredicto no lo cambia.
-        if (item.covers >= s.judged) {
-          s.judged = item.covers;
-          s.failing = failed;
-          if (failed) s.command = item.command;
+        if (s.editSeq <= item.covers) { // lo cambiado hasta lanzarlas está probado
+          s.needsRun = false;
+          if (!failed) s.proof = Math.max(s.proof || 0, proofOf(item));
         }
+        // El resultado de unas pruebas lanzadas antes que las del último veredicto no lo cambia.
+        // Los fallos conocidos, cada uno por lo que se pasaba (la batería entera o una parte): solo se
+        // resuelve viéndolo pasar, con la batería entera o con esa misma parte. Si fallan dos partes y
+        // se arregla una, la otra sigue fallando.
+        // El orden es el de lanzarlas, no el de terminar (at: por dónde iba el turno al lanzar lo último
+        // que se juzgó de cada cosa): unas más viejas que acaban después no cambian lo que ya dijeron
+        // otras posteriores de lo mismo (o de la batería entera), pero un fallo que llega tarde sigue
+        // siendo un fallo aunque entretanto haya pasado otra parte.
+        if (!s.fails) Object.assign(s, { fails: new Map(), at: new Map() });
+        const which = item.part ? `parte ${item.sel}` : 'todas';
+        const since = (what) => (s.at.has(what) ? s.at.get(what) : -1);
+        if (failed) {
+          if (item.covers < Math.max(since(which), since('todas'))) continue;
+          s.fails.set(which, item.seq);
+          s.at.set(which, item.covers);
+          s.command = item.command;
+        } else if (item.result === 'launched') {
+          // En segundo plano no se sabe cómo acaban: solo dejan atrás los fallos anteriores a un cambio
+          // que estas prueban (y el veredicto queda en «no se sabe»).
+          if (item.covers >= s.editSeq) for (const [what, seq] of s.fails) if (s.editSeq > seq) s.fails.delete(what);
+        } else {
+          for (const what of [...s.fails.keys()]) if ((!item.part || what === which) && since(what) <= item.covers) s.fails.delete(what);
+          if (item.covers > since(which)) s.at.set(which, item.covers);
+        }
+        s.failing = s.fails.size > 0;
       }
     }
     const all = [...state.values()];
-    return { unsure, run: all.filter((s) => s.needsRun && s.root), bad: all.filter((s) => s.failing) };
+    return { unsure, run: all.filter((s) => s.needsRun && s.root), bad: all.filter((s) => s.failing), all };
   }
   // Cómo han quedado las pruebas de este turno (la pasada final de SuperPowers lo enseña con lo
-  // visto, no con lo que diga Claude): 'ok' (pasadas después del último cambio), 'failing',
-  // 'pending' (cambios sin pruebas después), 'none' (no se han pasado ni hacía falta) o 'unknown'.
+  // visto, no con lo que diga Claude): 'ok' (la batería entera, pasada después del último cambio),
+  // 'partial' (solo una parte), 'launched' (en segundo plano: no se sabe cómo han acabado),
+  // 'failing', 'pending' (cambios sin pruebas después), 'none' (no se han pasado ni hacía falta)
+  // o 'unknown'. De varios proyectos cambiados, manda el que menos tiene.
   function verdict(tabId) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.testsLog) return 'unknown';
@@ -417,7 +453,12 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     if (now.unsure) return 'unknown';
     if (now.bad.length) return 'failing';
     if (now.run.length) return 'pending';
-    return tab.testsLog.some((item) => item.kind === 'test') ? 'ok' : 'none';
+    const runs = tab.testsLog.filter((item) => item.kind === 'test');
+    if (!runs.length) return 'none';
+    const changed = now.all.filter((s) => s.root && s.editSeq);
+    // Sin código cambiado, lo mejor que se ha visto en el turno.
+    const proof = changed.length ? Math.min(...changed.map((s) => s.proof || 0)) : Math.max(0, ...runs.filter((item) => item.result !== 'failed').map(proofOf));
+    return { [FULL]: 'ok', [PART]: 'partial', [LAUNCHED]: 'launched' }[proof] || 'unknown';
   }
   // Las órdenes de pruebas que han fallado, para nombrarlas.
   const failedCommands = (bad) => [...new Set(bad.map((s) => plain(s.command, 80)).filter(Boolean))].slice(0, 3).join(', ');
@@ -425,8 +466,7 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
   // Lo visto de las pruebas en este turno, para contrastarlo con lo que dice Claude (claims.js) y
   // para la pasada final: el veredicto, si se ha pasado alguna, si quedan unas lanzadas en segundo
   // plano sin otras terminadas después en esa carpeta (no se sabe cómo acabaron), qué órdenes
-  // fallan y si se vio el fallo antes del arreglo: unas pruebas que fallaron, un cambio de código
-  // después y, al final, pasadas.
+  // fallan y si se vio el fallo antes del arreglo (failedThenPassed).
   function facts(tabId) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.testsLog) return { verdict: 'unknown', ran: false, launched: false, failed: '', failedThenPassed: false };
@@ -435,14 +475,29 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
     const seen = verdict(tabId);
     const launched = runs.some((item) => item.result === 'launched'
       && !runs.some((later) => later.seq > item.seq && later.result !== 'launched' && key(later.dir) === key(item.dir)));
-    const failedAt = runs.find((item) => item.result === 'failed');
-    const fixedAfter = Boolean(failedAt) && tab.testsLog.some((item) => item.kind === 'edit' && item.seq > failedAt.seq);
+    // Un fallo, un cambio de código y, después, las primeras que pasan con lo que falló dentro
+    // (la batería entera, o esa misma parte). Si ya pasaban antes del cambio, no lo arregló él.
+    // Todo del mismo proyecto: un fallo en uno y un cambio en otro no es arreglarlo.
+    const includes = (pass, fail) => !pass.part || (fail.part && fail.sel === pass.sel);
+    const projectOf = (item) => (item.root ? key(item.root.dir) : null);
+    // Unas de «workspace» (sin proyecto propio) prueban lo que hay dentro de su carpeta: todo, o los paquetes que nombran.
+    const within = (item, run) => isInside(item.dir, run.dir, true) && (!run.select || selects(run.select, item.root ? item.root.dir : item.dir, run.dir));
+    const together = (a, b) => {
+      if (projectOf(a) && projectOf(b)) return projectOf(a) === projectOf(b);
+      if (a.kind === 'test' && !projectOf(a) && !projectOf(b)) return key(a.dir) === key(b.dir) && String(a.select || '') === String(b.select || '');
+      return projectOf(b) ? within(b, a) : within(a, b);
+    };
+    const fixedAfter = runs.some((fail) => {
+      if (fail.result !== 'failed') return false;
+      const pass = runs.find((item) => item.result === 'passed' && item.seq > fail.seq && includes(item, fail) && together(item, fail));
+      return Boolean(pass) && tab.testsLog.some((item) => item.kind === 'edit' && item.seq > fail.seq && item.seq <= pass.covers && together(item, fail));
+    });
     return {
       verdict: seen,
       ran: runs.length > 0,
       launched,
       failed: now.bad.length ? failedCommands(now.bad) : '',
-      failedThenPassed: seen === 'ok' && !launched && fixedAfter,
+      failedThenPassed: (seen === 'ok' || seen === 'partial') && !launched && fixedAfter,
     };
   }
 

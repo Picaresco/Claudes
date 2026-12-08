@@ -12,6 +12,7 @@
 //     manifiesto que ejecuta ClaudHome).
 // Las reglas de Bash miran el texto de la orden: cortan lo evidente (red, instalar, subir,
 // rutas fuera del taller), pero no son un aislamiento del sistema; el permiso del usuario lo dice.
+const { splitCommands } = require('./testcommands');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -146,6 +147,25 @@ function decide({ root, step }, event) {
   return no(`herramienta no permitida: ${tool || '?'}`);
 }
 
+// Una orden del manifiesto vale por cómo termina: no puede tapar su resultado. Solo órdenes unidas
+// por «&&» («cd paquete && npm test»): con «|», «||», «;» o «&» termina bien aunque fallen las
+// pruebas, y «true» o «echo» no comprueban nada.
+const NO_CHECK = new Set(['true', ':', 'echo', 'printf', 'exit', 'false', '!']); // («! orden» termina bien cuando falla)
+const INNER_SHELL = /^(?:\S*[\\/])?(?:bash|sh|zsh|dash|cmd|powershell|pwsh)(?:\.exe)?\s(?:.*?\s)?(?:-l?c|-ic|\/c|\/k|-command)\s+([\s\S]+)$/i;
+function hidesResult(command) {
+  const parts = splitCommands(command, 'bash');
+  if (parts.some((part) => part.background || (part.op !== '' && part.op !== '&&'))) return 'no puede tapar su resultado (sin «|», «||», «;» ni «&»: solo órdenes unidas por «&&»)';
+  const idle = parts.find((part) => NO_CHECK.has(part.text.split(/\s+/)[0]));
+  if (idle) return `«${idle.text.split(/\s+/)[0]}» no comprueba nada`;
+  // Lo que va dentro de otra consola (bash -c "…") se mira igual: ahí también se puede tapar.
+  for (const part of parts) {
+    const inner = INNER_SHELL.exec(part.text);
+    const problem = inner ? hidesResult(inner[1].trim().replace(/^(["'])([\s\S]*)\1$/, '$2')) : null;
+    if (problem) return problem;
+  }
+  return null;
+}
+
 // El manifiesto del paso «medida» (lo que devuelve Claude): { ok, manifest, errors }.
 // { tipo, pruebas, comprobacion, medidas: [{ nombre, operacion, orden, unidad, mejor }] }
 // tipo «rendimiento»: de 1 a 3 medidas. «estructura»: la mide ClaudHome (structure.js), y las
@@ -156,7 +176,7 @@ function checkManifest(raw, { root }) {
   const command = (v, name) => {
     const c = text(v, 500);
     if (!c) { errors.push(`${name}: falta o es demasiado larga`); return null; }
-    const problem = commandProblem(c, { root });
+    const problem = commandProblem(c, { root }) || hidesResult(c);
     if (problem) { errors.push(`${name}: ${problem}`); return null; }
     return c;
   };

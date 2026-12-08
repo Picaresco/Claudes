@@ -332,3 +332,146 @@ test('la comprobación previa lee también lo que git ve como binario y el conte
   b.write('db.py', `def connect(host, password="${PASSWORD}"):\n${body.replace('paso10 = 10', 'paso10 = 11')}\n`);
   assert.deepEqual(names(await reviewInput(b.cwd)), ['db.py']);
 });
+
+test('ve las claves en sus formas corrientes, también las que no llevan «password» en el nombre', () => {
+  const v = rnd(40);
+  const pw = `Tr0ub4dor${rnd(4)}`;
+  const seen = [
+    ['token de GitLab', 'x.js', `const t = "${'glpat'}-${rnd(20)}";`],
+    ['token de npm en .npmrc', '.npmrc', `//registry.npmjs.org/:_authToken=${'npm'}_${rnd(36)}`],
+    ['token de Hugging Face', 'x.py', `login("${'hf'}_${rnd(34)}")`],
+    ['JWT', 'x.js', `const jwt = "${'eyJ'}hbGciOiJIUzI1NiJ9.${rnd(40)}.${rnd(30)}";`],
+    ['clave de SendGrid', 'x.js', `sg.setApiKey("${'SG'}.${rnd(22)}.${rnd(43)}")`],
+    ['webhook de Slack', 'x.js', `const hook = "https://${'hooks.slack'}.com/services/T0${rnd(8)}/B0${rnd(8)}/${rnd(24)}";`],
+    ['Bearer en el código', 'x.js', `headers: { Authorization: "${'Bearer'} ${v}" }`],
+    ['TOKEN con comillas', 'config.py', `TELEGRAM_TOKEN = "7312345678:AAH${rnd(32)}"`],
+    ['TOKEN sin comillas', '.env', `TELEGRAM_TOKEN=7312345678:AAH${rnd(32)}`],
+    ['token: en un objeto', 'x.js', `const cfg = { token: "${v}" };`],
+    ['DB_PASS', 'x.py', `DB_PASS = "${pw}"`],
+    ['pass:', 'x.js', `connect({ user: "sa", pass: "${pw}" })`],
+    ['clave: (en español)', 'x.js', `const clave = "${pw}";`],
+    ['contraseña con espacios', 'x.js', `const password = "Rio Azul ${rnd(4, '2468')}!";`],
+    ['cadena de conexión', 'appsettings.json', `"Default": "Server=db;Database=app;User Id=sa;${'Password'}=${pw};"`],
+    ['clave de Azure Storage', 'x.js', `const cs = "DefaultEndpointsProtocol=https;AccountName=x;${'AccountKey'}=${rnd(86)}==;";`],
+    ['contraseña en XML', 'web.config', `<add key="Password" value="${pw}" />`],
+    ['contraseña en PowerShell', 'x.ps1', `$p = ${'ConvertTo-SecureString'} "${pw}" -AsPlainText -Force`],
+    ['contraseña como argumento', 'x.sh', `mysql -u root -p${pw} app`],
+    ['clave privada de PGP', 'k.asc', `${'-----BEGIN '}PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n${rnd(64)}\n${rnd(64, 'QwErTy12345')}\n${'-----END '}PGP PRIVATE KEY BLOCK-----`],
+    ['clave privada cifrada', 'id.pem', `${'-----BEGIN '}ENCRYPTED PRIVATE KEY-----\n${rnd(64)}\n${rnd(64, 'QwErTy12345')}`],
+  ];
+  for (const [what, file, text] of seen) {
+    assert.equal(scanText(text, file).length, 1, what);
+    assert.notEqual(maskSecrets(text), text, `${what}: también se tapa`);
+  }
+});
+
+test('no toma por clave un selector, una ruta, un nombre de campo ni una etiqueta', () => {
+  const none = [
+    ['x.js', 'const passwordSelector = "#login-password-input";'],
+    ['x.js', 'const passwordField = "user_password_2";'],
+    ['x.js', 'const secretPath = "/etc/app/secrets.d";'],
+    ['x.js', 'const passwordError = "Mínimo-8-caracteres";'],
+    ['x.js', 't("errors.password", { secret: "login.forgot-password" })'],
+    ['x.js', 'const privateKeyFingerprint = "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8";'],
+    ['x.ts', "type Auth = { api_key: 'required-string' };"],
+    ['x.js', 'const client_secret_id = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";'],
+    ['x.js', 'const tokenUrl = "https://login.ejemplo.org/oauth2/v2/token";'],
+    ['x.js', 'const apiKeyHeader = "X-Api-Key-V2";'],
+    ['es.json', '"passwordTooShort": "Al menos 8 caracteres"'],
+    ['es.json', '"passwordHint": "Usa 8 letras o más"'],
+    ['x.js', 'const max_tokens = "4096-por-respuesta";'],
+    ['x.js', 'const tokenizer = "cl100k_base_v2";'],
+    ['x.js', 'const pass_count = "3-de-5-pasadas";'],
+    ['x.js', 'headers: { Authorization: "Bearer <tu-token-aqui-1234567890AB>" }'],
+  ];
+  for (const [file, text] of none) assert.deepEqual(scanText(text, file), [], text);
+  // Lo que sigue siendo una posible clave, aunque esté en una prueba.
+  assert.equal(scanText(`const password = "abc${rnd(5, '13579')}";`, 'a.test.js').length, 1);
+});
+
+test('el nombre de un archivo en una ruta no es el nombre de una clave', () => {
+  assert.deepEqual(scanText("const files = { 'certs/clave.pem': 'inventado-2024' };", 'a.js'), []);
+  assert.deepEqual(scanText('copy("C:\\datos\\password.txt", "destino-2024")', 'a.js'), []);
+  assert.equal(scanText(`const files = { clave: 'inventado-${rnd(4, '2468')}' };`, 'a.js').length, 1);
+});
+
+test('una contraseña hecha de palabras se sigue viendo, y «mysql -p» al principio también', () => {
+  const words = ['olmo', 'cobre', 'luna', 'nube'].join('-');
+  for (const [file, text] of [['.env', `DB_PASSWORD=${words}`], ['c.yml', `password: ${words}`], ['a.js', `const password = "${words}";`], ['x.sh', `mysql -pRio${'Azul'}2026x base`]]) {
+    assert.equal(scanText(text, file).length, 1, text);
+    assert.notEqual(maskSecrets(text), text, text);
+  }
+  // Una etiqueta corta entre comillas, en el código, sigue sin ser una clave.
+  assert.deepEqual(scanText("type Auth = { api_key: 'required-string' };", 'x.ts'), []);
+});
+
+test('en un .env o en la configuración, un valor entre comillas es un dato aunque parezca una etiqueta', () => {
+  const words = ['olmo', 'cobre', 'luna'].join('-');
+  for (const [file, text] of [['.env', `DB_PASSWORD="${words}"`], ['.env.local', `DB_PASSWORD='${words}'`], ['c.yml', `password: "${words}"`], ['app.toml', `password = "${words}"`]]) {
+    assert.equal(scanText(text, file).length, 1, `${file}: ${text}`);
+  }
+  // Al tapar no se sabe de qué archivo viene: ante la duda, se tapa.
+  assert.notEqual(maskSecrets(`DB_PASSWORD="${words}"`), `DB_PASSWORD="${words}"`);
+  assert.deepEqual(scanText("type Auth = { api_key: 'required-string' };", 'x.ts'), []); // en el código sigue siendo una etiqueta
+});
+
+test('sin nombre de archivo (un texto suelto) también se mira, sin romperse', () => {
+  const pw = `Tr0ub4dor${rnd(4)}`;
+  for (const file of [null, undefined, '']) {
+    assert.deepEqual(scanText('nada que ver aquí', file), []);
+    assert.equal(scanText(`const password = "${pw}";`, file).length, 1);
+  }
+});
+
+test('en un archivo de datos, ni los paréntesis ni las palabras sueltas descartan una contraseña', () => {
+  const words = ['olmo', 'cobre', 'luna'].join('-');
+  const odd = `Luna(Cobre)${rnd(4, '2468')}`;
+  for (const [file, text] of [['appsettings.json', `{"password":"${words}"}`], ['.env', `DB_PASSWORD="${odd}"`], ['.env', `DB_PASSWORD=${odd}`], ['c.yml', `password: ${odd}`]]) {
+    assert.equal(scanText(text, file).length, 1, `${file}: ${text}`);
+  }
+  assert.deepEqual(scanText('const password = getPassword();', 'a.js'), []); // en el código, una llamada sigue sin serlo
+  assert.deepEqual(scanText('password = os.environ["CLAVE"]', 'a.py'), []);
+});
+
+test('lo que señaló la quinta revisión: nombres con cifra o pegados, y «password» con palabras', () => {
+  const a = `Luna27!Faro${rnd(3)}`;
+  const b = `Cobre39!Sol${rnd(3)}`;
+  const json = `{"password1":"${a}","password2":"${b}"}`;
+  assert.equal(scanText(json, 'auth.json').length, 2);
+  assert.ok(!maskSecrets(json).includes(a) && !maskSecrets(json).includes(b));
+  const env = `PRIVATEKEY=Zircon7Faro${rnd(4)}`;
+  assert.equal(scanText(env, '.env').length, 1);
+  assert.notEqual(maskSecrets(env), env);
+  // Un campo que se llama «password» lleva una contraseña, aunque sean palabras con guiones.
+  const words = ['cedro', 'cobre', 'luna'].join('-');
+  for (const text of [`const password = "${words}";`, `const dbPass = '${words}';`, `clave: "${words}"`]) assert.equal(scanText(text, 'app.js').length, 1, text);
+  // La regla de etiquetas queda para nombres de clave, no de contraseña.
+  assert.deepEqual(scanText("type Auth = { api_key: 'required-string' };", 'x.ts'), []);
+  assert.deepEqual(scanText('t("errors.password", { secret: "login.forgot-password" })', 'x.js'), []);
+});
+
+test('lo que señaló la sexta revisión: nada de lo que antes se veía deja de verse', () => {
+  const v = `Faro7Lima${rnd(4)}`;
+  for (const [file, text] of [['.env', `GITHUBTOKEN=${v}`], ['settings.json', `{"db/password":"${v}"}`], ['a.json', `{"webhook_secret_url":"https://hooks.interno/${rnd(8)}"}`],
+    ['a.js', `const dbPasswordPrimary = '${['olmo', 'cobre', 'luna'].join('-')}';`]]) {
+    assert.equal(scanText(text, file).length, 1, `${file}: ${text}`);
+  }
+  // Al tapar, el valor se tapa en todos los sitios de la línea (también en la asignación).
+  const line = `password=${v} # ${v}`;
+  assert.ok(!maskSecrets(line).includes(v), maskSecrets(line));
+  // Y lo que no era una clave sigue sin serlo.
+  assert.deepEqual(scanText("const files = { 'certs/clave.pem': 'inventado-2024' };", 'a.js'), []);
+  assert.deepEqual(scanText('const tokenUrl = "https://login.ejemplo.org/oauth2/v2/token";', 'x.js'), []);
+});
+
+test('lo que señaló la séptima revisión: tapar entero, nombres largos y «password» dentro de una palabra', () => {
+  const tail = `${'glpat'}-GitLab${rnd(16, '1234567890')}`;
+  const line = `password = "Lirio7-Qv28!${tail}"`;
+  assert.equal(maskSecrets(line), 'password = "****"'); // una clave dentro de otra: se tapa el valor entero
+  const long = `${'a'.repeat(38)}password${'b'.repeat(36)}="Lirio7-Qv${rnd(4)}"`;
+  assert.equal(scanText(long, 'a.js').length, 1);
+  assert.equal(scanText('const mypasswordvalue = "bosque-cobre"', 'config.js').length, 1);
+  // Dos claves seguidas siguen tapándose cada una.
+  const two = `a = "${'ghp'}_${rnd(36)}" y b = "${'glpat'}-${rnd(20)}"`;
+  assert.equal(maskSecrets(two), 'a = "****" y b = "****"');
+});

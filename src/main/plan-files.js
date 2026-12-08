@@ -53,6 +53,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     calls: new Map(), // herramientas que pueden cambiar algo: «pestaña número» → { owner, agent, tab, file, started }
     back: new Map(), // lo que sigue en segundo plano: número de la tarea → { owner, tab }
     owners: new Set(), // de quién puede ser lo que cambie desde que empezó la última foto
+    runners: new Set(), // y, de ellos, quién ha lanzado algo que puede cambiar cualquier archivo (join)
     edits: new Map(), // archivos cambiados con herramientas de edición en ese tiempo: clave → Set(dueños)
     span: null, // los de la foto que se está haciendo
     dirty: false, seq: 0, done: 0, at: 0, fails: 0, timer: null, waiters: [],
@@ -95,9 +96,15 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
   }
 
   // ── Las fotos ──
-  function join(w, owner) {
+  // runs: con algo que puede cambiar cualquier archivo (una orden, un guion), no con una herramienta
+  // de edición, que solo cambia el suyo. Lo que cambie sin que nadie lo edite solo puede ser de quien
+  // ha lanzado algo así: si en ese rato solo se editaba, lo ha cambiado otro (el usuario, a mano).
+  function join(w, owner, runs = true) {
     w.owners.add(owner);
-    if (w.span) w.span.owners.add(owner);
+    if (runs) w.runners.add(owner);
+    if (!w.span) return;
+    w.span.owners.add(owner);
+    if (runs) w.span.runners.add(owner);
   }
   function later(w, ms = WAIT_MS) {
     clearTimeout(w.timer);
@@ -113,9 +120,10 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     w.seq += 1;
     const seq = w.seq;
     w.dirty = false;
-    const span = { owners: w.owners, edits: w.edits };
+    const span = { owners: w.owners, edits: w.edits, runners: w.runners };
     w.span = span;
     w.owners = new Set([...[...w.calls.values()].map((c) => c.owner), ...[...w.back.values()].map((b) => b.owner)]);
+    w.runners = new Set([...[...w.calls.values()].filter((c) => !c.file).map((c) => c.owner), ...[...w.back.values()].map((b) => b.owner)]);
     w.edits = new Map();
     let result = null;
     let failure = null;
@@ -128,6 +136,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     if (failure) {
       // Lo de este tiempo pasa a la siguiente.
       for (const owner of span.owners) w.owners.add(owner);
+      for (const owner of span.runners) w.runners.add(owner);
       for (const [key, owners] of span.edits) w.edits.set(key, new Set([...(w.edits.get(key) || []), ...owners]));
       w.fails += 1;
       if (failure === 'big' || !w.last || w.fails >= MAX_FAILS) stop(w, failure);
@@ -173,6 +182,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
   function attribute(w, span, list) {
     const owners = new Set([...span.owners].map((o) => (o && alive(o) ? o : null)));
     const all = only(owners);
+    const ran = new Set([...span.runners].map((o) => (o && alive(o) ? o : null))); // quién ha lanzado algo que cambia lo que sea
     return list.map((change) => {
       const key = keyOf(path.join(w.root, change.rel));
       const editors = new Set([...(span.edits.get(key) || [])].map((o) => (o && alive(o) ? o : null)));
@@ -181,7 +191,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
       // algo a la vez (entonces, con las líneas de su herramienta). Si no, del único que trabajaba.
       let owner = null;
       if (editors.size === 1) owner = editor;
-      else if (!editors.size && all !== undefined) owner = all;
+      else if (!editors.size && all !== undefined && ran.has(all)) owner = all; // sin editarlo nadie: de la orden del único que trabajaba
       return {
         key, name: change.rel.split('/').length > 3 ? `…/${change.rel.split('/').slice(-2).join('/')}` : change.rel,
         before: change.before, after: change.after, add: change.add, del: change.del,
@@ -268,7 +278,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
   // La de edición apunta ya su archivo: puede que una foto lo vea cambiar antes de que avise.
   function begin(list, { owner, file }) {
     for (const w of list) {
-      join(w, owner);
+      join(w, owner, !file);
       if (file) editing(w, file, owner);
       changed(w); // mientras corre, unas pruebas no se pueden dar por vigentes
     }

@@ -130,9 +130,15 @@ test('sabe si han pasado o han fallado por cómo termina la línea', () => {
   assert.equal(outcome(run('npm test')), 'passed');
   assert.equal(outcome(run('npm test'), { failed: true }), 'failed');
   assert.equal(outcome(run('cd app && npm test'), { failed: true }), 'failed');
-  // «a && pruebas»: si la línea falla, no han pasado (o ni se han ejecutado).
+  // «a && pruebas»: si la línea falla sin que se vea el resumen de las pruebas, puede haber fallado
+  // lo de delante (y ni se han ejecutado): no se sabe. Tras un «cd», el fallo es suyo salvo que
+  // lo que falle sea el propio «cd».
   assert.equal(outcome(run('npm ci && npm test')), 'passed');
-  assert.equal(outcome(run('npm ci && npm test'), { failed: true }), 'failed');
+  assert.equal(outcome(run('npm ci && npm test'), { failed: true }), null);
+  assert.equal(outcome(run('npm run build && npm test'), { failed: true, output: 'Exit code 1\nerror TS2304: Cannot find name' }), null);
+  assert.equal(outcome(run('npm ci && npm test'), { failed: true, output: FAIL }), 'failed');
+  assert.equal(outcome(run('cd noexiste && npm test'), { failed: true, output: 'Exit code 1\n/usr/bin/bash: line 1: cd: noexiste: No such file or directory' }), null);
+  assert.equal(outcome(run('Set-Location noexiste; npm test', 'powershell'), { failed: true }), 'failed');
   // «a || pruebas»: si la línea va bien, puede que ni se hayan ejecutado.
   assert.equal(outcome(run('npm run lint || npm test')), null);
   assert.equal(outcome(run('npm run lint || npm test'), { failed: true }), 'failed');
@@ -143,7 +149,23 @@ test('sabe si han pasado o han fallado por cómo termina la línea', () => {
   assert.equal(outcome(run('npm test; git status'), { output: '# fail 1' }), 'failed');
   assert.equal(outcome(run('npm test; git status'), { output: '# fail 0' }), 'passed');
   assert.equal(outcome(run('npm test || true'), { output: 'ℹ fail 2' }), 'failed');
-  assert.equal(outcome(run('npm test || true')), 'passed');
+  // Con el resultado tapado, solo vale un resumen de éxito a la vista: sin él, no se sabe.
+  assert.equal(outcome(run('npm test || true')), null);
+  assert.equal(outcome(run('npm test || true'), { output: OK }), 'passed');
+  for (const [command, output] of [['npm test; echo "exit=$?"', 'exit=1'], ['npm test > salida.txt 2>&1; echo hecho', 'hecho'], ['npm test && echo OK || echo MAL', 'MAL'],
+    ['npm test || echo "han fallado"', 'han fallado'], ['if npm test; then echo ok; else echo mal; fi', 'mal'], ['npm test 2>&1 | head -20', '> node --test\n✔ a (1ms)'],
+    ['npm test 2>&1 | tail -3', 'ℹ skipped 0\nℹ todo 0\nℹ duration_ms 81.5'], ['npm test 2>&1 | grep -c "✔"', '3'], ['npm test; true', ''], ['! npm test', ''],
+    ['npm test 2>&1 | tail -20', 'SyntaxError: Unexpected token }\n    at wrapSafe (node:internal/modules/cjs/loader:1378:20)\n\nNode.js v22.13.0'],
+    ['npm test 2>&1 | tee out.log', "Error: Cannot find module './x'\nRequire stack:\n- C:\\p\\test\\a.test.js"]]) {
+    assert.equal(outcome(run(command), { output }), null, command);
+  }
+  // Un resumen de éxito sin ninguna prueba ejecutada no acredita nada.
+  for (const output of ['ℹ tests 0\nℹ pass 0\nℹ fail 0', 'no tests ran in 0.01s', 'Ran 0 tests in 0.000s\n\nOK', '  0 passing (1ms)', '0 examples, 0 failures']) {
+    assert.equal(outcome(run('npm test | tail'), { output }), null, output);
+  }
+  // Con dos baterías en la misma línea, el resumen de una no acredita la otra.
+  assert.equal(outcome(run('npm test | tail -5'), { output: OK, shared: true }), null);
+  assert.equal(outcome(run('npm test | tail -5'), { output: FAIL, shared: true }), 'failed');
   // «pruebas && b»: si la línea falla, no se sabe cuál de las dos ha sido.
   assert.equal(outcome(run('npm test && git commit -m x')), 'passed');
   assert.equal(outcome(run('npm test && git commit -m x'), { failed: true }), null);
@@ -159,7 +181,7 @@ test('sabe si han pasado o han fallado por cómo termina la línea', () => {
   assert.equal(outcome(run('if [ -d node_modules ]; then npm test | tail -3; fi'), { output: FAIL }), 'failed');
   assert.equal(outcome(run('for d in api web; do npm --prefix $d test; done')), null);
   // «grep» termina con error si no encuentra nada: su fallo no es el de las pruebas.
-  assert.equal(outcome(run('npm test 2>&1 | grep -c ok'), { failed: true }), 'passed');
+  assert.equal(outcome(run('npm test 2>&1 | grep -c ok'), { failed: true }), null);
   assert.equal(outcome(run('npm test 2>&1 | grep fail'), { output: 'ℹ fail 1' }), 'failed');
   // Pester termina «bien» aunque fallen pruebas: manda su resumen.
   assert.equal(outcome(run('Invoke-Pester', 'powershell'), { output: 'Tests Passed: 1, Failed: 1, Skipped: 0' }), 'failed');
@@ -177,7 +199,8 @@ test('sabe si han pasado o han fallado por cómo termina la línea', () => {
   assert.equal(outcome(run('npm test | Select-Object -Last 5', 'powershell'), { failed: true }), 'failed');
   assert.equal(outcome(run('npm test; Write-Output fin', 'powershell'), { failed: true }), 'failed');
   assert.equal(outcome(run('npm test; Write-Output fin', 'powershell')), 'passed');
-  assert.equal(outcome(run('npm test; git status', 'powershell'), { failed: true }), 'passed'); // el fallo es de git
+  assert.equal(outcome(run('npm test; git status', 'powershell'), { failed: true }), null); // el fallo es de git: de las pruebas no se sabe
+  assert.equal(outcome(run('npm test; git status', 'powershell'), { failed: true, output: OK }), 'passed');
   assert.equal(outcome(run('npm test; git status', 'powershell'), { failed: true, output: FAIL }), 'failed');
   // El resumen de cada herramienta de pruebas.
   const piped = run('npm test | tail');
@@ -193,9 +216,17 @@ test('sabe si han pasado o han fallado por cómo termina la línea', () => {
   }
   for (const output of [OK, 'ℹ fail 0', '# fail 0', ' Test Files  3 passed (3)', '  5 passing', '===== 5 passed in 0.12s =====', '5 passed, 1 warning in 0.10s', 'OK',
     'ok  \tejemplo/pkg\t0.01s', 'test result: ok. 2 passed; 0 failed;', 'Passed!  - Failed:     0, Passed:     3', '[INFO] Tests run: 3, Failures: 0, Errors: 0',
-    'BUILD SUCCESSFUL in 3s', '3 examples, 0 failures', 'Tests Passed: 3, Failed: 0, Skipped: 0', 'el registro dice: 2 intentos fallidos', '',
-    '✔ suma dos números (1.2ms)', 'ok 1 - suma dos números', 'not ok 3 - resta # TODO pendiente', '✖ 2 problems (0 errors, 2 warnings)']) {
+    'BUILD SUCCESSFUL in 3s', '3 examples, 0 failures', 'Tests Passed: 3, Failed: 0, Skipped: 0', '[INFO] BUILD SUCCESS', 'OK (3 tests, 5 assertions)', 'PASS',
+    'ℹ pass 3\nℹ fail 0', 'Correctas! - Con error:     0, Superado:     3']) {
     assert.equal(outcome(piped, { output }), 'passed', output);
+  }
+  // El detalle de un fallo («AssertionError») solo cuenta si no se ve el resumen: una prueba que pasa puede llamarse así.
+  assert.equal(outcome(piped, { output: '✔ lanza AssertionError si el dato no vale (1ms)\nℹ tests 3\nℹ pass 3\nℹ fail 0' }), 'passed');
+  assert.equal(outcome(piped, { output: '✔ lanza AssertionError si el dato no vale (1ms)\nℹ tests 3\nℹ pass 2\nℹ fail 1' }), 'failed');
+  // Lo que no es un resumen (ni de fallo ni de éxito) no dice cómo han ido.
+  for (const output of ['el registro dice: 2 intentos fallidos', '', '✔ suma dos números (1.2ms)', 'ok 1 - suma dos números', 'not ok 3 - resta # TODO pendiente',
+    '✖ 2 problems (0 errors, 2 warnings)', 'todo OK por aquí', 'ok']) {
+    assert.equal(outcome(piped, { output }), null, output);
   }
 });
 
@@ -575,4 +606,269 @@ test('los nombres de carpetas, archivos y órdenes no pueden colar texto en el a
   const failing = s.reminder.answer('t1').reason;
   assert.ok(!failing.includes('\n'));
   assert.equal((failing.match(/`/g) || []).length, 2);
+});
+
+test('lo que va detrás de un «exit» no se ejecuta, y «! pruebas» no dice cómo han ido', () => {
+  assert.equal(isTestCommand('exit 0; npm test'), false);
+  assert.equal(isTestCommand('return; npm test'), false);
+  assert.equal(isTestCommand('npm run build || exit 1; npm test'), true); // ese «exit» puede no ejecutarse
+  assert.equal(isTestCommand('(exit 1); npm test'), true); // solo sale del subproceso
+  assert.equal(testRuns('! npm test')[0].exit, 'hidden');
+});
+
+test('sabe cuándo solo se pasa una parte de la batería', () => {
+  const part = (command, shell = 'bash') => Boolean(testRuns(command, { shell })[0].part);
+  for (const command of ['node --test test/uno.test.js', 'npx jest src/a.test.js', 'npx jest -t "un caso"', 'npm test -- --grep unacosa', 'npm test -- test/a.test.js',
+    'pytest tests/test_a.py::test_x', 'pytest -k nombre', 'python -m pytest tests/test_a.py', 'go test -run TestSuma ./...', 'cargo test suma', 'npx vitest run src/a.test.ts',
+    'dotnet test --filter Nombre', 'mvn test -Dtest=SumaTest', './gradlew test --tests SumaTest', 'bundle exec rspec spec/a_spec.rb', 'npx mocha test/a.js', 'pytest --lf',
+    'cd app && node --test test/uno.test.js', 'bash -c "npx jest src/a.test.js"', 'node --test --test-name-pattern=suma']) {
+    assert.equal(part(command), true, command);
+  }
+  for (const command of ['npm test', 'node --test', 'node --test "test/**/*.test.js"', 'npx jest', 'npx jest --ci --silent', 'pytest -q', 'pytest tests', 'python -m pytest', 'go test ./...', 'cargo test',
+    'npm test -- --silent', 'python manage.py test', 'node node_modules/jest/bin/jest.js', 'npx vitest run', 'mvn -q test', './gradlew :app:test', 'npm run test:unit', 'cargo test -- --nocapture']) {
+    assert.equal(part(command), false, command);
+  }
+});
+
+test('el veredicto no da por pasadas las pruebas que no se han visto pasar enteras', async (t) => {
+  const fresh = () => { const s = setup(t); s.use('Edit', { file: 'a.js' }); return s; };
+  const seen = async (s) => { await s.reminder.settled('t1'); return s.reminder.verdict('t1'); };
+  const bash = (s, command, output = '', extra = {}) => s.use('Bash', { command }, { shell: { command, output, interrupted: false }, ...extra });
+  // Con el resultado tapado: siguen pendientes (y se le recuerda que las pase).
+  for (const [command, output] of [['npm test; echo "exit=$?"', 'exit=1'], ['npm test > salida.txt 2>&1; echo hecho', 'hecho'], ['npm test 2>&1 | head -20', '✔ a (1ms)']]) {
+    const s = fresh();
+    bash(s, command, output);
+    assert.equal(await seen(s), 'pending', command);
+    assert.equal(await s.stop(), true, command);
+  }
+  // Enteras y a la vista: bien.
+  const ok = fresh();
+  bash(ok, 'npm test');
+  assert.equal(await seen(ok), 'ok');
+  const tail = fresh();
+  bash(tail, 'npm test 2>&1 | tail -5', 'ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 81');
+  assert.equal(await seen(tail), 'ok');
+  // Solo una parte: no se le vuelve a pedir, pero no se dice que han pasado todas.
+  const part = fresh();
+  bash(part, 'node --test test/uno.test.js');
+  assert.equal(await seen(part), 'partial');
+  assert.equal(await part.stop(), false);
+  bash(part, 'npm test'); // después, la batería entera
+  assert.equal(await seen(part), 'ok');
+  bash(part, 'node --test test/uno.test.js'); // y otra vez una parte: lo ya visto sigue valiendo
+  assert.equal(await seen(part), 'ok');
+  // En segundo plano: no se sabe cómo acaban.
+  const bg = fresh();
+  bash(bg, 'npm test', '', { background: true });
+  assert.equal(await seen(bg), 'launched');
+  assert.equal(bg.reminder.facts('t1').launched, true);
+  assert.equal(await bg.stop(), false);
+  bash(bg, 'npm test'); // terminan a la vista
+  assert.equal(await seen(bg), 'ok');
+  // Sin cambios de código: lo mismo, por lo que se ha visto.
+  const only = setup(t);
+  bash(only, 'npx jest src/a.test.js');
+  assert.equal(await seen(only), 'partial');
+  const none = setup(t);
+  assert.equal(await seen(none), 'none');
+});
+
+test('un fallo conocido no lo borran unas pruebas en segundo plano ni una parte distinta', async (t) => {
+  const bash = (s, command, extra = {}) => s.use('Bash', { command }, { shell: { command, output: '', interrupted: false }, ...extra });
+  const seen = async (s) => { await s.reminder.settled('t1'); return s.reminder.verdict('t1'); };
+  // Falla la batería; sin cambiar nada, otra parte pasa o se relanzan en segundo plano: sigue fallando.
+  const s = setup(t);
+  s.use('Edit', { file: 'a.js' });
+  bash(s, 'npm test', { failed: true });
+  bash(s, 'node --test test/otra.test.js');
+  assert.equal(await seen(s), 'failing');
+  bash(s, 'npm test', { background: true });
+  assert.equal(await seen(s), 'failing');
+  // Tras corregir, la batería entera lo resuelve; y unas en segundo plano dejan de ser «fallan».
+  s.use('Edit', { file: 'a.js' });
+  bash(s, 'npm test', { background: true });
+  assert.equal(await seen(s), 'launched');
+  bash(s, 'npm test');
+  assert.equal(await seen(s), 'ok');
+  // Falla una parte, se corrige y esa misma parte pasa: resuelto (y el fallo se vio antes del arreglo).
+  const p = setup(t);
+  bash(p, 'node --test test/uno.test.js', { failed: true });
+  p.use('Edit', { file: 'a.js' });
+  bash(p, 'node --test test/uno.test.js');
+  assert.equal(await seen(p), 'partial');
+  assert.equal(p.reminder.facts('t1').failedThenPassed, true);
+  // Falla una parte, se corrige y pasa OTRA parte: el fallo no se ha visto resuelto.
+  const o = setup(t);
+  bash(o, 'node --test test/uno.test.js', { failed: true });
+  o.use('Edit', { file: 'a.js' });
+  bash(o, 'node --test test/dos.test.js');
+  assert.equal(await seen(o), 'failing');
+  assert.equal(o.reminder.facts('t1').failedThenPassed, false);
+  // Un fallo, y un cambio DESPUÉS de las que pasan: no es «fallo, arreglo y pasan».
+  const late = setup(t);
+  bash(late, 'npm test', { failed: true });
+  bash(late, 'npm test');
+  late.use('Edit', { file: 'a.js' });
+  bash(late, 'npm test');
+  assert.equal(await seen(late), 'ok');
+  assert.equal(late.reminder.facts('t1').failedThenPassed, false);
+  // El de siempre: falla, se corrige, pasa entera.
+  const good = setup(t);
+  bash(good, 'npm test', { failed: true });
+  good.use('Edit', { file: 'a.js' });
+  bash(good, 'npm test');
+  assert.equal(await seen(good), 'ok');
+  assert.equal(good.reminder.facts('t1').failedThenPassed, true);
+});
+
+test('lo que señaló la segunda revisión: carpetas, canceladas, dos baterías, un «cd» que falla callado y varios fallos a la vez', async (t) => {
+  const part = (command) => Boolean(testRuns(command)[0].part);
+  for (const command of ['pytest tests/unit', 'npx jest src/components', 'go test ./pkg/a', 'bundle exec rspec spec/models', 'npx vitest run src/ui']) assert.equal(part(command), true, command);
+  for (const command of ['pytest tests/', 'pytest ./tests', 'go test ./...', 'mvn -f sub/pom.xml test', 'make -C a/b test', 'cargo test --manifest-path a/Cargo.toml', 'npm --prefix app/web test']) assert.equal(part(command), false, command);
+  const piped = testRuns('node --test | tail -5')[0];
+  assert.equal(outcome(piped, { output: '# pass 3\n# fail 0\n# cancelled 1' }), 'failed');
+  // Dos baterías unidas por «&&»: el fallo que se ve no se sabe de cuál es, así que cuenta para las dos.
+  const two = testRuns('npm --prefix a test && npm --prefix b test');
+  const failed = { failed: true, output: 'Tests:       1 failed, 2 passed, 3 total', shared: true };
+  assert.deepEqual([outcome(two[0], failed), outcome(two[1], failed)], ['failed', 'failed']);
+  // Un «cd» que esconde su error: no se sabe si las pruebas han llegado a empezar.
+  assert.equal(outcome(testRuns('cd noexiste 2>/dev/null && npm test')[0], { failed: true }), null);
+  assert.equal(outcome(testRuns('cd app && npm test')[0], { failed: true }), 'failed');
+  // Fallan dos partes distintas y solo una se arregla: la otra sigue fallando.
+  const bash = (s, command, extra = {}) => s.use('Bash', { command }, { shell: { command, output: '', interrupted: false }, ...extra });
+  const seen = async (s) => { await s.reminder.settled('t1'); return s.reminder.verdict('t1'); };
+  const s = setup(t);
+  s.use('Edit', { file: 'a.js' });
+  bash(s, 'npm test');
+  bash(s, 'node --test test/a.test.js', { failed: true });
+  bash(s, 'node --test test/b.test.js', { failed: true });
+  bash(s, 'node --test test/b.test.js');
+  assert.equal(await seen(s), 'failing');
+  bash(s, 'node --test test/a.test.js');
+  assert.equal(await seen(s), 'ok');
+  // Un fallo en un proyecto y el cambio en otro: no es «fallo, arreglo y pasan».
+  const m = setup(t, { 'a/package.json': PKG, 'b/package.json': PKG });
+  bash(m, 'cd a && npm test', { failed: true });
+  m.use('Edit', { file: 'b/x.js' });
+  bash(m, 'cd a && npm test');
+  bash(m, 'cd b && npm test');
+  assert.equal(await seen(m), 'ok');
+  assert.equal(m.reminder.facts('t1').failedThenPassed, false);
+  const same = setup(t, { 'a/package.json': PKG, 'b/package.json': PKG });
+  bash(same, 'cd a && npm test', { failed: true });
+  same.use('Edit', { file: 'a/x.js' });
+  bash(same, 'cd a && npm test');
+  assert.equal(await seen(same), 'ok');
+  assert.equal(same.reminder.facts('t1').failedThenPassed, true);
+});
+
+test('lo que señaló la tercera revisión: paquetes de Go, dos baterías, un «cd» sin su salida, el historial largo y los workspaces', async (t) => {
+  const part = (command) => Boolean(testRuns(command)[0].part);
+  for (const command of ['go test ./pkg', 'go test ./pkg/...', 'go test ejemplo.com/app/pkg']) assert.equal(part(command), true, command);
+  for (const command of ['go test ./...', 'go test', 'go test -v ./...']) assert.equal(part(command), false, command);
+  // Con dos baterías en la línea, un resumen de fallo cuenta para las dos (y uno de éxito, para ninguna).
+  const two = testRuns('npm --prefix a test && npm --prefix b test');
+  const mixed = { failed: true, output: '# pass 3\n# fail 0\n# pass 2\n# fail 1', shared: true };
+  assert.deepEqual([outcome(two[0], mixed), outcome(two[1], mixed)], ['failed', 'failed']);
+  // «cd app && pruebas» que falla sin que se tenga su salida: pudo fallar el «cd».
+  assert.equal(outcome(testRuns('cd app && npm test')[0], { failed: true, partial: true }), null);
+  // Un turno muy largo no olvida un fallo porque otra parte pase muchas veces.
+  const bash = (s, command, extra = {}) => s.use('Bash', { command }, { shell: { command, output: '', interrupted: false }, ...extra });
+  const seen = async (s) => { await s.reminder.settled('t1'); return s.reminder.verdict('t1'); };
+  const long = setup(t);
+  bash(long, 'node --test test/a.test.js', { failed: true });
+  for (let i = 0; i < 420; i += 1) bash(long, 'node --test test/b.test.js');
+  assert.equal(await seen(long), 'failing');
+  // Un fallo de un paquete del workspace y el cambio en otro paquete: no es «fallo, arreglo y pasan».
+  const w = setup(t, { 'package.json': JSON.stringify({ workspaces: ['a', 'b'], scripts: { test: 'node --test' } }), 'a/package.json': PKG, 'b/package.json': PKG });
+  bash(w, 'npm -w a test', { failed: true });
+  w.use('Edit', { file: 'b/x.js' });
+  bash(w, 'npm -w a test');
+  bash(w, 'npm -w b test');
+  await w.reminder.settled('t1');
+  assert.equal(w.reminder.facts('t1').failedThenPassed, false);
+  const own = setup(t, { 'package.json': JSON.stringify({ workspaces: ['a', 'b'], scripts: { test: 'node --test' } }), 'a/package.json': PKG, 'b/package.json': PKG });
+  bash(own, 'npm -w a test', { failed: true });
+  own.use('Edit', { file: 'a/x.js' });
+  bash(own, 'npm -w a test');
+  await own.reminder.settled('t1');
+  assert.equal(own.reminder.facts('t1').failedThenPassed, true);
+});
+
+test('lo que señaló la cuarta revisión: un fallo que llega tarde, selecciones que no lo parecen y «ninguna prueba»', async (t) => {
+  const part = (command) => Boolean(testRuns(command)[0].part);
+  for (const command of ['npm test test/pruebas.test.js', 'npm t -- test/a.test.js', 'node --test "test/optimi*.test.js"', 'node --test test/unit/**/*.test.js', 'npx jest "src/**/iva*.test.js"']) assert.equal(part(command), true, command);
+  for (const command of ['npm test', 'npm test --silent', 'node --test "test/**/*.test.js"', 'node --test test/*.test.js', 'node --test "**/*.test.mjs"', 'npm -w a test']) assert.equal(part(command), false, command);
+  // Termina bien, pero dice que no ha pasado ninguna prueba: no acredita nada.
+  const run = (command) => testRuns(command)[0];
+  assert.equal(outcome(run('npx jest --passWithNoTests'), { output: 'No tests found, exiting with code 0' }), null);
+  assert.equal(outcome(run('pytest -q'), { output: 'no tests ran in 0.01s' }), null);
+  assert.equal(outcome(run('npx jest'), { output: 'No tests found for project b\nTests:       3 passed, 3 total' }), 'passed');
+  // Un fallo que llega después de otras pasadas (se lanzó antes) sigue siendo un fallo.
+  const bash = (s, command, extra = {}) => s.use('Bash', { command }, { shell: { command, output: '', interrupted: false }, ...extra });
+  const seen = async (s) => { await s.reminder.settled('t1'); return s.reminder.verdict('t1'); };
+  const s = setup(t);
+  s.use('Edit', { file: 'a.js' });
+  bash(s, 'npm test');
+  s.reminder.toolStarting('t1', 'Bash', 'lenta'); // se lanza A…
+  bash(s, 'node --test test/b.test.js');
+  bash(s, 'node --test test/b.test.js'); // …mientras, B pasa dos veces…
+  bash(s, 'node --test test/a.test.js', { failed: true, toolUseId: 'lenta' }); // …y A termina con fallo
+  assert.equal(await seen(s), 'failing');
+  // Pero unas más viejas que terminan bien no tapan el fallo de unas posteriores de lo mismo.
+  s.reminder.toolStarting('t1', 'Bash', 'nueva');
+  bash(s, 'node --test test/a.test.js', { toolUseId: 'nueva' });
+  assert.equal(await seen(s), 'ok');
+});
+
+test('lo que señaló la quinta revisión: un fallo a la vista invalida lo anterior, y una redirección no es una carpeta', async (t) => {
+  // Dos guiones de pruebas en la línea y un resumen de fallo: no se sabe de cuál es, pero han fallado.
+  const two = testRuns('npm run test:unit && npm run test:integration');
+  const failed = { failed: true, output: '# pass 4\n# fail 1', shared: true };
+  assert.deepEqual([outcome(two[0], failed), outcome(two[1], failed)], ['failed', 'failed']);
+  assert.equal(outcome(two[0], { output: '# pass 4\n# fail 0', shared: true }), 'passed'); // con «&&» y la línea bien, han pasado las dos
+  const s = setup(t);
+  s.use('Edit', { file: 'a.js' });
+  s.use('Bash', { command: 'npm test' });
+  const line = 'npm run test:unit && npm run test:integration';
+  s.use('Bash', { command: line }, { failed: true, shell: { command: line, output: 'Exit code 1\n# pass 4\n# fail 1', interrupted: false } });
+  await s.reminder.settled('t1');
+  assert.equal(s.reminder.verdict('t1'), 'failing');
+  // El destino de una redirección no es lo que se prueba.
+  for (const command of ['node --test > /dev/null', 'node --test >salida/registro.txt 2>&1', 'npm test -- 2> errores/log.txt', 'pytest -q > out/res.txt']) {
+    assert.equal(Boolean(testRuns(command)[0].part), false, command);
+  }
+  assert.equal(Boolean(testRuns('node --test test/a.test.js > /dev/null')[0].part), true);
+});
+
+test('lo que señaló la sexta revisión: nada de lo que antes se daba por fallado deja de estarlo', () => {
+  const run = (command) => testRuns(command);
+  // Dos baterías y el detalle de un fallo junto al resumen de éxito de la otra.
+  const both = run('npm test; pytest; echo fin');
+  assert.deepEqual(both.map((r) => outcome(r, { output: '1 passing\nE   AssertionError: 2 != 3', shared: true })), ['failed', 'failed']);
+  // «cd app && pruebas» con el resumen de fallo a la vista, diga lo que diga el resto de la salida.
+  assert.equal(outcome(run('cd app && npm test')[0], { failed: true, output: 'Error: Cannot find path fixture\nTests: 1 failed, 2 passed' }), 'failed');
+  // Delante solo hay algo que no puede fallar.
+  for (const command of ['true && npm test', 'export CI=1 && npm test', 'echo empiezo && npm test']) assert.equal(outcome(run(command)[0], { failed: true, output: 'Error: Cannot find module' }), 'failed', command);
+  // Un «exit» dentro de una tubería no corta la línea.
+  assert.equal(run('exit 0 | cat; npm test').length, 1);
+  assert.equal(run('exit 0; npm test').length, 0);
+  // El valor de una opción no es un paquete.
+  for (const command of ['go test -count 1 ./...', 'go test -run TestX -count 2 ./...'].slice(0, 1)) assert.equal(Boolean(run(command)[0].part), false, command);
+  assert.equal(Boolean(run('go test ./pkg')[0].part), true);
+});
+
+test('lo que señaló la séptima revisión: el detalle de un fallo, un «exit» en una rama y una variable delante', () => {
+  const run = (command) => testRuns(command);
+  const piped = run('npm test | tail -20')[0];
+  assert.equal(outcome(piped, { output: "# fail 0\n  code: 'ERR_ASSERTION'" }), 'failed'); // el guion pasa dos baterías
+  assert.equal(outcome(piped, { output: '✔ lanza AssertionError si el dato no vale (1ms)\nℹ pass 3\nℹ fail 0' }), 'passed'); // el nombre de una prueba que pasa
+  assert.equal(outcome(piped, { output: 'ok 3 - lanza AssertionError\n# pass 3\n# fail 0' }), 'passed');
+  assert.equal(run('if false; then echo stop; exit 0; fi; npm test').length, 1);
+  assert.equal(run('for f in a b; do echo $f; exit 1; done; npm test').length, 1);
+  assert.equal(run('exit 0 & npm test').length, 1);
+  assert.equal(run('exit 0; npm test').length, 0);
+  assert.equal(outcome(run('CI=true && npm test')[0], { failed: true, output: 'Error: boom' }), 'failed');
+  for (const command of ['go test -coverprofile ./coverage.out ./...', 'go test -v -race ./...', 'go test -o ./bin/t.test ./...']) assert.equal(Boolean(run(command)[0].part), false, command);
+  for (const command of ['go test -v ./pkg', 'go test -run TestX ./pkg/a']) assert.equal(Boolean(run(command)[0].part), true, command);
 });

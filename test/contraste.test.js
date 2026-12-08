@@ -35,6 +35,18 @@ test('reconoce cuándo dice que las pruebas pasan, y no confunde condiciones, ne
     'He leído el código.',
   ]) assert.equal(passClaim(text), null, text);
   assert.equal(passClaim('Hecho.\n\nLas pruebas pasan.'), 'Las pruebas pasan.');
+  // Con el número, con «tests», con la batería, y sin tomar «sin fallos» por una negación.
+  for (const text of [
+    'Las 923 pruebas pasan.', 'Pasan las 923 pruebas.', 'Pasan todas las pruebas (923).', 'Las pruebas pasan sin fallos.', 'Las pruebas pasan: 923 de 923, 0 fallos.',
+    '923 pruebas pasan, 0 fallan.', 'Los tests pasan.', 'Todos los tests pasan.', 'La batería pasa entera.', 'Toda la batería pasa.', 'Las pruebas siguen pasando.',
+    'All 923 tests pass.', 'All tests pass with no failures.', 'Tests: 923 passed, 0 failed.', 'The test suite passes.',
+    'Las 923 pruebas pasan, queda subir el cambio.', // lo pendiente es otra cosa
+  ]) assert.ok(passClaim(text), text);
+  // Una pregunta, un encargo o algo pendiente no afirman nada.
+  for (const text of [
+    '¿Las pruebas pasan?', 'Do all tests pass?', 'Comprueba tú que las pruebas pasan.', 'Falta ver que las pruebas pasan.', 'Queda pendiente confirmar que todas las pruebas pasan.',
+    'Luego miro que las pruebas pasan.', 'Comprueba si pasan las 923 pruebas.', 'Make sure all tests pass before merging.', '5 pruebas pasan y 2 fallan.', 'Las pruebas no fallan todas.',
+  ]) assert.equal(passClaim(text), null, text);
   // Sin claves: lo que se cita va tapado.
   assert.doesNotMatch(passClaim('Las pruebas pasan con mysql --password=SuperSecreta123 ya configurado.'), /SuperSecreta123/);
 });
@@ -47,6 +59,9 @@ test('solo una contradicción clara retiene; lo demás es un aviso', () => {
   assert.equal(contrast(say, { verdict: 'ok', ran: true, launched: true }).hard, false);
   assert.match(contrast(say, { verdict: 'pending', ran: true }).seen, /se cambió código después/);
   assert.equal(contrast(say, { verdict: 'ok', ran: true, launched: false }), null); // cuadra
+  // Solo una parte de la batería, o lanzadas en segundo plano: no es «las pruebas pasan».
+  assert.deepEqual(contrast(say, { verdict: 'partial', ran: true, launched: false }), { said: 'Las pruebas pasan.', seen: 'solo se ha visto pasar una parte de la batería', hard: false });
+  assert.match(contrast(say, { verdict: 'launched', ran: true, launched: false }).seen, /segundo plano/);
   assert.equal(contrast('He cambiado el texto.', { verdict: 'failing', ran: true }), null); // no dice nada de las pruebas
 
   const tabs = new Tabs();
@@ -201,4 +216,14 @@ test('con SuperPowers, Haiku contrasta lo que dice con lo visto y devuelve lo qu
   assert.match(sent, /se lanzó en segundo plano/);
   assert.equal((await deep({ last: 'x', facts, exe: 'claude.exe', ask: async () => ({ code: 1, stdout: '' }) })).state, 'none');
   assert.equal((await deep({ last: 'x', facts, exe: null, ask: reply([]) })).state, 'none');
+});
+
+test('«pendiente» dicho de otra cosa no quita la afirmación', () => {
+  assert.ok(passClaim('Tras completar el trabajo pendiente, las pruebas pasan.'));
+  assert.equal(passClaim('Queda pendiente confirmar que las pruebas pasan.'), null);
+});
+
+test('una pregunta o algo pendiente en otra parte de la frase no quita la afirmación', () => {
+  for (const text of ['Las pruebas pasan, ¿publicamos?', 'Queda documentar el cambio, las pruebas pasan.', 'All tests pass; ready to merge?']) assert.ok(passClaim(text), text);
+  for (const text of ['¿Las pruebas pasan, o no?', 'Queda pendiente confirmar que las pruebas pasan.', 'Falta ver que las pruebas pasan, creo.', 'Do all tests pass?']) assert.equal(passClaim(text), null, text);
 });

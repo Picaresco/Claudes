@@ -80,6 +80,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     tab.spMeasured = false;
     tab.spPass = null; // { at, visual, told } desde que se le pide la pasada
     tab.spTurnAt = now();
+    tab.spCodexIds = new Set(); // hallazgos de Codex ya contados en este turno
   }
 
   // Lo que cambia Claude (también sus agentes). Que ha cambiado algo se apunta también sin
@@ -89,7 +90,11 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const tab = tabs.get(tabId);
     if (!tab || !EDIT_TOOLS.has(toolName)) return;
     tab.spEdited = true;
-    if (tab.superAsked) tab.spAfter = (tab.spAfter || 0) + 1;
+    // Tras pedirle la pasada, cuenta como corrección lo que cambia en el proyecto: no un guion de
+    // comprobación que deja en su carpeta temporal. (Sin saber qué archivo es, se cuenta.)
+    const where = typeof file === 'string' && file && tab.folder ? path.relative(tab.folder, path.resolve(cwd || tab.folder, file)) : null;
+    const outside = where !== null && (!where || where === '..' || where.startsWith(`..${path.sep}`) || path.isAbsolute(where)); // («..config.js» es del proyecto)
+    if (tab.superAsked && !outside) tab.spAfter = (tab.spAfter || 0) + 1;
     if (!on(tabId)) return;
     // El tamaño del cambio: solo lo del proyecto (no los guiones que Claude deja en su carpeta temporal).
     if (typeof file === 'string' && file) {
@@ -203,10 +208,14 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   }
 
   // Termina una tarea que ha cambiado algo (una vez por turno): para medir lo que aporta
-  // SuperPowers (power-stats.js). tests: el veredicto de testcheck.
-  function turnEnded(tabId, tests = 'unknown') {
+  // SuperPowers (power-stats.js). tests: el veredicto de testcheck. early: lo pide el final de la
+  // revisión de Codex, que se lanza a la vez que la pasada final y puede acabar antes: con la
+  // pasada aún en marcha la tarea no ha terminado, y medirla ahí dejaría fuera lo que la pasada
+  // tarda y corrige (se medirá cuando Claude se pare de verdad).
+  function turnEnded(tabId, tests = 'unknown', { early = false } = {}) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.spEdited || tab.spSkip || tab.spMeasured || !tab.spTurnAt) return null;
+    if (early && tab.spPass && !tab.spPass.told) return null;
     tab.spMeasured = true;
     const powered = on(tabId);
     return {
@@ -215,6 +224,26 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       fixed: powered && (tab.spAfter || 0) > 0,
       tests,
     };
+  }
+
+  // Lo que encuentra Codex en este turno, para la estadística: cuántos hallazgos son nuevos. La
+  // segunda ronda revisa otra vez todos los cambios y repite los que siguen ahí: solo cuenta lo
+  // que pase de lo ya contado en el turno.
+  // ids: cada hallazgo, por su título y su archivo (review.js): así el que se repite en la segunda
+  // ronda no cuenta otra vez y uno nuevo sí. Sin ellos (Codex no los ha escrito en su forma
+  // habitual), se cuentan todos.
+  function codexFound(tabId, count, ids = []) {
+    const n = Math.max(0, Math.round(Number(count) || 0));
+    const tab = tabs.get(tabId);
+    if (!tab) return n;
+    const known = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : [];
+    if (!tab.spCodexIds) tab.spCodexIds = new Set();
+    let extra;
+    if (known.length) {
+      extra = known.filter((id) => !tab.spCodexIds.has(id)).length;
+      for (const id of known) tab.spCodexIds.add(id);
+    } else extra = n; // sin saber cuáles son, no se puede decir que alguno sea el mismo
+    return extra;
   }
 
   // El aviso a Claude: una vez por sesión, otra vez tras /clear, al resumirse la conversación o
@@ -248,7 +277,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   const sessionStarted = (tabId) => { tabs.ensure(tabId).spTold = undefined; };
   const compacted = (tabId) => { const tab = tabs.get(tabId); if (tab && tab.spTold === true) tab.spTold = undefined; };
 
-  return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, note, sessionStarted, compacted, CAPTURE_TOOL };
+  return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, codexFound, note, sessionStarted, compacted, CAPTURE_TOOL };
 }
 
 module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF };

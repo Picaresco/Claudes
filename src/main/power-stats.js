@@ -27,7 +27,7 @@ function createPowerStats({ store, now = () => Date.now() }) {
     s.turns += 1;
     s.seconds += Math.min(MAX_SECONDS, Math.max(0, Math.round(Number(rec.seconds) || 0)));
     if (rec.fixed) s.fixed += 1;
-    if (['ok', 'failing', 'pending'].includes(rec.tests)) s.tested += 1;
+    if (['ok', 'partial', 'launched', 'failing', 'pending'].includes(rec.tests)) s.tested += 1; // en verde, solo la batería entera
     if (rec.tests === 'ok') s.green += 1;
     save();
   }
