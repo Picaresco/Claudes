@@ -4,6 +4,18 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.50.1 — 2026-12-08
+- El porcentaje del límite de Claude de la barra inferior ya no se queda más alto que el real hasta la renovación. Antes, dentro del mismo periodo solo podía subir; ahora ClaudHome distingue un dato recién leído de uno que una sesión parada repite, y con uno recién leído también baja (por ejemplo, tras un cambio de plan o al entrar con otra cuenta).
+- La barra dice de cuándo es ese porcentaje: al pasar el ratón, siempre («Dato leído hoy a las 16:50»), y en la propia barra si tiene más de una hora («dato de hoy 13:52»). Llega con cada respuesta de Claude en ClaudHome, así que entre una y otra no incluye lo que uses en claude.ai o en otro equipo.
+- Lo que manda una pestaña que acabas de cerrar ya no se apunta al límite de la cuenta en uso, que puede ser otra.
+- Si al cerrar una pestaña su Claude no llega a cerrarse, ClaudHome ya no lo da por cerrado sin más: sigue intentándolo medio minuto y, si sigue abierto, te lo dice y te explica cómo terminarlo. Mientras tanto no deja retomar esa conversación (dos Claude escribirían en ella) ni quitar su cuenta.
+- Una misma conversación ya no puede abrirse en dos pestañas a la vez, tampoco si las abres casi al mismo tiempo.
+- Pruebas: unas que terminan bien sin haber ejecutado ninguna («0 pasadas, 0 fallos») ya no cuentan como pasadas; «pytest -m …» cuenta como una parte de la batería, no como la batería entera; y con dos baterías seguidas, el fallo de la primera ya no lo borra el resumen de la segunda.
+- Revisión de Codex: «no he encontrado problemas en la interfaz» (o «la interfaz está bien») ya no tapa un hallazgo que venga después sobre otra parte del cambio. Y el mismo hallazgo repetido en una ronda se cuenta una vez.
+- «Optimiza» rechaza también una comprobación negada entre paréntesis («(! npm test)»), y un cuaderno de Jupyter que no se puede leer ya no cuenta como dependencia de otro archivo.
+- Al tapar una clave en lo que se manda a Codex, se tapa también donde aparece repetida suelta (en un comentario o un ejemplo), si es lo bastante larga para no confundirla con una palabra corriente.
+- «Continuar» retoma también una conversación cuyo archivo mide justo el tope de lectura.
+
 ## 0.50.0 — 2026-12-08
 - ClaudHome ya no da por pasadas unas pruebas que no ha visto pasar. Si Claude las lanza tapando su resultado (con la salida a un archivo, con «; echo» detrás, cortando la salida…), antes contaban como pasadas; ahora solo valen si se ve su resumen de éxito y, si no, se le pide que las pase. Tampoco cuentan unas que dicen «ninguna prueba encontrada».
 - La tarjeta de la pasada final de SuperPowers distingue tres casos que antes salían como «Pruebas: pasadas»: la batería entera, «solo ha pasado una parte» (un archivo o un caso concretos) y «lanzadas en segundo plano; no se ha visto cómo acaban».

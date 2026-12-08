@@ -333,6 +333,10 @@ test('la medida no se toma a mitad de la pasada final, ni cuenta como correcció
   sp.turnStarted('t1', 'Y otra');
   assert.equal(sp.codexFound('t1', 1, ['A|a.js']), 1); // una tarea nueva empieza de cero
   assert.equal(sp.codexFound('sin-pestaña', 4), 4);
+  // El mismo hallazgo dos veces en la misma ronda también cuenta una vez.
+  sp.turnStarted('t1', 'La última');
+  assert.equal(sp.codexFound('t1', 2, ['A|a.js', 'A|a.js']), 1);
+  assert.equal(sp.codexFound('t1', 3, ['A|a.js', 'B|b.js', 'B|b.js']), 1);
 });
 
 test('Codex: un hallazgo nuevo en la segunda ronda cuenta, y el que se repite no', () => {

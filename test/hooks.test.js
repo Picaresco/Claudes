@@ -430,3 +430,29 @@ test('lo que Claude Code pasa solo a segundo plano también cuenta como «deja a
   assert.deepEqual(events[4].backgroundQuiet, [{ type: 'monitor', label: 'live updates for artifacts 484fa94c' }]);
   assert.deepEqual(events[3].backgroundQuiet, []);
 });
+
+// Cada arranque de una pestaña lleva su número en la dirección: un aviso del proceso anterior que
+// llegue tarde (ya relanzada, quizá con otra cuenta) se reconoce y no se toma por el del nuevo.
+test('la línea de estado dice de qué arranque de la pestaña viene', async (t) => {
+  const { server, post } = await startServer(t);
+  const seen = [];
+  server.onStatus = (tabId, data, launch) => seen.push([tabId, launch]);
+  let launch = 3;
+  server.launchOf = () => launch;
+  const old = /http:\S+/.exec(server.statusLineCommand('t1'))[0];
+  assert.match(old, /\/t1\/3$/);
+  launch = 4;
+  const fresh = /http:\S+/.exec(server.statusLineCommand('t1'))[0];
+  await post(old, {});
+  await post(fresh, {});
+  await waitFor(() => seen.length === 2);
+  assert.deepEqual(seen, [['t1', 3], ['t1', 4]]);
+  // Sin número (un ajuste antiguo), como hasta ahora.
+  server.launchOf = null;
+  await post(/http:\S+/.exec(server.statusLineCommand('t1'))[0], {});
+  await waitFor(() => seen.length === 3);
+  assert.deepEqual(seen[2], ['t1', null]);
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.match(main, /hookServer\.launchOf = \(tabId\) => \(tabs\.get\(tabId\) \|\| \{\}\)\.launch/);
+  assert.match(main, /if \(!tab \|\| \(launch !== null && launch !== tab\.launch\)\) return; \/\/ [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s+if \(tab\.profile\) limits\.fromStatus\(/);
+});

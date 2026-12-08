@@ -143,10 +143,17 @@ function narrowGlob(arg) {
   return !/^(?:\*\*\/)*\*{1,2}(?:\.[\w{},]+)*$/.test(p);
 }
 const GO_SWITCHES = new Set(['-v', '-race', '-short', '-cover', '-json', '-failfast', '-x', '-a', '-i', '-msan', '-asan', '-trimpath', '-work', '-benchmem', '-fullpath']);
+// pytest: el marcador («-m smoke») y lo que deja pruebas fuera tampoco son la batería entera.
+const PYTEST_PART = new Set(['-m', '--deselect', '--ignore', '--ignore-glob', '--sw', '--stepwise']);
 function partOf(exe, args) {
   if (MONOREPO.has(exe)) return '';
   const cut = args.indexOf('--');
   let own = args;
+  let pytest = exe === 'pytest' || exe === 'py.test';
+  // «python -m pytest …»: lo suyo va detrás del módulo (el «-m» de delante es de Python).
+  const module = /^python[0-9.]*$/.test(exe) || exe === 'py' ? args.indexOf('-m') : -1;
+  if (module >= 0 && args[module + 1] === 'pytest') { own = args.slice(module + 2); pytest = true; }
+  const picks = (flag) => PART_FLAGS.has(flag) || (pytest && PYTEST_PART.has(flag));
   if (exe === 'npm' || PACKAGERS.has(exe)) {
     // Lo que va detrás del nombre del guion («npm test archivo») y lo que va detrás de «--».
     const at = args.findIndex((a) => isTestScript(a) || (exe === 'npm' && (a === 't' || a === 'tst')) || RUNNERS.has(exeName(a)));
@@ -156,8 +163,8 @@ function partOf(exe, args) {
   // Sin las redirecciones («> /dev/null», «2>errores.txt»): su destino no es lo que se prueba.
   own = own.filter((a, i) => !/^(?:\d*>>?|&>>?|<)/.test(a) && !(i > 0 && /^(?:\d*>>?|&>>?|<)$/.test(own[i - 1])));
   const chosen = own.filter((a, i) => {
-    if (a.startsWith('-')) return PART_FLAGS.has(a.split('=')[0]) && !(a === '--filter' && exe !== 'dotnet' && exe !== 'php' && exe !== 'phpunit');
-    if (i > 0 && PART_FLAGS.has(own[i - 1])) return true; // el valor de un filtro
+    if (a.startsWith('-')) return picks(a.split('=')[0]) && !(a === '--filter' && exe !== 'dotnet' && exe !== 'php' && exe !== 'phpunit');
+    if (i > 0 && picks(own[i - 1])) return true; // el valor de un filtro
     if (i > 0 && (FILE_FLAGS.has(own[i - 1]) || VALUE_FLAGS.has(own[i - 1]))) return false; // el de otra opción, no
     if (a.includes('*')) return narrowGlob(a);
     return !LAUNCHER.test(a) && (TEST_FILE.test(a) || subFolder(a));
@@ -561,8 +568,12 @@ const PASS_OUTPUT = [
 ];
 // …salvo que diga que no se ha ejecutado ninguna.
 const NONE_OUTPUT = [/^\s*(?:ℹ|#) (?:tests|pass) 0\s*$/m, /\bno tests ran\b/i, /^Ran 0 tests\b/m, /^\s*0 passing\b/m, /^0 examples?,/m, /\bNo tests found\b/i, /^\[INFO\] Tests run: 0,/m];
+// «fail 0» junto a «pass 0» y ningún «pass N»: no ha fallado nada porque no se ha ejecutado nada.
+const TAP_NONE = /^\s*(?:ℹ|#) pass 0\s*$/m;
+const TAP_SOME = /^\s*(?:ℹ|#) pass [1-9]\d*\s*$/m;
+const passSeen = (text) => PASS_OUTPUT.some((re, i) => re.test(text) && !(i === 0 && TAP_NONE.test(text) && !TAP_SOME.test(text)));
 // «cd carpeta && pruebas» que falla porque no existe la carpeta: no han llegado a ejecutarse.
-const CD_FAILED = /\bcd: .{0,300}(?:No such file or directory|Not a directory|Permission denied|too many arguments)|Cannot find path|No se encuentra la ruta|cannot find the path/i;
+const CD_FAILED = /\bcd: .{0,300}(?:No such file or directory|Not a directory|Permission denied|too many arguments|(?:OLDPWD|HOME) not set)|Cannot find path|No se encuentra la ruta|cannot find the path/i;
 
 // Cómo han ido unas pruebas, por cómo ha terminado su línea: 'passed', 'failed', 'launched'
 // (en segundo plano: aún no se sabe) o null si no se puede decir (ni que se hayan ejecutado).
@@ -574,7 +585,7 @@ function outcome(run, { failed = false, output = '', interrupted = false, backgr
   if (background || run.background) return failed ? null : 'launched'; // si falla al lanzarlas, no se han lanzado
   if (run.cond === 'or') return failed && run.exit === 'own' ? 'failed' : null; // «a || pruebas»: si a va bien, no se ejecutan
   const text = partial ? '' : String(output || ''); // sin su salida no se puede decir
-  const summary = () => PASS_OUTPUT.some((re) => re.test(text)) && !NONE_OUTPUT.some((re) => re.test(text));
+  const summary = () => passSeen(text) && !NONE_OUTPUT.some((re) => re.test(text));
   // (Con dos baterías en la línea, el resumen de éxito de una no quita el detalle del fallo de la otra.)
   // El detalle de un fallo cuenta siempre, salvo en la línea de una prueba que pasa (su nombre puede
   // decir «AssertionError»): un resumen de éxito no lo quita, que el guion puede pasar dos baterías.
@@ -588,7 +599,7 @@ function outcome(run, { failed = false, output = '', interrupted = false, backgr
   // Sin su salida no se sabe si falló el «cd»; con el resumen de fallo a la vista, sí han fallado ellas.
   if (failed && clear && run.cond === 'cd' && !bad() && (partial || CD_FAILED.test(text))) return null;
   // Termina bien, pero dice que no ha ejecutado ninguna («No tests found»): eso no acredita nada.
-  if (clear && !failed && NONE_OUTPUT.some((re) => re.test(text)) && !PASS_OUTPUT.some((re) => re.test(text))) return null;
+  if (clear && !failed && NONE_OUTPUT.some((re) => re.test(text)) && !passSeen(text)) return null;
   if (clear) return failed ? 'failed' : 'passed';
   // Con dos baterías en la línea no se sabe de cuál es el resumen de fallo, pero han fallado: se apunta
   // a las dos (de más, se resuelve pasando cada una; de menos, dejaría en verde lo que falla).

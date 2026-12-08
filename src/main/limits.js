@@ -24,6 +24,9 @@ const CHUNK = 4 * 1024 * 1024;
 const NEWLINE = 0x0a;
 const USAGE = Buffer.from('"usage"');
 const SAME_WINDOW = 10 * 60 * 1000; // dos renovaciones tan cercanas son el mismo periodo
+const CONFIRM_EVERY = 60 * 1000; // la hora de un dato que no cambia se pone al día como mucho cada minuto
+const SETTLE = 60 * 1000; // un aviso que llega tarde lo hace por segundos: pasado esto, una lectura nueva es posterior
+const MAX_SOURCES = 200; // pestañas de las que se recuerda lo último que dijeron
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheRead'];
 
 const projectsDir = () => path.join(configDir(), 'projects');
@@ -58,6 +61,16 @@ function limitsFromStatus(data) {
   return Object.keys(out).length ? out : null;
 }
 
+// Lo que cambia en los datos de la línea de estado cada vez que Claude Code recibe una respuesta
+// (el tiempo esperando a la API, el coste y los tokens de la última): si es igual que la vez
+// anterior, no ha habido respuesta nueva y los límites son los de antes. null: no viene nada de eso.
+function stampOf(data) {
+  const cost = (data && data.cost) || {};
+  const ctx = (data && data.context_window) || {};
+  const parts = [cost.total_api_duration_ms, cost.total_cost_usd, ctx.total_input_tokens, ctx.total_output_tokens];
+  return parts.some((v) => typeof v === 'number') ? parts.join('|') : null;
+}
+
 // Archivos .jsonl de las conversaciones (incluidas las de los subagentes).
 async function listTranscripts(dir, depth = 0, out = []) {
   let entries;
@@ -83,7 +96,12 @@ class Limits {
     if (old && !this.byProfile.principal) this.byProfile.principal = old;
     this.profile = 'principal';
     this.account = null; // { email, count }: con qué cuenta se trabaja y cuántas hay
-    this.plan = this.byProfile[this.profile] || null; // { five_hour: { pct, resetsAt }, seven_day: {…} }
+    this.plan = this.byProfile[this.profile] || null; // { five_hour: { pct, resetsAt, at }, seven_day: {…} }; at: cuándo se leyó
+    this.sources = new Map(); // pestaña → { stamp, values }: lo último que dijo (fromStatus)
+    this.owners = new Map(); // «perfil:límite» → la pestaña que dio el dato guardado
+    this.readAt = new Map(); // «perfil:límite» → cuándo se dio o se confirmó por última vez
+    this.doubts = new Set(); // «perfil:límite» con una lectura más baja de otra pestaña, a falta de confirmar
+    this.now = Date.now;
     this.files = new Map(); // archivo → bytes ya leídos
     this.skipped = new Set(); // archivos antiguos que no se han leído
     this.sessionFiles = new Map(); // conversación → sus archivos (el suyo y los de sus subagentes)
@@ -122,23 +140,77 @@ class Limits {
     return this.byProfile[id] || null;
   }
 
+  // El dato guardado de un límite lo acaba de dar (o de confirmar) esa pestaña.
+  vouch(slot, source, now) {
+    if (source) this.owners.set(slot, source); else this.owners.delete(slot);
+    this.readAt.set(slot, now);
+    this.doubts.delete(slot);
+  }
+
+  // ¿Vale una lectura nueva más baja que el dato guardado? De la pestaña que lo dio, sí: sus
+  // respuestas llegan en orden. De otra, solo si a ella le ha cambiado el dato y además no puede
+  // ser un aviso que llega tarde (con dos pestañas trabajando a la vez, la respuesta anterior puede
+  // avisar después): o el guardado ya no es de ahora mismo, o es la segunda lectura seguida por debajo.
+  lowers(slot, source, moved, now, savedAt) {
+    if (this.owners.get(slot) === source) return true;
+    const doubted = this.doubts.has(slot);
+    if (!moved && !doubted) return false;
+    if (doubted || now - (this.readAt.get(slot) || savedAt || 0) >= SETTLE) return true;
+    this.doubts.add(slot);
+    return false;
+  }
+
   // Datos de la línea de estado de una pestaña: los límites son de la cuenta con la que arrancó
   // (profile; si no se sabe, la activa).
-  fromStatus(data, profile = this.profile) {
+  //
+  // source: la pestaña que lo manda. Claude Code repite su último dato sin que haya respuesta nueva
+  // (al cambiar de modo, al caducar la caché…), y una sesión parada lo repite durante horas. Por
+  // eso de cada pestaña se recuerda lo último que dijo: solo cuenta como lectura nueva (`live`) si
+  // ha cambiado su contador de respuestas o el propio dato. Una lectura nueva puede
+  // también bajar el porcentaje o acercar la renovación (cambio de plan, otra cuenta en el mismo
+  // perfil); una repetida, nunca. Sin `source` no se sabe: solo sube.
+  fromStatus(data, profile = this.profile, source = null) {
     const fresh = limitsFromStatus(data);
     if (!fresh) return;
     const id = profile || this.profile;
+    const now = this.now();
     const merged = { ...(this.byProfile[id] || {}) };
+    const said = source ? this.sources.get(source) : null; // { stamp, values } de su vez anterior
+    const stamp = stampOf(data);
+    const answered = !said || (stamp !== null && stamp !== said.stamp);
     let changed = false;
     for (const [key, w] of Object.entries(fresh)) {
+      const slot = `${id}:${key}`;
       const old = merged[key];
-      // Una sesión parada puede repetir datos de un periodo ya pasado: manda el más reciente
-      // y, dentro del mismo periodo, el porcentaje más alto (el uso solo sube).
+      const before = said && said.values[key];
+      const moved = !before || before.pct !== w.pct || Math.abs(before.resetsAt - w.resetsAt) >= SAME_WINDOW;
+      // (Que cambie el dato también es una lectura nueva: al reiniciar la sesión, la primera del
+      // proceso nuevo llega con los contadores otra vez a cero, igual que la del anterior.)
+      const live = source ? answered || moved : false;
       const same = old && Math.abs(old.resetsAt - w.resetsAt) < SAME_WINDOW;
       let next = old;
-      if (!old || (!same && w.resetsAt > old.resetsAt)) next = w;
-      else if (same && w.pct > old.pct) next = { pct: w.pct, resetsAt: old.resetsAt };
-      if (next !== old) { merged[key] = next; changed = true; }
+      if (!old) next = { ...w, at: now };
+      else if (source && !live) next = old; // repetido
+      else if (!same && w.resetsAt > old.resetsAt) next = { ...w, at: now };
+      // Una renovación más cercana: solo de una lectura nueva y de un periodo que sigue en curso.
+      else if (!same) next = live && moved && w.resetsAt > now ? { ...w, at: now } : old;
+      else if (w.pct > old.pct) next = { pct: w.pct, resetsAt: old.resetsAt, at: now };
+      else if (w.pct < old.pct) next = live && this.lowers(slot, source, moved, now, old.at) ? { pct: w.pct, resetsAt: old.resetsAt, at: now } : old;
+      else if (live) {
+        // El mismo dato, confirmado por una respuesta nueva: sigue siendo de ahora.
+        this.vouch(slot, source, now);
+        if (!(now - old.at < CONFIRM_EVERY)) next = { ...old, at: now };
+      }
+      if (next !== old) {
+        merged[key] = next;
+        changed = true;
+        this.vouch(slot, source, now);
+      }
+    }
+    if (source) {
+      this.sources.delete(source); // la más reciente, al final
+      this.sources.set(source, { stamp, values: { ...(said ? said.values : {}), ...fresh } });
+      if (this.sources.size > MAX_SOURCES) this.sources.delete(this.sources.keys().next().value);
     }
     if (!changed) return;
     this.byProfile = { ...this.byProfile, [id]: merged };
@@ -321,6 +393,7 @@ class Limits {
         plan[key] = {
           pct: expired ? null : Math.round(w.pct),
           resetsAt: w.resetsAt,
+          at: typeof w.at === 'number' ? w.at : null, // cuándo se leyó (null: guardado por una versión anterior)
           expired,
           tokens: expired ? this.tokensBetween(w.resetsAt, now + HOUR) : this.tokensBetween(w.resetsAt - length, w.resetsAt),
         };

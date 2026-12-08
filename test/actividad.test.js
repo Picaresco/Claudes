@@ -391,6 +391,9 @@ test('del aviso salen las líneas cambiadas (del parche) y las pruebas (del resu
   assert.deepEqual(testCounts('====== 1 failed, 20 passed in 1.2s ======'), { pass: 20, fail: 1 });
   assert.deepEqual(testCounts('Failed!  - Failed:     1, Passed:    20, Skipped: 0'), { pass: 20, fail: 1 });
   assert.equal(testCounts('Compilando… listo'), null);
+  // Dos baterías seguidas (dos resúmenes): se suman; el fallo de la primera no se pierde.
+  assert.deepEqual(testCounts('# pass 0\n# fail 1\n# pass 2\n# fail 0'), { pass: 2, fail: 1 });
+  assert.deepEqual(testCounts('ℹ pass 5\nℹ fail 0\nℹ cancelled 1\nℹ pass 2\nℹ fail 0\nℹ cancelled 0'), { pass: 7, fail: 1 });
   // Lo que no llega a pasar también cuenta como fallo: errores de pytest, pruebas canceladas y
   // archivos de pruebas que no cargan (sin contar dos veces una prueba que falla y su archivo).
   assert.deepEqual(testCounts('==== 5 passed, 3 errors in 0.3s ===='), { pass: 5, fail: 3 });

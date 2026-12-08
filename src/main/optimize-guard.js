@@ -155,8 +155,10 @@ const INNER_SHELL = /^(?:\S*[\\/])?(?:bash|sh|zsh|dash|cmd|powershell|pwsh)(?:\.
 function hidesResult(command) {
   const parts = splitCommands(command, 'bash');
   if (parts.some((part) => part.background || (part.op !== '' && part.op !== '&&'))) return 'no puede tapar su resultado (sin «|», «||», «;» ni «&»: solo órdenes unidas por «&&»)';
-  const idle = parts.find((part) => NO_CHECK.has(part.text.split(/\s+/)[0]));
-  if (idle) return `«${idle.text.split(/\s+/)[0]}» no comprueba nada`;
+  // Entre paréntesis o llaves es lo mismo: «(! orden)» también termina bien cuando falla.
+  const first = (part) => part.text.replace(/^[\s({]+/, '').split(/[\s)}]+/)[0];
+  const idle = parts.find((part) => NO_CHECK.has(first(part)));
+  if (idle) return `«${first(idle)}» no comprueba nada`;
   // Lo que va dentro de otra consola (bash -c "…") se mira igual: ahí también se puede tapar.
   for (const part of parts) {
     const inner = INNER_SHELL.exec(part.text);

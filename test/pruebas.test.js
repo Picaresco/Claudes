@@ -872,3 +872,26 @@ test('lo que señaló la séptima revisión: el detalle de un fallo, un «exit»
   for (const command of ['go test -coverprofile ./coverage.out ./...', 'go test -v -race ./...', 'go test -o ./bin/t.test ./...']) assert.equal(Boolean(run(command)[0].part), false, command);
   for (const command of ['go test -v ./pkg', 'go test -run TestX ./pkg/a']) assert.equal(Boolean(run(command)[0].part), true, command);
 });
+
+test('lo que señaló la octava revisión: cero pruebas ejecutadas y el marcador de pytest', () => {
+  // Termina bien sin haber ejecutado ninguna: «fail 0» con «pass 0» no acredita nada.
+  const node = testRuns('node --test')[0];
+  assert.equal(outcome(node, { output: '# tests 0\n# pass 0\n# fail 0' }), null);
+  assert.equal(outcome(node, { output: 'ℹ tests 0\nℹ pass 0\nℹ fail 0' }), null);
+  assert.equal(outcome(node, { output: '# tests 3\n# pass 3\n# fail 0' }), 'passed');
+  assert.equal(outcome(testRuns('node --test | tail -5')[0], { output: '# pass 0\n# fail 0' }), null);
+  assert.equal(outcome(testRuns('node --test | tail -5')[0], { output: '# pass 2\n# fail 0' }), 'passed');
+  // Dos baterías en el guion, la primera sin pruebas: la segunda sí ha pasado.
+  assert.equal(outcome(node, { output: '# pass 0\n# fail 0\n# pass 4\n# fail 0' }), 'passed');
+  // El marcador de pytest, y lo que deja pruebas fuera, eligen una parte.
+  for (const command of ['pytest -m smoke', 'python -m pytest -m "not slow"', 'pytest -m=smoke', 'pytest --deselect tests/test_a.py::test_x', 'pytest --ignore=tests/lentas']) assert.equal(Boolean(testRuns(command)[0].part), true, command);
+  // («-m» delante del módulo es de Python, no un marcador.)
+  for (const command of ['python -m pytest', 'python -m unittest', 'py -m pytest -q', 'python3 -m pytest tests/']) assert.equal(Boolean(testRuns(command)[0].part), false, command);
+});
+
+test('«cd -» sin carpeta anterior tampoco llega a ejecutar las pruebas', () => {
+  const back = testRuns('cd - && npm test')[0];
+  assert.equal(outcome(back, { failed: true, output: 'Exit code 1\n/usr/bin/bash: line 1: cd: OLDPWD not set' }), null);
+  assert.equal(outcome(testRuns('cd && npm test')[0], { failed: true, output: 'Exit code 1\nbash: cd: HOME not set' }), null);
+  assert.equal(outcome(back, { failed: true, output: 'Exit code 1\nnpm ERR! Test failed.' }), 'failed');
+});

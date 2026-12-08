@@ -58,6 +58,123 @@ test('una sesión parada no pisa los datos con un periodo viejo ni baja el porce
   assert.deepEqual(saved.planLimitsByProfile.principal, limits.plan); // se guarda para el siguiente arranque
 });
 
+// Lo que llega de una pestaña: el límite semanal y el contador de Claude Code que solo cambia
+// cuando ha habido una respuesta nueva (cost.total_api_duration_ms). Sin `api`, sin contador.
+const status = (pct, resetsAt, api) => ({
+  rate_limits: { seven_day: { used_percentage: pct, resets_at: Math.round(resetsAt / 1000) } },
+  ...(api === undefined ? {} : { cost: { total_api_duration_ms: api } }),
+});
+
+test('con una lectura nueva, el porcentaje también baja dentro del mismo periodo', (t) => {
+  const { limits } = setup(t);
+  let clock = Date.now();
+  limits.now = () => clock;
+  const reset = clock + 3 * DAY;
+  limits.fromStatus(status(96, reset, 100), 'principal', 't1');
+  limits.fromStatus(status(19, reset, 200), 'principal', 't1'); // p. ej. tras un cambio de plan: lo dice la misma pestaña
+  assert.equal(limits.plan.seven_day.pct, 19);
+  // También si la que lo dice es otra pestaña, cuando el dato guardado ya no es de ahora mismo.
+  clock += 5 * 60e3;
+  limits.fromStatus(status(12, reset, 50), 'principal', 't2');
+  assert.equal(limits.plan.seven_day.pct, 12);
+});
+
+test('dos pestañas a la vez: una lectura que llega tarde no baja el dato; si se repite, sí', (t) => {
+  const { limits } = setup(t);
+  let clock = Date.now();
+  limits.now = () => clock;
+  const reset = clock + 3 * DAY;
+  limits.fromStatus(status(39, reset, 10), 'principal', 'a');
+  limits.fromStatus(status(39, reset, 10), 'principal', 'b');
+  // La respuesta de «a» (40 %) es anterior a la de «b» (41 %), pero su aviso llega después.
+  clock += 5 * 60e3;
+  limits.fromStatus(status(41, reset, 20), 'principal', 'b');
+  clock += 200;
+  limits.fromStatus(status(40, reset, 20), 'principal', 'a');
+  assert.equal(limits.plan.seven_day.pct, 41);
+  // Las dos se quedan paradas y se repintan: sigue el 41.
+  clock += 30 * 60e3;
+  limits.fromStatus(status(40, reset, 20), 'principal', 'a');
+  limits.fromStatus(status(41, reset, 20), 'principal', 'b');
+  assert.equal(limits.plan.seven_day.pct, 41);
+  // Una subida posterior borra la duda: otra lectura más baja suelta, recién leído el dato, tampoco vale.
+  limits.fromStatus(status(43, reset, 30), 'principal', 'b');
+  clock += 200;
+  limits.fromStatus(status(42, reset, 30), 'principal', 'a');
+  assert.equal(limits.plan.seven_day.pct, 43);
+  // Pero dos lecturas nuevas seguidas por debajo (ha bajado de verdad) sí lo bajan.
+  clock += 200;
+  limits.fromStatus(status(20, reset, 40), 'principal', 'a');
+  assert.equal(limits.plan.seven_day.pct, 20);
+});
+
+test('una sesión parada que repite su dato no lo vuelve a subir ni lo baja', (t) => {
+  const { limits } = setup(t);
+  let clock = Date.now();
+  limits.now = () => clock;
+  const reset = clock + 3 * DAY;
+  limits.fromStatus(status(34, reset, 100), 'principal', 't1');
+  limits.fromStatus(status(40, reset, 50), 'principal', 't2');
+  clock += 5 * 60e3;
+  limits.fromStatus(status(34, reset, 100), 'principal', 't1'); // se repinta sin respuesta nueva
+  assert.equal(limits.plan.seven_day.pct, 40);
+  // Una respuesta que no trae límites nuevos (el contador cambia, el dato no): tampoco baja, ni deja duda.
+  limits.fromStatus(status(34, reset, 150), 'principal', 't1');
+  limits.fromStatus(status(34, reset, 160), 'principal', 't1');
+  assert.equal(limits.plan.seven_day.pct, 40);
+  // Y al revés: la que marcó el máximo se queda parada, y otra baja el dato con una lectura nueva.
+  limits.fromStatus(status(19, reset, 300), 'principal', 't1');
+  assert.equal(limits.plan.seven_day.pct, 19);
+  limits.fromStatus(status(40, reset, 50), 'principal', 't2'); // la parada lo repite
+  assert.equal(limits.plan.seven_day.pct, 19);
+  // Sin contador (un Claude Code que no lo mande), vale que el dato de esa pestaña haya cambiado.
+  limits.fromStatus(status(25, reset), 'principal', 't3');
+  limits.fromStatus(status(25, reset), 'principal', 't3');
+  limits.fromStatus(status(19, reset, 300), 'principal', 't1'); // repetido: no cuenta
+  assert.equal(limits.plan.seven_day.pct, 25);
+  limits.fromStatus(status(21, reset), 'principal', 't3');
+  assert.equal(limits.plan.seven_day.pct, 21);
+});
+
+test('una lectura nueva con la renovación más cercana vale; una de un periodo ya pasado, no', (t) => {
+  const { limits } = setup(t);
+  const now = Date.now();
+  limits.fromStatus(status(80, now + 6 * DAY, 100), 'principal', 't1');
+  // Otra cuenta dentro del mismo perfil (/login): renueva antes y lleva menos.
+  limits.fromStatus(status(5, now + 2 * DAY, 100), 'principal', 't2');
+  assert.deepEqual([limits.plan.seven_day.pct, limits.plan.seven_day.resetsAt], [5, Math.round((now + 2 * DAY) / 1000) * 1000]);
+  limits.fromStatus(status(80, now + 6 * DAY, 100), 'principal', 't1'); // la anterior, parada
+  assert.equal(limits.plan.seven_day.pct, 5);
+  // Un periodo que ya se renovó no pisa al que está en curso, aunque sea lo primero que dice esa pestaña.
+  limits.fromStatus(status(90, now - HOUR, 100), 'principal', 't3');
+  assert.equal(limits.plan.seven_day.pct, 5);
+});
+
+test('el dato lleva la hora en que se leyó, y una lectura nueva con el mismo valor la pone al día', (t) => {
+  const { limits, saved } = setup(t);
+  let clock = Date.now();
+  limits.now = () => clock;
+  const reset = clock + 3 * DAY;
+  limits.fromStatus(status(45, reset, 100), 'principal', 't1');
+  assert.equal(limits.plan.seven_day.at, clock);
+  assert.equal(limits.snapshot().plan.seven_day.at, clock);
+  const first = clock;
+  clock += 10 * 60e3;
+  limits.fromStatus(status(45, reset, 100), 'principal', 't1'); // repetido: sigue siendo de antes
+  assert.equal(limits.plan.seven_day.at, first);
+  limits.fromStatus(status(45, reset, 200), 'principal', 't1'); // respuesta nueva, mismo porcentaje
+  assert.equal(limits.plan.seven_day.at, clock);
+  assert.deepEqual(Object.keys(saved.planLimitsByProfile.principal.seven_day).sort(), ['at', 'pct', 'resetsAt']);
+  // Lo guardado por una versión anterior no tiene hora: se dice que no se sabe.
+  limits.plan = { seven_day: { pct: 40, resetsAt: reset } };
+  assert.equal(limits.snapshot().plan.seven_day.at, null);
+});
+
+test('lo que llega de cada pestaña se apunta con la pestaña que lo manda', () => {
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, /);
+});
+
 // Con dos cuentas (profiles.js), cada una tiene sus límites: la barra enseña los de la activa y lo
 // que llega de una sesión que arrancó con la otra no los pisa.
 test('los límites son de cada cuenta', (t) => {
@@ -278,4 +395,31 @@ test('con las familias que da Claude Code, el predeterminado se guarda como fami
   fs.writeFileSync(file, JSON.stringify({ model: 'opus', modelSettings: ['raro'] }));
   assert.deepEqual(saveDefaultModel({ model: 'opus', effort: 'low' }, families), { ok: true });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).modelSettings, { 'claude-opus-6': { effortLevel: 'low' } });
+});
+
+// Claude Code manda el límite nada más arrancar, antes del primer mensaje, con los contadores a cero
+// (visto con la 2.1.339): al reiniciar la sesión de una pestaña, la primera lectura del proceso nuevo
+// trae el mismo «sello» que la del anterior, pero otro dato.
+test('tras reiniciar la sesión de una pestaña, su primera lectura vale aunque los contadores sigan a cero', (t) => {
+  const { limits } = setup(t);
+  const reset = Date.now() + 3 * DAY;
+  limits.fromStatus(status(25, reset, 0), 'principal', 't1');
+  limits.fromStatus(status(60, reset, 0), 'principal', 't1'); // se ha gastado en otro sitio entretanto
+  assert.equal(limits.plan.seven_day.pct, 60);
+  limits.fromStatus(status(60, reset, 0), 'principal', 't1'); // repetida
+  limits.fromStatus(status(30, reset, 0), 'principal', 't1'); // y si baja, lo dice la misma pestaña
+  assert.equal(limits.plan.seven_day.pct, 30);
+});
+
+test('cada arranque de una pestaña es una fuente distinta: su primera lectura se mira aunque repita la del anterior', (t) => {
+  const { limits } = setup(t);
+  const reset = Date.now() + 3 * DAY;
+  limits.fromStatus(status(10, reset, 0), 'cuenta-2', 'otra#1');
+  // La pestaña trabajaba con la cuenta principal (60 %) y se reinicia con la otra, que también va por el 60 %.
+  limits.fromStatus(status(60, reset, 0), 'principal', 't1#1');
+  limits.fromStatus(status(60, reset, 0), 'cuenta-2', 't1#2');
+  assert.equal(limits.planOf('cuenta-2').seven_day.pct, 60);
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  assert.match(main, /tab\.launch = \(launches \+= 1\);/);
+  assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, `\$\{tabId\}#\$\{tab\.launch\}`\)/);
 });

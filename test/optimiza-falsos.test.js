@@ -286,3 +286,22 @@ test('lo que señaló la cuarta revisión: una orden negada, pruebas que cuentan
   assert.equal(result.offer, false, result.reason);
   assert.match(result.reason, /pruebas de partida/);
 });
+
+test('lo que señaló la octava revisión: una negación entre paréntesis, un cuaderno roto que cuenta como dependencia y dos resúmenes de pruebas', async (t) => {
+  const root = fs.realpathSync.native(tempDir(t));
+  const check = (comprobacion) => checkManifest({ tipo: 'estructura', pruebas: 'npm test', comprobacion, medidas: [] }, { root });
+  // Entre paréntesis o llaves la orden sigue pudiendo tapar su resultado.
+  for (const command of ['bash -c "(! npm test)"', '(! npm test)', '( ! npm test )', '(npm test; true)', '{ npm test; true; }', '{ ! npm test; }', 'bash -c "{ npm test || true; }"']) assert.equal(check(command).ok, false, command);
+  for (const command of ['(cd paquete && npm test)', 'bash -c "(cd paquete && npm test)"']) assert.equal(check(command).ok, true, `${command}: ${check(command).errors.join('; ')}`);
+  // Un cuaderno que no se puede leer no cuenta como dependencia de quien lo nombra.
+  const { measureTexts } = require('../src/main/structure');
+  const files = Array.from({ length: 15 }, (_, i) => ({ name: `m${i}.js`, text: '' }));
+  const main = { name: 'main.js', text: [...files.map((f) => f.name), 'bad.ipynb'].map((name) => `import './${name}';`).join('\n') };
+  assert.equal(measureTexts([...files, { name: 'bad.ipynb', text: '{' }, main]).dependencias, measureTexts([...files, main]).dependencias);
+  // Dos baterías en una orden: el fallo de la primera no lo borra el resumen de la segunda.
+  const { testCopy } = require('../src/main/optimize-verify');
+  const two = await testCopy({ pruebas: 'npm test', comprobacion: 'npm test' }, '.', { run: () => ({ code: 0, out: '# pass 0\n# fail 1\n# pass 2\n# fail 0' }) });
+  assert.equal(two.tests.ok, false);
+  const fine = await testCopy({ pruebas: 'npm test', comprobacion: 'npm test' }, '.', { run: () => ({ code: 0, out: '# pass 3\n# fail 0\n# pass 2\n# fail 0' }) });
+  assert.equal(fine.tests.ok, true);
+});

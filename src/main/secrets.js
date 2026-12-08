@@ -187,6 +187,7 @@ function maskPrivateKeys(text) {
 
 // El texto con lo que parece una clave tapado («****»), con los mismos patrones que scanText.
 // Para lo que se le pasa a otro modelo (el panel «Actividad», narrator.js; las fichas del contexto…).
+const REPEAT_MIN = 10; // letras a partir de las cuales una clave encontrada se tapa en todo el texto
 function maskSecrets(input) {
   if (typeof input !== 'string' || !input) return '';
   const text = maskPrivateKeys(input);
@@ -207,6 +208,11 @@ function maskSecrets(input) {
     }
   }
   if (!found.length) return text;
+  // Una clave ya encontrada se tapa también donde se repite suelta (en un comentario, en un ejemplo
+  // de uso). Solo las largas: una corta o corriente («admin») dejaría el texto lleno de asteriscos.
+  for (const value of new Set(found.map(([from, to]) => text.slice(from, to)).filter((v) => v.length >= REPEAT_MIN))) {
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) found.push([at, at + value.length]);
+  }
   found.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   let out = '';
   let done = 0;

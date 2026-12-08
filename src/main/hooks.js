@@ -178,11 +178,11 @@ function testCounts(text) {
     const errors = /(\d+) errors?\b/.exec(line);
     return pass || fail ? { pass: pass ? Number(pass[1]) : 0, fail: (fail ? Number(fail[1]) : 0) + (errors ? Number(errors[1]) : 0) } : null;
   };
-  const tapPass = lastMatch(/^(?:ℹ|#) pass (\d+)\s*$/m);
-  if (tapPass) {
-    const fail = lastMatch(/^(?:ℹ|#) fail (\d+)\s*$/m);
-    const cancelled = lastMatch(/^(?:ℹ|#) cancelled (\d+)\s*$/m); // las que se cortan no han pasado
-    return { pass: Number(tapPass[1]), fail: (fail ? Number(fail[1]) : 0) + (cancelled ? Number(cancelled[1]) : 0) };
+  // Con dos baterías seguidas hay dos resúmenes: se suman (el fallo de la primera no lo borra la segunda).
+  const sum = (re) => [...t.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
+  if (/^(?:ℹ|#) pass \d+\s*$/m.test(t)) {
+    // (Las que se cortan, «cancelled», tampoco han pasado.)
+    return { pass: sum(/^(?:ℹ|#) pass (\d+)\s*$/gm), fail: sum(/^(?:ℹ|#) fail (\d+)\s*$/gm) + sum(/^(?:ℹ|#) cancelled (\d+)\s*$/gm) };
   }
   const jest = lastMatch(/^\s*Tests:?\s+(.*\d+ (?:passed|failed).*)$/m);
   if (jest && both(jest[1])) {
@@ -380,7 +380,8 @@ class HookServer {
     this.blockPrompts = false;
     this.mcp = null; // función (tabId, cuerpo) → { status, json }; la pone quien ofrezca herramientas
     this.respond = null; // función (tabId, evento) → objeto con el que contestar al hook, o null
-    this.onStatus = null; // función (tabId, datos) con lo que Claude Code pasa a su línea de estado
+    this.onStatus = null; // función (tabId, datos, arranque) con lo que Claude Code pasa a su línea de estado
+    this.launchOf = null; // función (tabId) → número del arranque en curso de esa pestaña (o nada)
     this.port = 0;
     this.server = null;
   }
@@ -446,7 +447,7 @@ class HookServer {
 
   // Datos de la línea de estado de una sesión (uso del contexto, modelo…), que la
   // línea de estado que pone Claudes envía con curl. No se muestra nada en ella.
-  handleStatus(req, res, tabId) {
+  handleStatus(req, res, tabId, launch = null) {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
@@ -458,7 +459,7 @@ class HookServer {
       res.writeHead(200);
       res.end();
       try {
-        if (this.onStatus) this.onStatus(tabId, JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        if (this.onStatus) this.onStatus(tabId, JSON.parse(Buffer.concat(chunks).toString('utf8')), launch);
       } catch { /* datos que no se entienden: se ignoran */ }
     });
   }
@@ -469,9 +470,9 @@ class HookServer {
       this.handleMcp(req, res, mcpMatch[2]);
       return;
     }
-    const statusMatch = /^\/status\/([a-f0-9]+)\/([\w-]+)$/.exec(req.url || '');
+    const statusMatch = /^\/status\/([a-f0-9]+)\/([\w-]+)(?:\/(\d{1,9}))?$/.exec(req.url || '');
     if (statusMatch && statusMatch[1] === this.token && req.method === 'POST') {
-      this.handleStatus(req, res, statusMatch[2]);
+      this.handleStatus(req, res, statusMatch[2], statusMatch[3] ? Number(statusMatch[3]) : null);
       return;
     }
     const match = /^\/hook\/([a-f0-9]+)\/([\w-]+)\/(\w+)$/.exec(req.url || '');
@@ -665,8 +666,11 @@ class HookServer {
 
   // Comando de la línea de estado de una pestaña: reenvía a la app lo que Claude Code
   // le pasa (curl viene con Windows y con Git Bash) y no escribe nada en pantalla.
+  // Detrás de la pestaña va el número de su arranque (launchOf), si se sabe: así lo que mande un
+  // proceso anterior de esa pestaña que llegue tarde no se toma por lo del nuevo.
   statusLineCommand(tabId) {
-    return `curl -s -m 2 -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:${this.port}/status/${this.token}/${tabId}`;
+    const launch = this.launchOf ? this.launchOf(tabId) : null;
+    return `curl -s -m 2 -X POST -H "Content-Type: application/json" --data-binary @- http://127.0.0.1:${this.port}/status/${this.token}/${tabId}${Number.isInteger(launch) ? `/${launch}` : ''}`;
   }
 
   // Archivo --mcp-config de una pestaña: apunta su sesión al servidor MCP de la app. `timeout` es

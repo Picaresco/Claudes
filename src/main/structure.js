@@ -338,7 +338,7 @@ function measureTexts(files) {
   }
   let repetidas = 0;
   marked.forEach((m, f) => { const n = m.reduce((a, b) => a + b, 0); repetidas += n; per[f].repetidas = n; });
-  const deps = dependencyMap(files);
+  const deps = dependencyMap(readable); // sin los que no se han podido medir: tampoco son dependencia de nadie
   const grupos = {};
   for (const p of per) {
     const d = deps.por[p.name];

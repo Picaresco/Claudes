@@ -267,11 +267,13 @@ const isClosing = (tabId) => Boolean((tabs.get(tabId) || {}).closing);
 // La cuenta con la que está arrancando cada pestaña: mientras arranca (espera al contexto, a la
 // versión de Claude Code…) aún no hay proceso, y su cuenta no se puede quitar (profiles.inUse).
 const startingWith = new Map();
+let launches = 0; // sesiones arrancadas desde que se abrió la app
 async function createPty(o) {
   try {
     return await launchPty(o);
   } finally {
     startingWith.delete(o && o.id);
+    ptys.unclaim(o && o.id);
   }
 }
 
@@ -291,6 +293,7 @@ async function launchPty(o) {
 
   const tab = tabs.ensure(o.id);
   tab.closing = false;
+  tab.launch = (launches += 1); // cada arranque es otro proceso: lo que diga no se compara con lo que dijo el anterior (limits.js)
   if (typeof o.name === 'string' && o.name) tab.name = o.name;
   // SuperPowers (botón de la barra, por pestaña): lo leen la pasada final y la revisión de Codex.
   const powers = o.superpowers === true;
@@ -304,6 +307,17 @@ async function launchPty(o) {
   const profile = profiles ? profiles.active() : 'principal';
   startingWith.set(o.id, profile);
   const chosen = sessions.plan({ cwd: o.cwd, sessionId: o.sessionId, mode: o.mode, exclude: o.exclude, fresh: o.fresh, profile });
+  // Dos pestañas nuevas pueden elegir la misma a la vez (la interfaz aún no sabe cuál ha elegido la
+  // otra): se la queda la primera, hasta que arranca.
+  if (!ptys.claim(chosen.sessionId, o.id)) return { ok: false, error: 'Esa conversación se está abriendo ahora mismo en otra pestaña.' };
+  if (ptys.holder(chosen.sessionId, o.id)) return { ok: false, error: 'Esa conversación ya está abierta en otra pestaña.' };
+  // Si esa conversación la tiene todavía un Claude que no llegó a cerrarse (el de una pestaña ya
+  // cerrada), no se abre otro encima: escribirían los dos en ella.
+  const held = await ptys.release(chosen.sessionId, o.id);
+  if (held) {
+    appLog(`sesión ${tabLabel(o.id)}: no arranca, su conversación la tiene aún el proceso ${held.pid}, que no ha salido`);
+    return { ok: false, error: `El Claude anterior de esta conversación todavía no se ha cerrado (proceso ${held.pid}). Espera unos segundos y vuelve a intentarlo; si sigue igual, cierra ClaudHome y ábrelo de nuevo.` };
+  }
   // Plan del panel «Actividad» (plan.js): la lista de tareas de Claude Code, que viene apagada
   // con los modelos nuevos. Si el usuario la ha apagado él mismo, se respeta y no se le pide.
   const ownTodo = process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS;
@@ -371,7 +385,6 @@ async function launchPty(o) {
   const withMcp = Boolean(codexState.state.installed) || powers; // con SuperPowers, por la de capturas
   const withCodex = withMcp && codexState.state.enabled; // con la herramienta de imágenes
   tab.folder = o.cwd;
-  tab.session = chosen.sessionId;
   if (withMcp) {
     args.push('--mcp-config', hookServer.mcpFile(o.id, CODEX_SERVER));
   }
@@ -396,7 +409,14 @@ async function launchPty(o) {
   tab.profile = profile;
   const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...(profiles ? profiles.envFor(profile) : {}) }));
   autoBackground.forget(o.id);
-  ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env });
+  // Otra vez, ya sin esperas por delante: mientras se preparaba, otra pestaña puede haber pasado a tenerla.
+  if (ptys.holder(chosen.sessionId, o.id)) {
+    appLog(`sesión ${tabLabel(o.id)}: al final no arranca, su conversación acaba de abrirse en otra pestaña`);
+    return { ok: false, error: 'Esa conversación ya está abierta en otra pestaña.' };
+  }
+  tab.session = chosen.sessionId; // solo cuando de verdad arranca: si no, la pestaña contaría como suyos los tokens de una conversación que no ha abierto
+  // tag: de quién es el proceso, por si no sale al cerrar su pestaña (la conversación puede cambiar con /clear).
+  ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env, tag: () => ({ session: tab.session, profile }) });
   if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
   // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
   // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
@@ -822,11 +842,16 @@ if (!app.requestSingleInstanceLock()) {
     profiles.accountInfo = accountInfo;
     // ¿Sigue abierta alguna sesión que arrancó con ese perfil? (también una pestaña que se está
     // cerrando, o una que no ha salido al pararla): mientras tanto, su carpeta no se borra.
-    profiles.inUse = (id) => [...startingWith.values()].includes(id) || [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId));
+    profiles.inUse = (id) => [...startingWith.values()].includes(id) || [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId))
+      || ptys.lingering().some((held) => held.profile === id); // la de una pestaña ya cerrada cuyo proceso no ha salido
     systemUsage = new SystemUsage({ send });
-    hookServer.onStatus = (tabId, data) => {
+    // Cada arranque de una pestaña lleva su número en la dirección de su línea de estado.
+    hookServer.launchOf = (tabId) => (tabs.get(tabId) || {}).launch;
+    hookServer.onStatus = (tabId, data, launch = null) => {
       const tab = tabs.get(tabId);
-      limits.fromStatus(data, tab && tab.profile); // de la cuenta con la que arrancó esa sesión
+      if (!tab || (launch !== null && launch !== tab.launch)) return; // de una pestaña ya olvidada (cerrada, con su proceso aún saliendo) o de su proceso anterior, que llega tarde
+      // Los límites son de la cuenta con la que arrancó esa sesión (hasta que arranca, aún no la tiene).
+      if (tab.profile) limits.fromStatus(data, tab.profile, `${tabId}#${tab.launch}`);
       limits.refreshSoon();
       // El modelo y el esfuerzo de la sesión (barra inferior), cuando cambian.
       const model = modelFrom(data);

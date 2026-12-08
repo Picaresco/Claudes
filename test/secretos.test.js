@@ -475,3 +475,11 @@ test('lo que señaló la séptima revisión: tapar entero, nombres largos y «pa
   const two = `a = "${'ghp'}_${rnd(36)}" y b = "${'glpat'}-${rnd(20)}"`;
   assert.equal(maskSecrets(two), 'a = "****" y b = "****"');
 });
+
+test('lo que señaló la octava revisión: una clave encontrada se tapa también donde se repite suelta', () => {
+  const value = `Brisa7!${rnd(4)}`;
+  assert.equal(maskSecrets(`password="${value}"\n${value}`), 'password="****"\n****');
+  assert.equal(maskSecrets(`Úsala así: ${value}\npassword="${value}"\ny otra vez ${value}.`), 'Úsala así: ****\npassword="****"\ny otra vez ****.');
+  // Una corta o corriente no se tapa en el resto del texto (dejaría el documento lleno de asteriscos).
+  assert.equal(maskSecrets('password="abc123x"\nEl usuario abc123x entra.'), 'password="****"\nEl usuario abc123x entra.');
+});

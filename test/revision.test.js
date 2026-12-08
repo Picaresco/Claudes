@@ -1213,3 +1213,53 @@ test('describir cómo trata el programa un repositorio que falta no es «no he p
   assert.equal(state('The change correctly handles the case where the repository is unavailable.'), 'clean');
   assert.equal(state('The diff is empty, so there was nothing to check.'), 'unclear');
 });
+
+test('«sin problemas» dicho de una parte no quita el hallazgo de otra, tampoco en español', () => {
+  const said = (text) => verdict(parseReview(text), text);
+  const part = '- No he encontrado problemas en la interfaz.\n- Se pierden datos al guardar — src/db.js:12';
+  assert.deepEqual(said(part), { state: 'found', count: 1, priorities: [2] });
+  assert.equal(said('No he encontrado fallos en las pruebas de la API.\n- Falta comprobar el usuario — src/auth.js:10-12').state, 'found');
+  // Dicho de todo el cambio, las viñetas son lo que ha comprobado.
+  assert.equal(said('No he encontrado problemas.\n- Comprobado el reintento — src/net.js:12').state, 'clean');
+  assert.equal(said('No he encontrado ningún problema\n- Comprobado el reintento — src/net.js:12').state, 'clean');
+});
+
+test('«sin problemas» con la parte delante («En la interfaz no se han encontrado…») tampoco quita el hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  const finding = '\n- Se pierden datos al guardar — src/db.js:12';
+  for (const part of ['En la interfaz no se han encontrado problemas.', 'In the UI, no issues found.', 'The UI change looks good.', 'En las pruebas, sin problemas.']) assert.equal(state(part + finding), 'found', part);
+  // Dicho del cambio entero, con las formas habituales, las viñetas son lo comprobado.
+  const checked = '\n- Verified retry behavior — src/net.js:12';
+  for (const whole of ['No issues found.', 'I found no issues.', 'There are no issues.', 'Looks good to me.', 'The change looks good.', 'Overall, the patch looks correct.', 'No se han encontrado problemas.', 'Sin problemas.', 'Revisado. No he encontrado fallos.']) assert.equal(state(whole + checked), 'clean', whole);
+});
+
+test('«looks good» seguido de una parte («…in the UI only») tampoco quita el hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  const finding = '\n- Saving overwrites the previous record — src/db.js:12';
+  for (const part of ['The patch looks good in the UI only.', 'Looks good for the frontend.', 'The change looks correct as far as the tests go.']) assert.equal(state(part + finding), 'found', part);
+  for (const whole of ['Looks good to me.', 'The patch looks good.', 'Looks good overall!', 'This looks correct']) assert.equal(state(`${whole}\n- Verified retry behavior — src/net.js:12`), 'clean', whole);
+});
+
+test('una frase partida en dos líneas («…looks good» / «in the UI only.») tampoco quita el hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  const finding = '\n- Saving overwrites the previous record — src/db.js:12';
+  for (const part of ['The patch looks good\nin the UI only.', 'No issues found\nin the interface.', 'No he encontrado problemas\nen la interfaz.', 'Sin problemas\nen las pruebas.']) assert.equal(state(part + finding), 'found', part);
+  // Sin punto final, pero es lo último antes de las viñetas: sigue valiendo.
+  for (const whole of ['Looks good to me', 'No issues found', 'No he encontrado ningún problema', 'Revisado.\nSin problemas']) assert.equal(state(`${whole}\n- Verified retry behavior — src/net.js:12`), 'clean', whole);
+});
+
+test('la parte en la línea de arriba («In the UI,» / «no issues found.») tampoco quita el hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  const finding = '\n- Missing authorization — src/auth.js:12';
+  for (const part of ['In the UI,\nno issues found.', 'En la interfaz\nno se han encontrado problemas.', 'For the frontend\nlooks good.', 'En las pruebas,\nsin problemas.']) assert.equal(state(part + finding), 'found', part);
+  // Tras una frase acabada o un párrafo aparte, sí es del cambio entero.
+  for (const whole of ['Reviewed the diff.\nNo issues found.', 'Resumen:\nSin problemas.', 'Summary: No issues found.']) assert.equal(state(`${whole}\n- Verified retry behavior — src/net.js:12`), 'clean', whole);
+});
+
+test('una etiqueta de parte delante («UI: No issues found.») o un apartado propio tampoco quitan el hallazgo', () => {
+  const state = (text) => verdict(parseReview(text), text).state;
+  const finding = '\n- Loses data on retry — src/net.js:12';
+  for (const part of ['UI: No issues found.', 'Interfaz: sin problemas.', 'Frontend; no issues found.', '### UI\n\nNo issues found.\n\n### Data']) assert.equal(state(part + finding), 'found', part);
+  // Un encabezado del cambio entero sí vale.
+  for (const whole of ['Resumen: sin problemas.', 'Verdict: looks good.', 'Conclusión:\nNo he encontrado problemas.']) assert.equal(state(`${whole}\n- Verified retry behavior — src/net.js:12`), 'clean', whole);
+});

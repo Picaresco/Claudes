@@ -54,7 +54,10 @@ function recordedCwd(file) {
       } catch { return undefined; }
     };
     let rest = ''; // el principio de una línea que sigue en el trozo siguiente
-    for (let pos = 0; pos < CWD_MAX;) {
+    for (let pos = 0; ;) {
+      // En el tope: si no queda nada, se ha leído entera (falta mirar su última línea); si queda,
+      // es demasiado grande para saberlo y no se da por buena.
+      if (pos >= CWD_MAX && fs.readSync(fd, chunk, 0, 1, pos)) return undefined;
       const read = fs.readSync(fd, chunk, 0, CWD_CHUNK, pos);
       if (!read) return own(rest) || null; // leída entera: la última línea, o no la apunta
       const lines = (rest + chunk.toString('latin1', 0, read)).split('\n');
@@ -65,7 +68,6 @@ function recordedCwd(file) {
       }
       pos += read;
     }
-    return undefined; // demasiado grande para saberlo: no se da por buena
   } catch { return undefined; } finally {
     if (fd !== null) { try { fs.closeSync(fd); } catch { /* ya cerrado */ } }
   }

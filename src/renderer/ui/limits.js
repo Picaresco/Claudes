@@ -56,11 +56,21 @@ export function setPieces(node, pieces) {
 // bare: sin el artículo («viernes 27 a las 21:00»), cuando va sola.
 const whenPieces = (ms, long, short, bare = false) => [{ kind: 'long', text: `${long}${bare ? whenText(ms).replace(/^el /, '') : whenText(ms)}` }, { kind: 'short', text: `${short}${whenShort(ms)}` }];
 
+// El porcentaje llega con cada respuesta de Claude en ClaudHome: entre una y otra, el que se ve es
+// el de la última. Pasada una hora se dice en la propia barra de cuándo es; en el detalle, siempre.
+// at: cuándo se leyó (null: lo guardó una versión anterior, sin hora).
+const OLD_DATA = 60 * 60 * 1000;
+export function readAt(at, now = Date.now()) {
+  if (!at) return { tip: 'Dato guardado de una sesión anterior: se pone al día con tu próximo mensaje.', bar: ' · dato guardado' };
+  if (now - at < OLD_DATA) return { tip: `Dato leído ${whenText(at)}.`, bar: '' };
+  return { tip: `Dato leído ${whenText(at)}: lo usado después fuera de ClaudHome aparecerá con tu próximo mensaje.`, bar: ` · dato de ${whenShort(at)}` };
+}
+
 function limitDetail(name, w) {
   const t = w.tokens;
   const head = w.expired
     ? `${name}: se renovó ${whenText(w.resetsAt)}. El porcentaje nuevo llega con tu próximo mensaje.`
-    : `${name}: ${w.pct} % usado · se renueva ${whenText(w.resetsAt)}.`;
+    : `${name}: ${w.pct} % usado · se renueva ${whenText(w.resetsAt)}. ${readAt(w.at).tip}`;
   return `${head}\n   Tokens usados ${w.expired ? 'desde la renovación' : 'en este periodo'}: ${nf.format(t.total)}${t.total ? ` (${tokensBreakdown(t)})` : ''}.`;
 }
 
@@ -149,10 +159,10 @@ function drawPlanLimits() {
   const lead = who ? [{ text: `${who} · ` }] : [];
   setPieces($('#sb-plan-text'), main.expired
     ? [...lead, { kind: 'pct', text: 'renovada' }, ...whenPieces(main.resetsAt, ' ', ' ')]
-    : [...lead, { kind: 'pct', text: `${level === 'high' ? '⚠ ' : ''}${plan.seven_day ? '' : '5 h '}${main.pct} %` }, five ? { text: ` · 5 h ${five.pct} %` } : null, ...whenPieces(main.resetsAt, ' · ', ' ', true)]);
+    : [...lead, { kind: 'pct', text: `${level === 'high' ? '⚠ ' : ''}${plan.seven_day ? '' : '5 h '}${main.pct} %` }, five ? { text: ` · 5 h ${five.pct} %` } : null, ...whenPieces(main.resetsAt, ' · ', ' ', true), { kind: 'extra', text: readAt(main.at).bar }]);
   const parts = [];
   if (plan.seven_day) parts.push(limitDetail('Límite semanal', plan.seven_day));
   if (plan.five_hour) parts.push(limitDetail('Límite de 5 horas', plan.five_hour));
-  box.title = `${acct ? `Cuenta en uso: ${acct.email || 'sin sesión'}.\n` : ''}${parts.join('\n')}\n\nEl porcentaje es el de tu cuenta: incluye lo usado en claude.ai y en otros equipos. Pulsa para cambiar de cuenta o añadir otra. `
+  box.title = `${acct ? `Cuenta en uso: ${acct.email || 'sin sesión'}.\n` : ''}${parts.join('\n')}\n\nEl porcentaje es el de tu cuenta: incluye lo usado en claude.ai y en otros equipos hasta la hora del dato. Pulsa para cambiar de cuenta o añadir otra. `
     + 'Los tokens son los de Claude Code en este equipo. La «caché leída» es texto que Claude ya tenía y vuelve a leer: es mucho más barato que el resto.';
 }

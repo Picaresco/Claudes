@@ -236,7 +236,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const n = Math.max(0, Math.round(Number(count) || 0));
     const tab = tabs.get(tabId);
     if (!tab) return n;
-    const known = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && id) : [];
+    const known = Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && id))] : []; // el mismo dos veces en una ronda, una
     if (!tab.spCodexIds) tab.spCodexIds = new Set();
     let extra;
     if (known.length) {

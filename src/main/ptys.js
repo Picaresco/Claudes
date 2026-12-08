@@ -21,13 +21,16 @@ function forceKill(pid) {
 // seguidos: medido el 2026-12-07 con la 2.1.337, con uno cada 0,6 s sale y con uno cada 0,9 s, nunca.
 // La primera pulsación a veces no cuenta (si llega justo al acabar el turno): por eso varias.
 const EXIT = { gap: 400, presses: 6, wait: 5000 };
+// Con un proceso que no sale ni forzándolo: cada cuánto se vuelve a intentar y cuántas veces.
+const CHASE = { every: 5000, tries: 6 };
 
 // pty es node-pty; send(canal, …) avisa a la interfaz; log(texto) anota en el registro
 // de la app; label(id) da el nombre de la pestaña para ese registro. wait: lo que se espera a
 // que salga un proceso (ms); alive(pid) y force(pid), para las pruebas; exit: el ritmo de la
-// salida ordenada (EXIT).
-function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, force = forceKill, exit = EXIT }) {
-  const ptys = new Map(); // id → { proc, killed, waiters, buffer, timer }
+// salida ordenada (EXIT); chase: el de insistir con uno que no sale (CHASE).
+function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, force = forceKill, exit = EXIT, chase = CHASE }) {
+  // tag: función que dice de quién es ({ session, profile }), para cuando su pestaña ya no esté.
+  const ptys = new Map(); // id → { proc, killed, waiters, buffer, timer, tag, chasing, chaser }
   // El tamaño que pide la interfaz mientras el proceso aún no existe o se está cerrando (al abrir
   // una pestaña, la app tarda un poco en lanzarlo y la terminal puede cambiar de ancho entretanto,
   // p. ej. al aparecer la columna «Actividad»). Se usa al lanzarlo: si se perdiera, Claude Code
@@ -47,7 +50,7 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
       cwd: options.cwd,
       env: options.env,
     });
-    const entry = { proc, killed: false, waiters: [], buffer: '', timer: null };
+    const entry = { proc, killed: false, waiters: [], buffer: '', timer: null, tag: typeof options.tag === 'function' ? options.tag : null, chasing: false, chaser: null };
     ptys.set(id, entry);
 
     const flush = () => {
@@ -64,6 +67,7 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     });
     proc.onExit(({ exitCode }) => {
       clearTimeout(entry.timer);
+      clearTimeout(entry.chaser);
       flush();
       if (ptys.get(id) === entry) ptys.delete(id);
       log(`proceso de ${label(id)} termina con código ${exitCode}${entry.killed ? ' (cerrado por la app)' : ''}`);
@@ -71,6 +75,72 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
       if (!entry.killed) send('pty:exit', id, exitCode);
     });
     return entry;
+  }
+
+  // Un proceso que no ha salido ni forzándolo sigue trabajando por detrás (y gastando) aunque su
+  // pestaña ya no esté. Se insiste un rato sin hacer esperar a nadie; si sigue ahí, se avisa una
+  // sola vez a la interfaz, con el nombre que tenía la pestaña (para entonces ya está olvidada).
+  function pursue(id, entry, name) {
+    if (entry.chasing) return;
+    entry.chasing = true;
+    let tries = 0;
+    const later = (fn) => { entry.chaser = setTimeout(fn, chase.every); if (entry.chaser.unref) entry.chaser.unref(); };
+    const again = async () => {
+      if (ptys.get(id) !== entry) return; // ya ha salido
+      if (!alive(entry.proc.pid)) { ptys.delete(id); log(`el proceso de ${name} ha salido por fin`); return; }
+      if (tries >= chase.tries) {
+        log(`el proceso de ${name} sigue abierto (proceso ${entry.proc.pid}): se avisa`);
+        send('pty:stuck', id, { name, pid: entry.proc.pid });
+        return;
+      }
+      tries += 1;
+      await force(entry.proc.pid);
+      if (ptys.get(id) === entry) later(again);
+    };
+    later(again);
+  }
+
+  // Los que se mandaron cerrar y siguen vivos: [{ id, pid, session, profile }].
+  function lingering() {
+    const out = [];
+    for (const [id, entry] of ptys) {
+      if (!entry.killed) continue;
+      if (!alive(entry.proc.pid)) { clearTimeout(entry.chaser); ptys.delete(id); continue; } // salió sin avisar
+      out.push({ id, pid: entry.proc.pid, ...(entry.tag ? entry.tag() : {}) });
+    }
+    return out;
+  }
+
+  // Antes de retomar una conversación en la pestaña `except`: si la tiene todavía un proceso que no
+  // ha salido, se vuelve a intentar cerrarlo. Devuelve el que siga vivo, o null. Dos Claude en la
+  // misma conversación escribirían los dos en ella.
+  async function release(session, except) {
+    if (!session) return null;
+    for (const held of lingering()) {
+      if (held.id === except || held.session !== session) continue;
+      if (!(await kill(held.id))) return held;
+    }
+    return null;
+  }
+
+  // Mientras una pestaña arranca con una conversación, otra no puede arrancar con la misma.
+  // claim → si se la queda; unclaim, al acabar de arrancar (bien o mal).
+  const claims = new Map(); // pestaña → conversación
+  function claim(session, id) {
+    if (!session) return true;
+    for (const [other, taken] of claims) if (other !== id && taken === session) return false;
+    claims.set(id, session);
+    return true;
+  }
+  const unclaim = (id) => { claims.delete(id); };
+  // …ni con la que tiene abierta otra pestaña (la interfaz lo evita, pero una que eligió antes de
+  // saberlo puede llegar después): { id, pid } de quien la tiene, o null.
+  function holder(session, except) {
+    if (!session) return null;
+    for (const [id, entry] of ptys) {
+      if (id !== except && !entry.killed && entry.tag && entry.tag().session === session) return { id, pid: entry.proc.pid };
+    }
+    return null;
   }
 
   // Termina un proceso y espera a que haya salido; si no sale, se fuerza. Devuelve si ya no está.
@@ -92,8 +162,13 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
       await force(entry.proc.pid);
       left = await leaves();
     }
-    if (!left) log(`el proceso de ${label(id)} sigue sin salir`);
-    else if (ptys.get(id) === entry) ptys.delete(id);
+    if (!left) {
+      log(`el proceso de ${label(id)} sigue sin salir`);
+      pursue(id, entry, label(id));
+    } else {
+      clearTimeout(entry.chaser);
+      if (ptys.get(id) === entry) ptys.delete(id);
+    }
     return left;
   }
 
@@ -103,9 +178,11 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     return Promise.all([...new Set([...ptys.keys(), ...inOrder.ids()])].map((id) => inOrder(id, () => kill(id))));
   }
 
-  // Al cerrar la app: sin esperar.
+  // Al cerrar la app: sin esperar. A los que ya se mandó cerrar y no salieron se les fuerza otra vez.
   function killAll() {
     for (const entry of ptys.values()) {
+      clearTimeout(entry.chaser);
+      if (entry.killed) { if (alive(entry.proc.pid)) force(entry.proc.pid).catch(() => {}); continue; }
       entry.killed = true;
       try { entry.proc.kill(); } catch { /* ya había salido */ }
     }
@@ -153,7 +230,7 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     try { entry.proc.resize(cols | 0, rows | 0); } catch { /* el proceso acaba de salir */ }
   }
 
-  return { inOrder, spawn, kill, closeAll, killAll, leave, write, resize, has: (id) => ptys.has(id) };
+  return { inOrder, spawn, kill, closeAll, killAll, leave, write, resize, lingering, release, claim, unclaim, holder, has: (id) => ptys.has(id) };
 }
 
 module.exports = { createPtys, EXIT };

@@ -191,6 +191,26 @@ test('«Continuar» no retoma una conversación enorme de la que no llega a sabe
   assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).resumed, false);
 });
 
+test('«Continuar» sí retoma una conversación que mide justo el tope y acaba sin salto de línea', (t) => {
+  const cfg = tempDir(t);
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
+  const mine = path.join(cfg, 'mi-app');
+  const dir = path.join(cfg, 'projects', path.resolve(mine).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const exact = '44444444-4444-4444-8444-444444444444';
+  const TOP = 16 * 1024 * 1024;
+  const empty = JSON.stringify({ cwd: mine, message: '' }).length;
+  const whole = JSON.stringify({ cwd: mine, message: 'x'.repeat(TOP - empty) }); // una sola línea, entera, de 16 MB justos
+  assert.equal(Buffer.byteLength(whole), TOP);
+  fs.writeFileSync(path.join(dir, `${exact}.jsonl`), whole);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).sessionId, exact);
+  // Un byte más y ya no se sabe (como antes).
+  fs.writeFileSync(path.join(dir, `${exact}.jsonl`), `${JSON.stringify({ type: 'summary', summary: 'x'.repeat(TOP) })}\n${JSON.stringify({ cwd: mine })}`);
+  assert.equal(sessions.plan({ cwd: mine, mode: 'continue' }).resumed, false);
+});
+
 test('«Continuar»: la carpeta de una conversación es la de su línea, no una que aparezca dentro', (t) => {
   const cfg = tempDir(t);
   const before = process.env.CLAUDE_CONFIG_DIR;

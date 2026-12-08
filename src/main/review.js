@@ -135,7 +135,16 @@ const WRONG = /\b(?:patch|change|diff|code|fix) is (?:incorrect|wrong|broken|uns
 const BARE_FINDING = /^[ \t]*[-*] \S.*\s[—–-]\s\S+:\d+(?:-\d+)?[ \t]*$/gm;
 const FINDINGS_HEAD = /^[ \t]*(?:(?:full )?review comments?|findings?|issues?|problems?|hallazgos?|problemas?):[ \t]*$/im;
 // Dicho de todo el cambio («No issues found.»), no de una parte («No issues in the UI.»).
-const SAYS_CLEAN = /\bno (?:issues?|findings?|problems?|bugs?|defects?|concerns?)(?: (?:were |was )?(?:found|detected|identified|to report))?\s*(?:[.!]|$)|\blooks? (?:good|correct|fine)\b|\bsin (?:problemas|hallazgos|fallos)\s*(?:[.!]|$)|\bno (?:he|ha) encontrado (?:ning[uú]n |ninguna? )?(?:problemas?|fallos?|errores?)\b/im;
+// La parte puede ir detrás («No issues in the UI.») o delante («En la interfaz no se han encontrado
+// problemas.»): por eso la frase tiene que empezar por ahí (o por su sujeto: «I found…», «The change…»)
+// y acabar ahí. Empieza una frase el principio del texto, el final de otra o un encabezado del cambio entero
+// («Resumen:»); no una etiqueta de parte («UI:») ni un apartado propio.
+const SAYS_CLEAN = new RegExp(`(?:(?<![^])|[.!?]\\s+|(?:summary|overall|verdict|conclusion|result|review|resumen|veredicto|conclusi[oó]n|resultado|revisi[oó]n)\\s*:\\s+)[ \\t]*(?:[-*]\\s+)?(?:${[
+  '(?:(?:i|we) (?:have )?(?:found|see|saw|identified|detected|have) |there (?:are|were|is|was) |found )?no (?:issues?|findings?|problems?|bugs?|defects?|concerns?)(?: (?:were |was )?(?:found|detected|identified|to report))?\\s*(?:[.!]|(?![^]))',
+  '(?:(?:it|this|that|everything|all|overall,?|(?:overall,? )?the (?:change|patch|diff|code|fix|pr|pull request|implementation|update)s?)(?: all| overall)? )?looks? (?:good|correct|fine)(?: to me| overall)?\\s*(?:[.!]|(?![^]))',
+  'sin (?:problemas|hallazgos|fallos)\\s*(?:[.!]|(?![^]))',
+  'no (?:he|ha|hemos|se han?) encontrado (?:ning[uú]n |ninguna? )?(?:problemas?|fallos?|errores?)\\s*(?:[.!]|(?![^]))',
+].join('|')})`, 'i');
 
 // Lo que dice la revisión: { state: 'found' | 'clean' | 'unclear', parsed, count, priorities }.
 // Sin hallazgos legibles pero con marcas [Pn] o con viñetas que señalan un archivo y sus líneas,
