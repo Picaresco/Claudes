@@ -144,7 +144,7 @@ function createWatches({ look = takeLook, folderOf = () => null, alive = () => t
     } else {
       const first = !w.last;
       w.fails = 0;
-      w.last = { files: result.files, skip: result.skip };
+      w.last = { files: result.files, skip: result.skip, memo: result.memo };
       w.keys = new Set([...result.files.keys()].map((rel) => keyOf(path.join(w.root, rel))));
       if (result.partial && !w.partial) w.holes += 1;
       w.partial = result.partial;

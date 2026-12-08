@@ -135,7 +135,7 @@ async function insideRepo(folder) {
 // Los archivos de la carpeta, sin git: { names, inner, partial }. inner: los repositorios que hay
 // dentro (no se entra en ellos) · partial: si hay enlaces.
 async function walk(folder, late) {
-  const out = { names: [], inner: [], partial: false };
+  const out = { names: [], inner: [], partial: false, git: false };
   const pending = [''];
   while (pending.length) {
     late();
@@ -163,13 +163,53 @@ async function listFiles(folder, rel, { run, late }) {
   if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new LookError('big');
   if (ok) {
     const all = [...new Set(stdout.split('\0').filter(Boolean))].map((name) => (rel ? `${rel}/${name}` : name)); // con un conflicto, salen repetidos
-    return { names: all.filter((name) => !name.endsWith('/')), inner: all.filter((name) => name.endsWith('/')).map((name) => name.slice(0, -1)), partial: false };
+    return { names: all.filter((name) => !name.endsWith('/')), inner: all.filter((name) => name.endsWith('/')).map((name) => name.slice(0, -1)), partial: false, git: true };
   }
   if (rel || await insideRepo(folder)) throw new LookError('git');
   return walk(folder, late);
 }
 
 // ── La foto ──
+
+// Lo que mira la foto depende de unas reglas: sin git, no entra en las carpetas de lo generado ni en
+// las que empiezan por punto; con git, lo que git no deja fuera (sus .gitignore y .git/info/exclude).
+// Si las reglas cambian entre dos fotos (alguien crea el git, o toca un .gitignore), asoman archivos
+// que ya estaban: no son nuevos. Se reconocen porque nacieron antes de la foto anterior y desde
+// entonces no se han tocado ni movido, ni ellos ni sus carpetas (renombrar cambia la fecha de cambio,
+// copiar crea un archivo que nace en ese momento). Ante la duda, nuevo: es lo que se venía diciendo.
+// Solo vale si la carpeta sigue siendo la misma (no otra puesta en su sitio) y está en un disco de
+// este equipo: en uno de red las fechas las pone el reloj del servidor, que puede ir a otra hora.
+const SLACK_MS = 2000; // margen de las fechas de los archivos (hay discos que solo apuntan cada 2 s)
+const onNetwork = (dir) => /^[\\/]{2}[^\\/]/.test(String(dir));
+
+// La huella de un archivo de reglas, por su contenido (tocarlo sin cambiarlo no cambia las reglas).
+async function printOf(file) {
+  try {
+    const st = await fs.promises.lstat(file);
+    if (!st.isFile()) return 'no';
+    return st.size <= MAX_TEXT ? hashOf(await fs.promises.readFile(file)) : stampOf(st);
+  } catch { return 'no'; }
+}
+
+// Con qué deja fuera git lo de un repositorio, además de los .gitignore que la foto ya lista: su
+// lista propia (info/exclude, esté donde esté su .git) y, si la carpeta es solo una parte del
+// repositorio, los .gitignore de las carpetas de arriba. Dónde están se le pregunta a git una vez
+// (paths: lo sabido, que pasa de una foto a la siguiente).
+async function gitRules(dir, rel, paths, known, run) {
+  let where = known && known.get(rel);
+  // Si la carpeta pasa a tener su propio .git (o deja de tenerlo), manda otro repositorio: se vuelve a preguntar.
+  const own = await fs.promises.lstat(path.join(dir, '.git')).then(() => true, () => false);
+  if (!where || where.own !== own) {
+    const out = await run(['rev-parse', '--git-path', 'info/exclude', '--show-toplevel'], { cwd: dir, timeout: LOOK_MS });
+    const [exclude, root] = out.ok ? out.stdout.split('\n').map((line) => line.trim()) : [];
+    if (!exclude || !root) return 'sin saber';
+    where = { exclude: path.resolve(dir, exclude), root: path.resolve(root), own };
+  }
+  paths.set(rel, where);
+  const parts = [await printOf(where.exclude)];
+  for (let up = path.dirname(dir); within(up, where.root) && up !== path.dirname(up); up = path.dirname(up)) parts.push(await printOf(path.join(up, '.gitignore')));
+  return parts.join(',');
+}
 
 const stampOf = (st) => `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`;
 
@@ -206,28 +246,40 @@ function same(a, b) {
 }
 
 // Mira la carpeta y la compara con la foto anterior (o null si es la primera). Devuelve
-// { files, skip, changes, partial }: la foto nueva (los archivos y los repositorios de dentro que no
-// se pueden listar); qué ha cambiado ([{ rel, before, after, add, del }], con add y del en null si
+// { files, skip, changes, partial, memo }: la foto nueva (los archivos y los repositorios de dentro
+// que no se pueden listar; en memo, cuándo se hizo, con qué reglas y de qué carpeta, que hay que
+// conservar con ella para la siguiente); qué ha cambiado ([{ rel, before, after, add, del }], con add y del en null si
 // no se saben), y si hay algo dentro que no se mira (uno de esos repositorios, un enlace, un nombre
 // raro). Si no puede mirarlo todo, falla (LookError): nunca vale una foto a medias.
-async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {}) {
+async function look(folder, last = null, { run = runGit, limit = LOOK_MS, slack = SLACK_MS, drives = null } = {}) {
+  const at = Date.now();
+  const memo = (last && last.memo) || null; // de la foto anterior: cuándo, con qué reglas y de qué carpeta
   const before = last && last.files;
   const skip = new Set(last && last.skip);
   const end = performance.now() + limit;
   const late = () => { if (performance.now() > end) throw new LookError('slow'); };
   try {
     const top = await realpath(folder);
+    const topSt = await fs.promises.lstat(top);
+    const root = `${topSt.dev}:${topSt.ino}`; // qué carpeta es (si se cambia por otra con el mismo nombre, es otra)
+    const paths = new Map();
+    // Otra carpeta en su sitio: de la anterior no vale ni lo que se dejó de mirar ni dónde estaban sus reglas.
+    const sameRoot = !memo || memo.root === root;
+    if (!sameRoot) skip.clear();
+    let usesGit = false;
     let partial = false;
     let total = 0;
     // Ninguna carpeta del camino puede ser un enlace: llevaría fuera del proyecto.
     const dirs = new Map();
+    const dirMoved = new Map(); // carpeta → su fecha de cambio (cambia al renombrarla o al entrar o salir algo de ella)
     const realDir = (dir) => {
       if (dir === '.') return true;
       if (!dirs.has(dir)) {
         dirs.set(dir, (async () => {
           if (!await realDir(path.posix.dirname(dir))) return false;
           try {
-            if ((await fs.promises.lstat(path.join(folder, dir))).isDirectory()) return true;
+            const st = await fs.promises.lstat(path.join(folder, dir));
+            if (st.isDirectory()) { dirMoved.set(dir, st.ctimeMs); return true; }
             partial = true;
           } catch (err) { if (!gone(err)) throw err; }
           return false;
@@ -245,6 +297,7 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
     let lines = 0;
     const files = new Map();
     const repos = [''];
+    const rules = []; // con qué reglas se ha listado cada repositorio (para `scope`)
     const mark = async (rel) => {
       late();
       if (!plainName(rel)) { partial = true; return; }
@@ -260,7 +313,7 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
         lines += keep.lines ? keep.lines.length : 0;
         return;
       }
-      const now = { stamp, size: st.size, mtime: st.mtimeMs, hash: null, lines: null };
+      const now = { stamp, size: st.size, mtime: st.mtimeMs, born: st.birthtimeMs, moved: st.ctimeMs, hash: null, lines: null };
       if (st.size <= MAX_HASH && !SECRET_FILE.test(rel) && !isEnvFile(rel)) {
         const content = await readSame(path.join(folder, rel), st, top);
         if (content === false) partial = true;
@@ -289,8 +342,32 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
       if (total > MAX_FILES) throw new LookError('big');
       partial = partial || list.partial;
       repos.push(...list.inner);
+      usesGit = usesGit || list.git;
+      rules.push(`${rel}:${list.git ? `git:${await gitRules(path.join(top, rel), rel, paths, sameRoot && memo ? memo.paths : null, run)}` : 'sin git'}`);
       await mapFew(list.names, mark);
     }
+    // (Sin git, un .gitignore no decide nada de lo que se mira.)
+    if (usesGit) for (const [rel, file] of files) if (path.posix.basename(rel) === '.gitignore') rules.push(`${rel}=${file.hash || file.stamp}`);
+    const scope = rules.sort().join('|');
+    // Si las reglas han cambiado desde la foto de antes, lo que asoma puede llevar ahí toda la vida
+    // (wasThere). Sin saber cuándo o con qué reglas se hizo aquella, o si no es de fiar, no se supone nada.
+    const trusted = memo && memo.at > 0 && memo.root === root && typeof memo.scope === 'string' && memo.scope !== scope;
+    const cutoff = trusted ? memo.at - slack : 0;
+    // ¿Disco de este equipo? Una carpeta de red puede ir con su ruta o con una letra («net use»). Se
+    // averigua solo si hace falta (casi nunca) y una vez por foto.
+    let local = null;
+    const isLocal = async () => {
+      if (local === null) {
+        const letter = /^[A-Za-z]:/.exec(top);
+        local = !onNetwork(top) && !onNetwork(folder) && !(letter && (await (drives || require('./git-init').networkDrives)()).includes(letter[0].toUpperCase()));
+      }
+      return local;
+    };
+    const wasThere = async (rel, is) => {
+      if (!cutoff || !(is.born > 0 && is.born < cutoff && is.moved < cutoff)) return false;
+      for (let dir = path.posix.dirname(rel); dir !== '.'; dir = path.posix.dirname(dir)) if (!(dirMoved.get(dir) < cutoff)) return false;
+      return isLocal();
+    };
     const changes = [];
     const add = async (rel, was, is) => {
       late();
@@ -303,6 +380,7 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
     if (before) {
       for (const [rel, is] of files) {
         const was = before.get(rel) || null;
+        if (!was && await wasThere(rel, is)) continue; // ya estaba: la foto empieza a mirarlo, nadie lo ha creado
         if (!same(was, is)) await add(rel, was, is);
       }
       for (const [rel, was] of before) {
@@ -310,10 +388,13 @@ async function look(folder, last = null, { run = runGit, limit = LOOK_MS } = {})
         if (!files.has(rel) && !await stat(rel)) await add(rel, was, null);
       }
     }
-    return { files, skip, changes, partial };
+    // Si mientras tanto han puesto otra carpeta en su sitio, la foto mezcla dos: no vale.
+    const still = await fs.promises.lstat(top).catch(() => null);
+    if (!still || `${still.dev}:${still.ino}` !== root) throw new LookError('fail');
+    return { files, skip, changes, partial, memo: { at, scope, root, paths } };
   } catch (err) {
     throw err instanceof LookError ? err : new LookError('fail');
   }
 }
 
-module.exports = { look, lineMarks, lineDiff, plainName, same, MAX_FILES };
+module.exports = { look, lineMarks, lineDiff, plainName, same, onNetwork, MAX_FILES };

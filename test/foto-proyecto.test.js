@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { tempDir } = require('./helpers');
-const { findGit } = require('../src/main/git');
+const { findGit, runGit } = require('../src/main/git');
 const { look, lineMarks, lineDiff, plainName, MAX_FILES } = require('../src/main/project-look');
 const { createPlanTracker } = require('../src/main/plan');
 const { narration, toolInputSummary } = require('../src/main/hooks');
@@ -171,4 +171,203 @@ test('uno de dentro que no se puede listar se deja fuera, y se dice', async (t) 
   const fine = await look(dir, null, { run: async (_args, { cwd }) => ({ ok: true, stdout: path.resolve(cwd) === path.resolve(dir) ? 'a.js\0otro/\0' : 'b.js\0' }) });
   assert.deepEqual(rels(fine), ['a.js', 'otro/b.js']);
   await assert.rejects(look(dir, fine, { run }), (err) => err.why === 'git');
+});
+
+// ── Lo que ya estaba y la foto empieza a mirar no es nuevo ──
+// Sin git la foto no entra en .vscode, .github, out…; con git mira lo que git no deja fuera. Si entre
+// dos fotos cambia eso (aparece git, se toca un .gitignore), lo que asoma no lo ha creado nadie.
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const exact = { slack: 0 }; // sin el margen de las fechas: en las pruebas todo pasa en milisegundos
+
+test('al aparecer git en la carpeta, lo que ya estaba y la foto no miraba no sale como nuevo', { skip: noGit }, async (t) => {
+  const dir = plainDir(t);
+  write(dir, 'a.js', 'a\n');
+  write(dir, '.vscode/settings.json', '{}\n');
+  write(dir, '.github/ci.yml', 'on: push\n');
+  write(dir, 'out/app.js', 'var a;\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  assert.deepEqual(rels(first), ['a.js']);
+  await pause(40);
+  quiet(dir, 'init', '-q');
+  write(dir, 'nuevo.js', 'n\n'); // este sí lo crea alguien
+  const second = await look(dir, first, exact);
+  assert.deepEqual(changed(second), [['nuevo.js', 1, 0]]);
+  assert.deepEqual(rels(second), ['.github/ci.yml', '.vscode/settings.json', 'a.js', 'nuevo.js', 'out/app.js']); // y ya se miran
+  // Desde ahora, lo que les pase se ve como en cualquier otro.
+  await pause(40);
+  write(dir, 'out/app.js', 'var a;\nvar b;\n');
+  fs.rmSync(path.join(dir, '.github', 'ci.yml'));
+  assert.deepEqual(changed(await look(dir, second, exact)), [['.github/ci.yml', 0, 1], ['out/app.js', 1, 0]]);
+});
+
+test('al dejar de ignorar una carpeta en .gitignore, sus archivos no salen como nuevos', { skip: noGit }, async (t) => {
+  const dir = plainDir(t);
+  quiet(dir, 'init', '-q');
+  write(dir, '.gitignore', 'datos/\n');
+  write(dir, 'a.js', 'a\n');
+  write(dir, 'datos/clientes.csv', 'uno\ndos\ntres\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  assert.deepEqual(rels(first), ['.gitignore', 'a.js']);
+  await pause(40);
+  write(dir, '.gitignore', '');
+  const second = await look(dir, first, exact);
+  assert.deepEqual(changed(second), [['.gitignore', 0, 1]]);
+  assert.ok(rels(second).includes('datos/clientes.csv'));
+});
+
+test('lo que llega de verdad sigue siendo nuevo, también si a la vez cambian las reglas', { skip: noGit }, async (t) => {
+  const dir = plainDir(t);
+  quiet(dir, 'init', '-q');
+  write(dir, '.gitignore', 'datos/\n');
+  write(dir, 'a.js', 'a\n');
+  write(dir, 'lib/sub/x.js', 'x\n');
+  write(dir, 'datos/viejo.csv', 'v\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  await pause(40);
+  // A la vez: cambian las reglas, se renombra un archivo, se mueve una carpeta, se copia otro y se crea uno.
+  write(dir, '.gitignore', '');
+  fs.renameSync(path.join(dir, 'a.js'), path.join(dir, 'b.js'));
+  fs.renameSync(path.join(dir, 'lib'), path.join(dir, 'otra'));
+  fs.copyFileSync(path.join(dir, 'datos', 'viejo.csv'), path.join(dir, 'datos', 'copia.csv'));
+  write(dir, 'datos/nuevo.csv', 'n\n');
+  const second = await look(dir, first, exact);
+  // (datos/viejo.csv ya estaba, pero en su carpeta acaba de entrar algo y eso no se distingue de que
+  // la hayan movido: ante la duda sale como nuevo, que es lo que se venía diciendo.)
+  assert.deepEqual(changed(second).map(([rel, add, del]) => `${rel} +${add} -${del}`), [
+    '.gitignore +0 -1', 'a.js +0 -1', 'b.js +1 -0', 'datos/copia.csv +1 -0', 'datos/nuevo.csv +1 -0', 'datos/viejo.csv +1 -0', 'lib/sub/x.js +0 -1', 'otra/sub/x.js +1 -0',
+  ]);
+});
+
+test('sin cambio de reglas, o con un archivo demasiado reciente, todo sigue como antes', async (t) => {
+  const dir = plainDir(t);
+  write(dir, 'a.js', 'a\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  assert.ok(first.memo.at > 0 && typeof first.memo.scope === 'string' && typeof first.memo.root === 'string');
+  write(dir, 'b.js', 'b\n');
+  assert.deepEqual(changed(await look(dir, first, exact)), [['b.js', 1, 0]]);
+  // La foto de antes, guardada sin sus reglas (o sin su hora): no se supone nada.
+  assert.deepEqual(changed(await look(dir, { files: first.files, skip: first.skip })), [['b.js', 1, 0]]);
+  // Quien guarda la foto entre una vez y otra conserva su hora y sus reglas.
+  const keeper = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'plan-files.js'), 'utf8');
+  assert.match(keeper, /w\.last = \{ files: result\.files, skip: result\.skip, memo: result\.memo \};/);
+});
+
+test('si la carpeta del proyecto se sustituye entera por otra, lo que trae es nuevo', { skip: noGit }, async (t) => {
+  const base = tempDir(t);
+  const dir = path.join(base, 'proyecto');
+  const ready = path.join(base, 'preparado');
+  write(dir, 'a.js', 'a\n');
+  write(ready, 'informe.csv', 'uno\n');
+  quiet(ready, 'init', '-q');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  await pause(40);
+  fs.renameSync(dir, path.join(base, 'anterior'));
+  fs.renameSync(ready, dir);
+  // informe.csv es de ayer y nadie lo ha tocado, pero en esta ruta no estaba: la carpeta es otra.
+  assert.deepEqual(changed(await look(dir, first, exact)), [['a.js', 0, 1], ['informe.csv', 1, 0]]);
+});
+
+test('las reglas de git que están por encima de la carpeta también cuentan', { skip: noGit }, async (t) => {
+  const repo = plainDir(t);
+  const dir = path.join(repo, 'app'); // la pestaña trabaja en una parte del repositorio
+  quiet(repo, 'init', '-q');
+  write(repo, '.gitignore', 'datos/\n');
+  write(dir, 'a.js', 'a\n');
+  write(dir, 'datos/clientes.csv', 'uno\n');
+  write(dir, 'informes/enero.csv', 'e\n');
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), 'informes/\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  assert.deepEqual(rels(first), ['a.js']);
+  await pause(40);
+  write(repo, '.gitignore', ''); // el de arriba, que la foto no lista
+  const second = await look(dir, first, exact);
+  assert.deepEqual([changed(second), rels(second)], [[], ['a.js', 'datos/clientes.csv']]);
+  await pause(40);
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), ''); // y la lista propia del repositorio
+  const third = await look(dir, second, exact);
+  assert.deepEqual([changed(third), rels(third)], [[], ['a.js', 'datos/clientes.csv', 'informes/enero.csv']]);
+  // Tocar esa lista sin cambiarla no es un cambio de reglas: lo que llega después es nuevo.
+  await pause(40);
+  const now = new Date();
+  fs.utimesSync(path.join(repo, '.git', 'info', 'exclude'), now, now);
+  write(dir, 'b.js', 'b\n');
+  assert.deepEqual(changed(await look(dir, third, exact)), [['b.js', 1, 0]]);
+});
+
+test('en un disco de red no se fía de las fechas: su reloj puede ir a otra hora', () => {
+  const { onNetwork } = require('../src/main/project-look');
+  assert.deepEqual(['//servidor/compartida/web', 'C:/Proyectos/web', '/home/ana/web', ''].map(onNetwork), [true, false, false, false]);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'project-look.js'), 'utf8');
+  assert.match(source, /!onNetwork\(top\) && !onNetwork\(folder\)/);
+});
+
+test('si la carpeta se sustituye mientras se hace la foto, esa foto no vale; la siguiente sí lo ve', { skip: noGit }, async (t) => {
+  const base = tempDir(t);
+  const dir = path.join(base, 'proyecto');
+  const ready = path.join(base, 'preparado');
+  write(dir, 'a.js', 'a\n');
+  write(ready, 'informe.csv', 'uno\n');
+  quiet(ready, 'init', '-q');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  await pause(40);
+  let swapped = false;
+  const run = (args, options) => {
+    if (!swapped) { swapped = true; fs.renameSync(dir, path.join(base, 'anterior')); fs.renameSync(ready, dir); } // justo al ir a listarla
+    return runGit(args, options);
+  };
+  await assert.rejects(look(dir, first, { ...exact, run }), (err) => err.why === 'fail');
+  assert.deepEqual(changed(await look(dir, first, exact)), [['a.js', 0, 1], ['informe.csv', 1, 0]]);
+});
+
+test('en una carpeta que es otra no se hereda lo que se dejó de mirar en la anterior', async (t) => {
+  const base = tempDir(t);
+  const dir = path.join(base, 'proyecto');
+  const other = path.join(base, 'otra');
+  for (const root of [dir, other]) { write(root, 'a.js', 'a\n'); write(root, 'lib/nuevo.js', 'n\n'); fs.mkdirSync(path.join(root, 'lib', '.git')); }
+  const at = (cwd) => path.relative(dir, path.resolve(cwd));
+  const broken = async (_args, { cwd }) => (at(cwd) === '' ? { ok: true, stdout: 'a.js\0lib/\0' } : { ok: false });
+  const fine = async (_args, { cwd }) => ({ ok: true, stdout: at(cwd) === '' ? 'a.js\0lib/\0' : 'nuevo.js\0' });
+  const first = await look(dir, null, { run: broken });
+  assert.deepEqual([...first.skip], ['lib']);
+  fs.renameSync(dir, path.join(base, 'anterior'));
+  fs.renameSync(other, dir);
+  const second = await look(dir, first, { run: fine });
+  assert.deepEqual([rels(second), changed(second).map(([rel]) => rel)], [['a.js', 'lib/nuevo.js'], ['lib/nuevo.js']]);
+});
+
+test('en una unidad de red conectada con letra tampoco se fía de las fechas', { skip: noGit || (process.platform !== 'win32' && 'solo en Windows') }, async (t) => {
+  const dir = plainDir(t);
+  write(dir, 'a.js', 'a\n');
+  write(dir, 'out/app.js', 'var a;\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  await pause(40);
+  quiet(dir, 'init', '-q');
+  const letter = fs.realpathSync.native(dir).slice(0, 2).toUpperCase();
+  // Como si esa letra fuera una carpeta compartida: lo que asoma sale como nuevo, que es lo de siempre.
+  assert.deepEqual(changed(await look(dir, first, { ...exact, drives: async () => [letter] })), [['out/app.js', 1, 0]]);
+  assert.deepEqual(changed(await look(dir, first, { ...exact, drives: async () => ['Q:'] })), []);
+});
+
+test('si la carpeta pasa a tener su propio git, las reglas son las suyas y no las del de arriba', { skip: noGit }, async (t) => {
+  const repo = plainDir(t);
+  const dir = path.join(repo, 'app');
+  quiet(repo, 'init', '-q');
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'exclude'), 'datos/\n');
+  write(dir, 'a.js', 'a\n');
+  write(dir, 'datos/clientes.csv', 'uno\n');
+  await pause(40);
+  const first = await look(dir, null, exact);
+  assert.deepEqual(rels(first), ['a.js']);
+  await pause(40);
+  quiet(dir, 'init', '-q'); // desde ahora manda este, que no deja fuera «datos»
+  const second = await look(dir, first, exact);
+  assert.deepEqual([changed(second), rels(second)], [[], ['a.js', 'datos/clientes.csv']]);
 });
