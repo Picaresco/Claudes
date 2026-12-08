@@ -141,15 +141,19 @@ function lineReader(onLine) {
 }
 
 // El último mensaje de Codex y su error, evento a evento.
+// thread: la conversación de Codex de esta petición (lo dice al empezar); con ese nombre guarda la
+// carpeta de sus imágenes.
 function messageTracker() {
   let message = '';
   let failure = '';
+  let thread = '';
   return {
     event(event) {
+      if (event.type === 'thread.started' && typeof event.thread_id === 'string' && /^[\w-]{1,80}$/.test(event.thread_id)) thread = event.thread_id;
       if (event.type === 'item.completed' && event.item && event.item.type === 'agent_message') message = String(event.item.text || '');
       if (event.type === 'error' || event.type === 'turn.failed') failure = String(event.message || (event.error && event.error.message) || failure);
     },
-    result: () => ({ message: message.trim(), failure }),
+    result: () => ({ message: message.trim(), failure, thread }),
   };
 }
 
@@ -157,8 +161,10 @@ const configPath = () => path.join(codexHome(), 'config.toml');
 
 const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 
-// La imagen más reciente que Codex haya guardado desde `since`.
-function newestGeneratedImage(since) {
+// La imagen más reciente que Codex haya guardado desde `since`. Codex las guarda todas juntas, cada
+// una en la carpeta de su conversación: con `thread`, solo la de esa (la de esta petición); sin él,
+// la de cualquiera, que puede ser de otra pestaña o de otro programa.
+function newestGeneratedImage(since, thread = '') {
   const root = path.join(codexHome(), 'generated_images');
   let best = null;
   const consider = (file) => {
@@ -167,6 +173,10 @@ function newestGeneratedImage(since) {
     try { mtime = fs.statSync(file).mtimeMs; } catch { return; }
     if (mtime >= since && (!best || mtime > best.mtime)) best = { file, mtime };
   };
+  if (thread) {
+    try { for (const name of fs.readdirSync(path.join(root, thread))) consider(path.join(root, thread, name)); } catch { /* no ha guardado ninguna */ }
+    return best ? best.file : null;
+  }
   let entries;
   try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return null; }
   for (const entry of entries) {
@@ -222,6 +232,8 @@ function resolveOutput(cwd, file) {
   return freePath(target);
 }
 
+const drawing = new Set(); // las peticiones de imagen en marcha
+
 // Pide una imagen a Codex y la copia a la carpeta de la sesión. Se para como todo lo de Codex
 // (runCodex): con `signal`, si tarda demasiado o al cerrar la app.
 // Devuelve { path } o lanza un error con un mensaje explicable al usuario.
@@ -235,16 +247,30 @@ async function generateImage({ description, shape, transparent, file, cwd, workD
   // --ephemeral: no deja la petición en el historial de sesiones de Codex.
   // --sandbox read-only: Codex no puede cambiar nada del equipo; la imagen la guarda él en su carpeta.
   // La carpeta de trabajo, como directorio (con -C, una ruta con espacios se partiría en cmd.exe).
-  const result = await runCodex({
-    args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-'],
-    cwd: workDir, stdin: buildPrompt({ description: description.trim(), shape, transparent }), signal, timeout, json: true,
-  });
+  // ¿Hay otra petición de imagen a la vez (otra pestaña)? Importa si Codex no dice de qué conversación es la suya.
+  const mine = { shared: drawing.size > 0 };
+  for (const other of drawing) other.shared = true;
+  drawing.add(mine);
+  let result;
+  try {
+    result = await runCodex({
+      args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-'],
+      cwd: workDir, stdin: buildPrompt({ description: description.trim(), shape, transparent }), signal, timeout, json: true,
+    });
+  } finally { drawing.delete(mine); }
   if (result.timedOut) throw new Error(`Codex ha tardado más de ${Math.round(timeout / 60000)} minutos y se ha cancelado la petición.`);
   if (result.aborted) throw new Error('Se ha cancelado la petición de la imagen.');
+  // La imagen de esta petición: la que nombra Codex al contestar o, si no la nombra, la que haya
+  // dejado en la carpeta de su conversación. Nunca «la más reciente de todas», que con dos pestañas
+  // pidiendo a la vez puede ser la de la otra; solo si Codex no dice qué conversación es y además
+  // no había otra petición en marcha.
   const named = result.message.replace(/^["'`]+|["'`]+$/g, '');
-  const source = IMAGE_FILE.test(named) && fs.existsSync(named) ? named : newestGeneratedImage(started);
+  let source = IMAGE_FILE.test(named) && fs.existsSync(named) ? named : null;
+  const unsure = !source && !result.thread && mine.shared;
+  if (!source && !unsure) source = newestGeneratedImage(started, result.thread);
   if (!source) {
-    const reason = result.failure || result.message || result.log.trim().split(/\r?\n/).slice(-3).join(' ') || `Codex terminó con el código ${result.code}.`;
+    const reason = unsure ? 'Había otra imagen pidiéndose a la vez y no se sabe de qué petición es cada una: vuelve a pedirla.'
+      : result.failure || result.message || result.log.trim().split(/\r?\n/).slice(-3).join(' ') || `Codex terminó con el código ${result.code}.`;
     throw new Error(`Codex no ha generado ninguna imagen. ${reason}`.slice(0, 800));
   }
   try {
@@ -652,4 +678,5 @@ module.exports = {
   detect, findCodex, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
   ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
+  messageTracker, newestGeneratedImage,
 };

@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.50.5 — 2026-12-08
+- Al pedir imágenes a Codex desde dos pestañas a la vez, cada pestaña recibe la suya. Antes, si Codex no decía dónde había dejado la imagen, ClaudHome cogía la más reciente de todas, que podía ser la de la otra pestaña (y la daba por buena aunque la petición hubiera fallado). Ahora solo vale la imagen de esa petición; si no se puede saber de cuál es, se dice que no hay imagen y se vuelve a pedir.
+
 ## 0.50.4 — 2026-12-08
 - La ficha del plan ya no da por «nuevos» archivos que llevaban tiempo en la carpeta. Pasaba cuando, a mitad de un punto, se creaba el git del proyecto o se cambiaba un .gitignore: ClaudHome empezaba a mirar carpetas que antes no miraba (.vscode, .github, out…) y apuntaba todo lo que encontraba como creado en ese punto. Lo que se crea, se copia, se renombra o se mueve de verdad sigue saliendo como nuevo.
 

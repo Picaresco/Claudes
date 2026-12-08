@@ -34,8 +34,11 @@ test('del registro de Codex se saca su último mensaje o su error', () => {
     'no es json',
     JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '  Mi opinión final.  ' } }),
   ].join('\n');
-  assert.deepEqual(lastAgentMessage(out), { message: 'Mi opinión final.', failure: '' });
-  assert.deepEqual(lastAgentMessage(JSON.stringify({ type: 'turn.failed', error: { message: 'límite de uso' } })), { message: '', failure: 'límite de uso' });
+  assert.deepEqual(lastAgentMessage(out), { message: 'Mi opinión final.', failure: '', thread: '' });
+  assert.deepEqual(lastAgentMessage(JSON.stringify({ type: 'turn.failed', error: { message: 'límite de uso' } })), { message: '', failure: 'límite de uso', thread: '' });
+  // Y qué conversación de Codex es (con ese nombre guarda la carpeta de sus imágenes); una que no sirve de nombre de carpeta, no.
+  const started = (id) => lastAgentMessage(JSON.stringify({ type: 'thread.started', thread_id: id })).thread;
+  assert.deepEqual(['01a25778-ca8c-73f1-af50-1d826ce7aa34', '../fuera', 'a/b', 7].map(started), ['01a25778-ca8c-73f1-af50-1d826ce7aa34', '', '', '']);
 });
 
 test('la salida de Codex se lee por líneas sin guardarla entera', () => {

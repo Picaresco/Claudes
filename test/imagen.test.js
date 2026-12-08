@@ -23,6 +23,24 @@ if (fs.readFileSync(${JSON.stringify(mode)}, 'utf8') === 'tarda') {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' });
   fs.writeFileSync(${JSON.stringify(pids)}, process.pid + ',' + child.pid + ',');
   child.on('exit', () => process.exit());
+} else if (['ajena', 'propia', 'sin-hilo'].includes(fs.readFileSync(${JSON.stringify(mode)}, 'utf8'))) {
+  // Como el Codex de verdad cuando no contesta con la ruta: dice qué conversación es y deja la
+  // imagen en la carpeta de esa conversación (generated_images/<conversación>/).
+  const how = fs.readFileSync(${JSON.stringify(mode)}, 'utf8');
+  const store = path.join(${JSON.stringify(base)}, 'codex-home', 'generated_images');
+  const put = (thread, text, when) => {
+    fs.mkdirSync(path.join(store, thread), { recursive: true });
+    const file = path.join(store, thread, 'exec-' + thread + '.png');
+    fs.writeFileSync(file, text);
+    fs.utimesSync(file, when, when);
+  };
+  const now = Date.now() / 1000;
+  if (how !== 'sin-hilo') console.log(JSON.stringify({ type: 'thread.started', thread_id: 'hilo-b' }));
+  if (how === 'propia') put('hilo-b', 'la de esta pestaña', now);
+  if (how === 'sin-hilo') put('suelta', 'sin saber de quién', now);
+  if (how !== 'sin-hilo') put('hilo-a', 'la de otra pestaña', now + 5); // otra pestaña acaba la suya justo después
+  say(how === 'ajena' ? 'No he podido dibujarla.' : 'Hecho.');
+  process.exitCode = how === 'ajena' ? 1 : 0;
 } else {
   let asked = '';
   process.stdin.on('data', (d) => { asked += d; }).on('end', () => {
@@ -115,4 +133,40 @@ test('una segunda opinión que se queda colgada se para entera, y se sabe si fue
   const result = await stopped.answer;
   assert.deepEqual([result.ok, result.timedOut, result.aborted], [false, false, true]);
   await waitFor(() => !stopped.list.some(alive), 5000);
+});
+
+// ── Cada imagen, la de su petición ──
+// Codex guarda todas las imágenes en una carpeta común, cada una en la de su conversación. Si no
+// contesta con la ruta, antes se cogía «la más reciente»: con dos pestañas pidiendo a la vez, una
+// podía recibir (y anunciar como suya) la de la otra.
+const store = path.join(base, 'codex-home', 'generated_images');
+const cleanStore = () => fs.rmSync(store, { recursive: true, force: true });
+
+test('una petición que no dibuja nada no se lleva la imagen reciente de otra pestaña', { skip: !windows }, async (t) => {
+  cleanStore();
+  fs.writeFileSync(mode, 'ajena');
+  await assert.rejects(ask(t).image, /no ha generado ninguna imagen/);
+});
+
+test('si Codex no dice la ruta, vale la de la carpeta de su conversación, aunque haya otra más reciente', { skip: !windows }, async (t) => {
+  cleanStore();
+  fs.writeFileSync(mode, 'propia');
+  const { path: file } = await ask(t).image;
+  assert.equal(fs.readFileSync(file, 'utf8'), 'la de esta pestaña');
+});
+
+test('sin saber qué conversación es, la más reciente solo vale si no había otra petición a la vez', { skip: !windows }, async (t) => {
+  cleanStore();
+  fs.writeFileSync(mode, 'sin-hilo');
+  const { path: file } = await ask(t).image;
+  assert.equal(fs.readFileSync(file, 'utf8'), 'sin saber de quién');
+  // Con otra dibujando a la vez, no se sabe de cuál es: mejor decir que no hay imagen.
+  cleanStore();
+  const controller = new AbortController();
+  const other = await slow(t, { signal: controller.signal });
+  fs.writeFileSync(mode, 'sin-hilo');
+  await assert.rejects(ask(t).image, /no ha generado ninguna imagen|no se sabe de qué petición/);
+  controller.abort();
+  await other.failed;
+  await waitFor(() => !other.list.some(alive), 5000);
 });
