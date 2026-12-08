@@ -224,6 +224,11 @@ async function init() {
 
   api.onPtyData((id, data) => { const term = terms.get(id); if (term) term.write(data); });
   api.onPtyExit(onPtyExit);
+  // Claude ha cambiado algo en una carpeta que quedó fuera del git local por su nombre (dist, build…).
+  api.onGitLeft((tabId, info) => {
+    const tab = byId(tabId);
+    if (tab && info && info.folder) toast(`«${tab.name}»: Claude ha cambiado algo en la carpeta «${info.folder}», que quedó fuera del git local porque por su nombre parece de resultados generados. Codex no revisará ese cambio.`, 15000);
+  });
   // Un Claude (o una terminal) que no se ha cerrado ni forzándolo: se dice, y cómo terminarlo.
   api.onPtyStuck((id, info) => toast(`No se ha podido cerrar del todo ${info && info.name ? info.name : 'una pestaña'}: sigue abierto por detrás${info && info.pid ? ` (proceso ${info.pid})` : ''}. Para terminarlo, cierra ClaudHome y ábrelo de nuevo.`, true));
   api.onHook(onHook);

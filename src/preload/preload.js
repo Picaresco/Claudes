@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   ptyKill: (id) => ipcRenderer.invoke('pty:kill', id),
   onPtyData: on('pty:data'),
   onPtyExit: on('pty:exit'),
+  onGitLeft: on('git:left'), // (tabId, { folder }) Claude ha cambiado algo en una carpeta que quedó fuera del git local
   onPtyStuck: on('pty:stuck'), // (id, { name, pid }) un proceso que no ha salido al cerrarlo, ni forzándolo
 
   onHook: on('hook'),

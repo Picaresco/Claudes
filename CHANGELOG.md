@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.50.3 — 2026-12-08
+- Si Claude cambia algo en una carpeta que quedó fuera del git local por su nombre («dist», «build», «coverage»), ClaudHome te lo recuerda en ese momento: Codex no revisará ese cambio. Lo dice una vez por pestaña y carpeta, y solo en los git que creó ClaudHome.
+
 ## 0.50.2 — 2026-12-08
 - Al crear el git local para que Codex pueda revisar, ClaudHome dice ahora qué carpetas se han quedado fuera solo por su nombre («dist», «build», «coverage»). Suelen ser resultados generados, pero a veces guardan código (por ejemplo, «scripts/build»): así sabes que Codex no revisará lo que cambie en ellas. No se nombran las que tu proyecto ya ignora ni las de dependencias (node_modules y parecidas).
 

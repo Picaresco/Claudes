@@ -70,6 +70,26 @@ async function leftFolders(run) {
   return ours.filter((rel) => !theirs.some((own) => rel === own || rel.startsWith(`${own}/`))).sort();
 }
 
+// Después de creado: ¿está ese archivo (ruta completa) en una carpeta que quedó fuera de la foto por
+// su nombre? → { root, folder } (folder: «scripts/build») o null. Solo en un git creado por ClaudHome
+// (su marca en .git) y solo si git lo ignora por las reglas de la foto (.git/info/exclude): lo que el
+// proyecto ya ignora por su cuenta, o lo que alguien ha metido después en git, no es cosa de esto.
+async function outsidePhoto(file, { run = runGit, git = findGit() } = {}) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !git) return null;
+  const found = repoRoot(path.dirname(file));
+  if (!found || !fs.existsSync(path.join(found, '.git', MARK))) return null;
+  let root;
+  try { root = fs.realpathSync.native(found); } catch { return null; }
+  const rel = path.relative(found, file).split(path.sep).join('/');
+  const dirs = rel.split('/').slice(0, -1);
+  const at = dirs.findIndex((dir) => TELL_DIRS.has(dir.toLowerCase()));
+  if (at < 0 || rel.startsWith('..')) return null;
+  // «<de dónde sale la regla>:<línea>:<regla>	<archivo>»; de un archivo que git ya sigue no dice nada.
+  const out = await run(['check-ignore', '-v', '--', rel], { cwd: root, exe: git, config: ['core.quotepath=off'], timeout: 5000 });
+  if (!out.ok || !/^\.git[\\/]info[\\/]exclude:\d+:/.test(out.stdout)) return null;
+  return { root, folder: dirs.slice(0, at + 1).join('/') };
+}
+
 // Para decírselo al usuario: una frase (o nada).
 function describeLeft(left) {
   if (!Array.isArray(left) || !left.length) return '';
@@ -324,4 +344,4 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   return { state: 'created', files: chosen.size, excluded, unchecked, left };
 }
 
-module.exports = { ensureRepo, describeLeft, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };
+module.exports = { ensureRepo, describeLeft, outsidePhoto, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };

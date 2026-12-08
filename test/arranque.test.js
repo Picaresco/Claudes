@@ -159,7 +159,7 @@ test('al salir de la app, los que no habían salido se fuerzan otra vez', async 
 
 test('quien cierra y quien arranca tienen en cuenta los procesos que no han salido', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
-  const main = read('main/main.js');
+  const main = read('main/main.js') + read('main/launch.js');
   assert.match(main, /ptys\.lingering\(\)\.some\(\(held\) => held\.profile === id\)/); // su cuenta sigue en uso
   assert.match(main, /const held = await ptys\.release\(chosen\.sessionId, o\.id\);\s+if \(held\) \{[\s\S]{0,400}return \{ ok: false, error:/);
   assert.match(main, /tag: \(\) => \(\{ session: tab\.session, profile \}\)/);
@@ -285,9 +285,9 @@ test('una conversación que está arrancando en una pestaña no la arranca otra 
   assert.equal(ptys.claim(null, 't3'), true); // sin conversación no hay nada que reservar
   ptys.unclaim('t1');
   assert.equal(ptys.claim('conv', 't3'), true);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   assert.match(main, /if \(!ptys\.claim\(chosen\.sessionId, o\.id\)\) return \{ ok: false, error:/);
-  assert.match(main, /finally \{\s+startingWith\.delete\(o && o\.id\);\s+ptys\.unclaim\(o && o\.id\);/);
+  assert.match(main, /finally \{\s+startingWith\.delete\(o && o\.id\);\s+deps\.ptys\.unclaim\(o && o\.id\);/);
   // Lo que llega de una pestaña ya olvidada (cerrada, con su proceso aún vivo) no se apunta a la cuenta en uso.
   assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, /);
 });
@@ -308,12 +308,12 @@ test('una conversación abierta en una pestaña no se arranca en otra', async ()
   session.t1 = 'conv';
   await ptys.kill('t1');
   assert.equal(ptys.holder('conv', 't2'), null); // cerrada
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   assert.match(main, /if \(ptys\.holder\(chosen\.sessionId, o\.id\)\) return \{ ok: false, error:/);
 });
 
 test('justo antes de arrancar se vuelve a mirar que nadie más tenga la conversación', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   // (Entre la primera comprobación y el arranque hay esperas: otra pestaña puede haber pasado a tenerla.)
   assert.match(main, /if \(ptys\.holder\(chosen\.sessionId, o\.id\)\) \{\s+appLog\([^\n]+\n\s+return \{ ok: false, error: [^\n]+\n\s+\}\n\s*tab\.session = chosen\.sessionId;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*ptys\.spawn\(o\.id, cmd\.file/);
 });

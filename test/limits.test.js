@@ -419,7 +419,7 @@ test('cada arranque de una pestaña es una fuente distinta: su primera lectura s
   limits.fromStatus(status(60, reset, 0), 'principal', 't1#1');
   limits.fromStatus(status(60, reset, 0), 'cuenta-2', 't1#2');
   assert.equal(limits.planOf('cuenta-2').seven_day.pct, 60);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   assert.match(main, /tab\.launch = \(launches \+= 1\);/);
   assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, `\$\{tabId\}#\$\{tab\.launch\}`\)/);
 });

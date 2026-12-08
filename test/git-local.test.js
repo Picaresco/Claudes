@@ -275,3 +275,46 @@ test('el aviso de las carpetas que se quedan fuera, con palabras sencillas', () 
   assert.match(main, /left: describeLeft\(git\.left\)/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'sessions.js'), 'utf8'), /git\.left \? ` \$\{git\.left\}` : ''/);
 });
+
+// El aviso de arriba sale al crear el git. Después, cuando Claude cambia algo en una de esas carpetas,
+// Codex tampoco lo revisa: se reconoce el caso para volver a decirlo.
+test('se sabe si un archivo está en una carpeta que quedó fuera de la foto por su nombre', { skip: noGit }, async (t) => {
+  const { outsidePhoto } = require('../src/main/git-init');
+  const { dir, opts } = project(t, {
+    'index.js': 'console.log(1);\n',
+    'src/calc.js': 'module.exports = 1;\n',
+    'scripts/build/empaquetar.js': 'module.exports = 1;\n',
+    'dist/app.js': 'var a = 1;\n',
+    'coverage/lcov.info': 'TN:\n',
+    'node_modules/x/index.js': 'module.exports = 1;\n',
+    '.gitignore': 'coverage/\n',
+  });
+  assert.equal((await ensureRepo(dir, opts)).state, 'created');
+  const at = (rel) => outsidePhoto(path.join(dir, rel));
+  const real = fs.realpathSync.native(dir);
+  assert.deepEqual(await at('scripts/build/empaquetar.js'), { root: real, folder: 'scripts/build' });
+  assert.deepEqual(await at('dist/js/nuevo.js'), { root: real, folder: 'dist' }); // uno que Claude acaba de crear, más adentro
+  assert.equal(await at('src/calc.js'), null); // dentro de la foto
+  assert.equal(await at('index.js'), null);
+  assert.equal(await at('coverage/lcov.info'), null); // lo ignora el propio proyecto: no es cosa de la foto
+  assert.equal(await at('node_modules/x/index.js'), null); // dependencias: nunca se revisan, no se nombran
+  assert.equal(await outsidePhoto('scripts/build/empaquetar.js'), null); // sin ruta completa no se sabe de dónde es
+  assert.equal(await outsidePhoto(null), null);
+  // Lo que alguien ha metido después en git ya se revisa: no se avisa.
+  run(dir, 'add', '-f', 'dist/app.js');
+  assert.equal(await at('dist/app.js'), null);
+  // Un proyecto con su propio git (no lo creó ClaudHome): sus carpetas son cosa suya.
+  const own = project(t, { 'index.js': 'console.log(1);\n', 'build/x.js': 'var b = 2;\n' });
+  run(own.dir, 'init', '-q');
+  assert.equal(await outsidePhoto(path.join(own.dir, 'build', 'x.js')), null);
+});
+
+test('al editar Claude en una carpeta que quedó fuera, se avisa a la ventana una vez por pestaña y carpeta', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
+  const main = read('main/main.js');
+  assert.match(main, /if \(told\.has\(out\.folder\)\) return;\s+told\.add\(out\.folder\);/);
+  assert.match(main, /send\('git:left', tabId, \{ folder: out\.folder \}\)/);
+  assert.match(main, /tellLeftOut\(tabId, file, event\.cwd\)/);
+  assert.match(read('preload/preload.js'), /onGitLeft: on\('git:left'\)/);
+  assert.match(read('renderer/renderer.js'), /api\.onGitLeft\(/);
+});

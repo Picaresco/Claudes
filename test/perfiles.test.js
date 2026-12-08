@@ -479,7 +479,7 @@ test('los ayudantes de una pestaña usan su cuenta aunque esté en uso otra; si 
 });
 
 test('en main.js: los ayudantes preguntan con la cuenta que se les dice, y un arranque en marcha cuenta como uso de su cuenta', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n').replace(/\r\n/g, '\n');
   // Sin entorno (la cuenta ya no está), haikuEnv no inventa otro.
   assert.match(main, /const haikuEnv = \(profile\) => \{\n\s+const own = profiles \? profiles\.envOf\(profile\) : \{\};\n\s+if \(!own\) return null;/);
   // Mientras arranca (espera al contexto, a la versión…), su cuenta no se puede quitar.

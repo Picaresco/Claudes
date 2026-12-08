@@ -333,7 +333,7 @@ test('la sesión arranca diciendo si toca conversación nueva, y se mira si sale
   assert.match(ui, /promptWatch\.start\(tab\.id\)/);
   // Contestar al aviso no es contestar a un permiso: Claude no se pone a trabajar.
   assert.match(ui, /view\.status !== 'needs' \|\| view\.accountPrompt \|\|/);
-  const main = read('main/main.js');
+  const main = read('main/main.js') + read('main/launch.js');
   assert.match(main, /sessions\.plan\(\{ cwd: o\.cwd, sessionId: o\.sessionId, mode: o\.mode, exclude: o\.exclude, fresh: o\.fresh, profile \}\)/);
   assert.match(main, /tab\.profile = profile;/);
   assert.match(main, /profiles\.envFor\(profile\)/);

@@ -1,5 +1,6 @@
 // Proceso principal de Claudes: arranque, sesiones de las pestañas y avisos de los hooks.
-// Cada pieza vive en su módulo: la ventana (window.js), los procesos de terminal (ptys.js),
+// Cada pieza vive en su módulo: la ventana (window.js), los procesos de terminal (ptys.js), el
+// arranque de la sesión de cada pestaña (launch.js),
 // las consolas y su entorno (shells.js), el portapapeles (clipboard.js), el estilo de las
 // respuestas y los plugins (style.js), el registro de depuración (applog.js), lo que se
 // sabe de cada pestaña (tabs.js), lo que se sabe de Codex (codex-state.js) y los canales
@@ -15,7 +16,7 @@ const sessions = require('./sessions');
 const codex = require('./codex');
 const { Updater } = require('./updater');
 const { createPreview } = require('./preview');
-const { createContext, readRule } = require('./context');
+const { createContext } = require('./context');
 const { createInstructions } = require('./instructions');
 const { createCards, savedItems } = require('./context-cards');
 const { createReader, shrinkWith, windowsPdf } = require('./context-read');
@@ -26,7 +27,7 @@ const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
 const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
-const { ensureRepo, describeLeft, unsuitable, networkDrives } = require('./git-init');
+const { ensureRepo, describeLeft, outsidePhoto, unsuitable, networkDrives } = require('./git-init');
 const { createReviewGit } = require('./review-git');
 const { Secrets } = require('./secrets');
 const { createTestReminder, detectTests } = require('./testcheck');
@@ -44,30 +45,29 @@ const { createOptimizeHints } = require('./optimize-hint');
 const { createChecker } = require('./optimize-check');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
-const { createPlanTracker, savedTasks, PLAN_NOTE } = require('./plan');
+const { createPlanTracker } = require('./plan');
 const { isAgentReport } = require('./turns');
 const { createAutoBackground } = require('./auto-background');
-const { createSuperpowers, powerEffort, powerEnv } = require('./superpowers');
+const { createSuperpowers } = require('./superpowers');
 const { boot } = require('./boot');
-const { isFolder } = require('./open-file');
 const { createInterruptWatch, trackSession } = require('./interrupted');
 const { INTERRUPT_HOOK, atLeast, claudeVersion } = require('./claude-version');
-const { createCapture, hardenNetwork, CAPTURE_TOOL, tabDir, inside } = require('./capture');
+const { createCapture, hardenNetwork, CAPTURE_TOOL, inside } = require('./capture');
 const { createIdeas } = require('./ideas');
 const { createPowerStats } = require('./power-stats');
 const digest = require('./workflow-digest');
 const { maskSecrets } = require('./secrets');
 const { worktreeRoots } = require('./worktrees');
 const { jsonIn, command, blockArgs, blockInput, streamText, createRunner } = require('./haiku');
-const { compactTarget, compactEnv } = require('./project-card');
 const { Tabs } = require('./tabs');
-const { createAppLog, localStamp, safeFileName } = require('./applog');
-const { gitBash, shellList, shellCommand, childEnv, claudeCommand } = require('./shells');
+const { createAppLog, localStamp } = require('./applog');
+const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
+const { createLauncher } = require('./launch');
 const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
 const { createStyle } = require('./style');
-const { userSettings, usageFrom, modelFrom, defaultModel } = require('./claude-config');
+const { userSettings, usageFrom, modelFrom } = require('./claude-config');
 const { createModels, probeClaude, probeCodex } = require('./models');
 
 // Permite probar la app con una carpeta de datos aparte, sin tocar la real.
@@ -264,164 +264,20 @@ function restartToUpdate() {
 // ¿Está guardando su estado para cerrarse? (lo dice la interfaz: ui/status.js)
 const isClosing = (tabId) => Boolean((tabs.get(tabId) || {}).closing);
 
-// La cuenta con la que está arrancando cada pestaña: mientras arranca (espera al contexto, a la
-// versión de Claude Code…) aún no hay proceso, y su cuenta no se puede quitar (profiles.inUse).
-const startingWith = new Map();
-let launches = 0; // sesiones arrancadas desde que se abrió la app
-async function createPty(o) {
-  try {
-    return await launchPty(o);
-  } finally {
-    startingWith.delete(o && o.id);
-    ptys.unclaim(o && o.id);
-  }
-}
-
-async function launchPty(o) {
-  if (!o || typeof o.id !== 'string' || typeof o.cwd !== 'string') return { ok: false, error: 'Petición no válida.' };
-  if (!(await isFolder(o.cwd))) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
-
-  await ptys.kill(o.id);
-  const base = { cwd: o.cwd, cols: o.cols, rows: o.rows };
-
-  if (o.kind === 'shell') {
-    const sh = shellCommand(o.shell);
-    ptys.spawn(o.id, sh.file, sh.args, { ...base, env: childEnv(sh.env) });
-    appLog(`terminal extra de ${tabLabel(o.id)} arranca: ${path.basename(sh.file)} en ${o.cwd}`);
-    return { ok: true };
-  }
-
-  const tab = tabs.ensure(o.id);
-  tab.closing = false;
-  tab.launch = (launches += 1); // cada arranque es otro proceso: lo que diga no se compara con lo que dijo el anterior (limits.js)
-  if (typeof o.name === 'string' && o.name) tab.name = o.name;
-  // SuperPowers (botón de la barra, por pestaña): lo leen la pasada final y la revisión de Codex.
-  const powers = o.superpowers === true;
-  tab.superpowers = powers;
-  const exe = sessions.findClaude();
-  if (!exe) {
-    appLog(`sesión ${tabLabel(o.id)}: no se encuentra claude en el equipo`);
-    return { ok: false, error: 'No encuentro Claude Code en este equipo (el comando «claude» no está instalado o no está en el PATH).' };
-  }
-  // La cuenta con la que arranca (y con la que se queda, aunque se cambie mientras arranca).
-  const profile = profiles ? profiles.active() : 'principal';
-  startingWith.set(o.id, profile);
-  const chosen = sessions.plan({ cwd: o.cwd, sessionId: o.sessionId, mode: o.mode, exclude: o.exclude, fresh: o.fresh, profile });
-  // Dos pestañas nuevas pueden elegir la misma a la vez (la interfaz aún no sabe cuál ha elegido la
-  // otra): se la queda la primera, hasta que arranca.
-  if (!ptys.claim(chosen.sessionId, o.id)) return { ok: false, error: 'Esa conversación se está abriendo ahora mismo en otra pestaña.' };
-  if (ptys.holder(chosen.sessionId, o.id)) return { ok: false, error: 'Esa conversación ya está abierta en otra pestaña.' };
-  // Si esa conversación la tiene todavía un Claude que no llegó a cerrarse (el de una pestaña ya
-  // cerrada), no se abre otro encima: escribirían los dos en ella.
-  const held = await ptys.release(chosen.sessionId, o.id);
-  if (held) {
-    appLog(`sesión ${tabLabel(o.id)}: no arranca, su conversación la tiene aún el proceso ${held.pid}, que no ha salido`);
-    return { ok: false, error: `El Claude anterior de esta conversación todavía no se ha cerrado (proceso ${held.pid}). Espera unos segundos y vuelve a intentarlo; si sigue igual, cierra ClaudHome y ábrelo de nuevo.` };
-  }
-  // Plan del panel «Actividad» (plan.js): la lista de tareas de Claude Code, que viene apagada
-  // con los modelos nuevos. Si el usuario la ha apagado él mismo, se respeta y no se le pide.
-  const ownTodo = process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS;
-  const planOn = ownTodo === undefined || /^(1|true|yes|on)$/i.test(ownTodo.trim());
-  // Contexto del proyecto de la pestaña: resumen para Claude y permiso para leer sus documentos
-  // (delante, cómo llevar el plan).
-  let ctx = { promptFile: null, allow: [] };
-  try {
-    ctx = await contexts.prepare(o.id, o.name, o.context, planOn ? PLAN_NOTE : '', { session: chosen.sessionId, resumed: chosen.resumed });
-  } catch (err) {
-    appLog(`contexto de ${tabLabel(o.id)}: no se pudo preparar (${err.message})`);
-  }
-  // Con SuperPowers: la herramienta de capturas sin preguntar y poder volver a abrir sus imágenes.
-  const allow = [...ctx.allow];
-  if (powers) {
-    allow.push(`mcp__${CODEX_SERVER}__${CAPTURE_TOOL.name}`);
-    const rule = readRule(tabDir(capturesDir(), o.id), true); // solo las de esta pestaña
-    if (rule) allow.push(rule);
-  }
-  // La primera pestaña espera a saber la versión de Claude Code (como mucho 3 s): si no, arrancaría sin el hook.
-  await Promise.race([checkClaudeVersion(), new Promise((resolve) => { setTimeout(resolve, 3000); })]);
-  const args = [...chosen.args, '--settings', hookServer.settingsFile(o.id, sessionSettings(o.id, allow))];
-  tab.interruptHook = Boolean(hookServer.interruptHook); // con él, interrupted.js no mira (ya llega el aviso)
-  // El modelo y el esfuerzo elegidos para esta pestaña (barra inferior): solo para esta sesión.
-  if (typeof o.model === 'string' && /^[\w.[\]-]{2,60}$/.test(o.model)) args.push('--model', o.model);
-  // Con SuperPowers, alto como mínimo.
-  const effort = powers ? powerEffort(o.effort, defaultModel(models ? models.claude() : undefined).effort) : o.effort;
-  if (['low', 'medium', 'high', 'xhigh', 'max'].includes(effort)) args.push('--effort', effort);
-  // Solo al ejecutar desde el código: arrancar en un modo de permisos (p. ej. «plan»), para las pruebas.
-  if (DEV && process.env.CLAUDES_TEST_PERMISSION_MODE) args.push('--permission-mode', process.env.CLAUDES_TEST_PERMISSION_MODE);
-  // …y sin Claude in Chrome (el navegador real del usuario), para que una sesión de prueba no lo use.
-  if (DEV && process.env.CLAUDES_TEST_NO_CHROME) args.push('--no-chrome');
-  tab.usage = null;
-  if (review) review.sessionStarted(o.id); // con su primer mensaje sabrá cuándo pedir la segunda opinión
-  if (superpowers) superpowers.sessionStarted(o.id); // y cómo trabajar con SuperPowers
-  if (ctx.promptFile) args.push('--append-system-prompt-file', ctx.promptFile);
-  const plugins = style.sessionPlugins();
-  // SuperPowers: sus habilidades (src/plugins/superpowers).
-  const powerPlugin = powers ? style.superpowersPlugin() : null;
-  if (powerPlugin) plugins.push(powerPlugin);
-  // El plan ya está en el panel: la lista de tareas no se despliega en la conversación.
-  const planPlugin = planOn ? style.planPlugin() : null;
-  if (planPlugin) plugins.push(planPlugin);
-  // Y al retomarla (p. ej. al volver a abrir la app), el panel recupera el plan que tenga guardado.
-  if (chosen.resumed && planTracker) planTracker.restore(o.id, chosen.sessionId, await savedTasks(chosen.sessionId));
-  for (const plugin of plugins) args.push('--plugin-dir', plugin.dir);
-  style.started(o.id, plugins);
-  const extraEnv = { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDES_TAB_ID: o.id, ...(powers ? powerEnv() : {}) };
-  if (ownTodo === undefined) extraEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
-  // Autocompactar (tarjeta del proyecto): de serie, «Automático» (null: no se pone la variable y
-  // decide Claude Code); con un porcentaje, al llegar la conversación a ese % del contexto Claude
-  // Code la resume sola. Lo lee al arrancar: un cambio con la sesión abierta se aplica al
-  // reiniciarla. Si el usuario ya tiene la variable puesta, manda la suya.
-  const compact = compactTarget(o.compact);
-  const ownCompact = process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE !== undefined;
-  if (!ownCompact && compact !== null) extraEnv.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = compactEnv(compact, Number(o.ctxSize));
-
-  // Con Codex instalado, la sesión arranca con las herramientas de la app: «segunda_opinion»
-  // (que se niega si no hay sesión de ChatGPT o el asesor está apagado: así sirve aunque se
-  // inicie sesión después) y «generar_imagen» si las imágenes están activadas.
-  if (!codexState.state.checkedAt) await codexState.refresh();
-  // SuperPowers con Codex, recién encendido con el botón (nunca al abrir una pestaña): si la carpeta
-  // no tiene git, uno local con una foto de partida, para que Codex pueda revisar (git-init.js).
-  const git = powers && o.initGit === true && codexState.usable() ? await powerGit(o.cwd) : null;
-  const withMcp = Boolean(codexState.state.installed) || powers; // con SuperPowers, por la de capturas
-  const withCodex = withMcp && codexState.state.enabled; // con la herramienta de imágenes
-  tab.folder = o.cwd;
-  if (withMcp) {
-    args.push('--mcp-config', hookServer.mcpFile(o.id, CODEX_SERVER));
-  }
-
-  // Registro de depuración de Claude Code para este arranque.
-  let logFile = null;
-  if (logger.enabled) {
-    fs.mkdirSync(logsDir(), { recursive: true });
-    logFile = path.join(logsDir(), `${localStamp()}-${safeFileName(o.name)}.log`);
-    args.push('--debug-file', logFile);
-    tab.log = logFile;
-  }
-  appLog(`sesión ${tabLabel(o.id)} arranca: ${chosen.resumed ? 'retoma' : chosen.fresh ? 'conversación nueva (por el cambio de cuenta)' : 'conversación nueva'} ${chosen.sessionId} en ${o.cwd}`
-    + `${withMcp ? ` · con Codex (segunda opinión${withCodex ? ' e imágenes' : ''})` : ''}${ctx.text ? ` · con contexto (${ctx.allow.length} permisos de lectura)` : ''}`
-    + `${planOn ? ' · con lista de tareas' : ''} · autocompactar ${ownCompact ? 'con la variable del usuario' : compact === null ? 'automático (lo decide Claude Code)' : `al ${compact} %`}`
-    + `${o.model || effort ? ` · modelo ${o.model || 'predeterminado'}${effort ? `, esfuerzo ${effort}` : ''}` : ''}`
-    + `${powers ? ' · con SuperPowers' : ''}`
-    + `${plugins.length ? ` · plugins: ${plugins.map((p) => p.name).join(', ')}` : ''}`
-    + `${logFile ? ` · registro ${path.basename(logFile)}` : ''} · ${path.basename(exe)}`);
-  // Nunca con otra cuenta que la decidida: si ya no está (su carpeta se borró), no arranca.
-  if (profiles && !profiles.has(profile)) return { ok: false, error: 'La cuenta de Claude con la que iba a arrancar ya no está. Pulsa Intro para arrancar con la que está en uso.' };
-  tab.profile = profile;
-  const cmd = claudeCommand(exe, args, childEnv({ ...extraEnv, ...(profiles ? profiles.envFor(profile) : {}) }));
-  autoBackground.forget(o.id);
-  // Otra vez, ya sin esperas por delante: mientras se preparaba, otra pestaña puede haber pasado a tenerla.
-  if (ptys.holder(chosen.sessionId, o.id)) {
-    appLog(`sesión ${tabLabel(o.id)}: al final no arranca, su conversación acaba de abrirse en otra pestaña`);
-    return { ok: false, error: 'Esa conversación ya está abierta en otra pestaña.' };
-  }
-  tab.session = chosen.sessionId; // solo cuando de verdad arranca: si no, la pestaña contaría como suyos los tokens de una conversación que no ha abierto
-  // tag: de quién es el proceso, por si no sale al cerrar su pestaña (la conversación puede cambiar con /clear).
-  ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env, tag: () => ({ session: tab.session, profile }) });
-  if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
-  // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
-  // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
-  return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
-}
+// El arranque de la sesión de una pestaña vive en launch.js. startingWith: la cuenta con la que
+// está arrancando cada pestaña (mientras arranca aún no hay proceso, y su cuenta no se puede quitar).
+const { createPty, startingWith } = createLauncher({
+  DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER,
+  // Lo que se crea después de abrir la app: se lee en cada arranque.
+  get profiles() { return profiles; },
+  get contexts() { return contexts; },
+  get hookServer() { return hookServer; },
+  get models() { return models; },
+  get review() { return review; },
+  get superpowers() { return superpowers; },
+  get planTracker() { return planTracker; },
+  get optimizeHints() { return optimizeHints; },
+});
 
 // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
 // pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), left (la
@@ -431,6 +287,22 @@ async function powerGit(folder, label = 'SuperPowers') {
   const git = await ensureRepo(folder, { log: appLog, label });
   if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de ${label} en ${folder}: no se crea (${git.reason})`);
   return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, left: describeLeft(git.left), repo: isGitRepo(folder) };
+}
+
+// Claude ha cambiado un archivo: si está en una carpeta que quedó fuera de la foto del git local por
+// su nombre (dist, build…), Codex no revisará ese cambio. Se dice una vez por pestaña y carpeta, y
+// solo si a esa pestaña la revisa Codex.
+function tellLeftOut(tabId, file, cwd) {
+  const tab = tabs.get(tabId);
+  if (!tab || typeof file !== 'string' || !codexState.usable() || !(tab.superpowers || (review && review.enabled))) return;
+  outsidePhoto(path.resolve(cwd || tab.folder || '', file)).then((out) => {
+    if (!out) return;
+    const told = tab.leftTold || (tab.leftTold = new Set());
+    if (told.has(out.folder)) return;
+    told.add(out.folder);
+    appLog(`${tabLabel(tabId)}: Claude ha cambiado un archivo de «${out.folder}», que quedó fuera del git local por su nombre: Codex no lo revisará`);
+    send('git:left', tabId, { folder: out.folder });
+  }).catch(() => { /* sin saberlo, no se dice nada */ });
 }
 
 // ¿Por qué no se debe crear git en esa carpeta? (null si se puede.) Lo mismo que mirará git-init.js al
@@ -706,6 +578,7 @@ if (!app.requestSingleInstanceLock()) {
       if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file) {
         const file = event.toolInput.file;
         setImmediate(() => { optimizeHints.edited(tabId, file, event.cwd).catch(() => { /* se contará con el siguiente */ }); });
+        tellLeftOut(tabId, file, event.cwd);
       }
       // Pruebas antes de terminar: qué se cambia, qué pruebas se pasan y cómo acaban.
       if (event.event === 'PreToolUse') testcheck.toolStarting(tabId, event.toolName, event.toolUseId);
