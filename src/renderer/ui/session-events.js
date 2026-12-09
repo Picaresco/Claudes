@@ -6,10 +6,11 @@ import { api } from './dom.js';
 import { seen, afterExit } from './lifecycle.js';
 import { views, winFocused, visibleIds, isWatched, save, toast } from './state.js';
 import { applyPendingModel } from './model.js';
-import { renderStatusbar } from './render.js';
+import { renderStatusbar, renderTabs } from './render.js';
 import { setStatus } from './status.js';
 import { isSandboxMissing, sandboxFix } from './toggles.js';
 import { backgroundHook, forgetBackground, screenOf } from './background.js';
+import { cronHook } from './crons.js';
 import { offerReviewGit } from './review-git.js';
 
 // Las pestañas que esperan a Codex con el turno terminado (codex.js le dice lo que hace Codex).
@@ -124,6 +125,8 @@ export function onHook(tabId, ev) {
   // El chip «En segundo plano» y el Ctrl+B por ti (background.js). Si cambia lo que sigue en segundo
   // plano, se vuelve a contar lo que hay en marcha (el aviso al cerrar), aunque no cambie el estado.
   if (backgroundHook(tabId, ev)) renderStatusbar();
+  // Las tareas programadas y los temporizadores de la sesión: el reloj con número de su pestaña (crons.js).
+  if (cronHook(tabId, ev)) renderTabs();
   // Lo que Claude Code deja en segundo plano sin que sea trabajo (su vigilancia de artefactos): no
   // cuenta, y se anota una vez por sesión qué es.
   if (ev.backgroundQuiet && ev.backgroundQuiet.length && !view.quietNoted) {

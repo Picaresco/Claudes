@@ -188,6 +188,38 @@ h1, p { margin: 0; }
 .tab-main:focus-visible::after { content: ''; position: absolute; inset: 8px 4px 7px; border: 2px solid var(--focus); border-radius: 6px; pointer-events: none; }
 .tab-main svg { flex: none; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Tareas programadas de la sesión (ui/crons.js): un reloj con su número, detrás del nombre y del rayo.
+   Sube y baja con la pestaña, como lo de dentro. Con las pestañas muy estrechas se queda el número. */
+.tab-cron { position: relative; display: inline-flex; flex: none; align-items: center; gap: 3px; margin: 2px 0 0 -5px; padding: 0 11px 0 0; color: var(--wf-back); font: 600 12px/1 var(--sans); cursor: default; transform: translateY(5px); will-change: transform; transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1); }
+.tab.selected .tab-cron { transform: none; }
+.tab-cron svg { flex: none; }
+.tab-cron:focus-visible { outline: none; }
+.tab-cron:focus-visible::after { content: ''; position: absolute; inset: 9px 5px 8px -4px; border: 2px solid var(--focus); border-radius: 6px; pointer-events: none; }
+.tab:has(.tab-edit) .tab-cron { display: none; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab-cron { margin-left: -8px; padding-right: 8px; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab-cron svg { display: none; }
+/* Sin sitio, el rayo de SuperPowers cede: en las pestañas más estrechas se quita si hay reloj, y en
+   ningún caso lo de dentro se pinta encima de él. */
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab:has(.tab-cron:not([hidden])) .tab-bolt { display: none; }
+.tab:has(.tab-cron:not([hidden])) .tab-main { overflow-x: clip; }
+@media (prefers-reduced-motion: reduce) { .tab-cron { transition: none; } }
+/* Su tarjeta, al pasar el ratón o llegar con el tabulador: qué hace cada una, cada cuánto y cuándo le toca. */
+.cron-card { position: fixed; z-index: 60; width: 392px; max-width: calc(100vw - 16px); padding: 12px 14px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); pointer-events: none; }
+.cron-card::before { content: ''; position: absolute; top: -6px; left: var(--arrow, 24px); width: 10px; height: 10px; border-left: 1px solid var(--line2); border-top: 1px solid var(--line2); background: var(--bg2); transform: rotate(45deg); }
+.cron-title { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; font-size: 13px; font-weight: 600; }
+.cron-title svg { flex: none; width: 15px; height: 15px; color: var(--wf-back); }
+.cron-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cron-count { flex: none; color: var(--mute); font-size: 12px; font-weight: 500; }
+.cron-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; padding: 9px 0; border-top: 1px solid var(--line); }
+.cron-ico { grid-row: span 2; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: color-mix(in srgb, var(--wf-back) 16%, transparent); color: var(--wf-back); }
+.cron-once .cron-ico { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.cron-wake .cron-ico { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.cron-what { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 13px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.cron-when { grid-column: 2; color: var(--dim); font-size: 12px; }
+.cron-next { grid-row: span 2; align-self: center; text-align: right; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.cron-next small { display: block; color: var(--mute); font-size: 11px; font-weight: 500; }
+.cron-due .cron-next { color: var(--warn); }
+.cron-foot { margin: 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--mute); font-size: 11.5px; line-height: 1.4; }
 /* Al cambiarle el nombre no se encoge: hace falta sitio para escribir. Con «position», el cuadro queda
    por encima del fondo de la pestaña (.tab-shape); sin él, en la elegida lo tapaba. */
 .tab:has(.tab-edit) { flex-shrink: 0; }

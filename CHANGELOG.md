@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.51.0 — 2026-12-09
+- Las tareas programadas de Claude ya se ven. Cuando Claude deja en una sesión una tarea que se repite («comprueba el despliegue cada 5 minutos»), un recordatorio de una sola vez o un temporizador para seguir él solo más tarde, su pestaña lleva un reloj pequeño con el número, a la derecha del nombre. Sin ninguna, no sale nada.
+- Al pasar el ratón por ese reloj (o al llegar con el tabulador) sale una tarjeta con lo que hace cada tarea, cada cuánto se repite y cuándo le toca la siguiente.
+- Una sesión con tareas programadas ya no se duerme: solo saltan con la sesión abierta. Antes, tras cerrar y abrir ClaudHome, podía dormirse y dejar de avisarte.
+
 ## 0.50.5 — 2026-12-08
 - Al pedir imágenes a Codex desde dos pestañas a la vez, cada pestaña recibe la suya. Antes, si Codex no decía dónde había dejado la imagen, ClaudHome cogía la más reciente de todas, que podía ser la de la otra pestaña (y la daba por buena aunque la petición hubiera fallado). Ahora solo vale la imagen de esa petición; si no se puede saber de cuál es, se dice que no hay imagen y se vuelve a pedir.
 

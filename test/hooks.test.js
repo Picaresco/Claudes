@@ -66,7 +66,7 @@ test('un aviso de hook llega con lo que interesa y sin token no se atiende', asy
   await waitFor(() => events.length === 1);
   assert.deepEqual({ ...events[0], size: null }, {
     tabId: 't1', event: 'PostToolUse', sessionId: 's1', notificationType: null, message: null,
-    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, backgroundStart: null, backgroundList: null, backgroundQuiet: [], stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, reason: null, readCut: false,
+    toolName: 'Bash', fromAgent: false, toolInput: { command: 'npm test' }, background: true, backgroundTask: null, backgroundStart: null, backgroundList: null, backgroundQuiet: [], crons: null, stoppedTask: null, finishedTasks: [], size: null, prompt: null, request: null, wrapUp: false, plan: null, planTooBig: false, cwd: null, stopHookActive: false, source: null, reason: null, readCut: false,
     // Para «pruebas antes de terminar»: qué llamada es y, de una orden, cómo ha ido.
     toolUseId: 'tu1', relayed: false, shell: { command: 'npm test', output: 'ok\naviso', interrupted: false, partial: false },
     // Para el panel «Actividad».

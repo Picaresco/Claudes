@@ -6,6 +6,7 @@ import { api, $, el } from './dom.js';
 import { renderAll, layout } from './render.js';
 import { codexWait, promptWatch } from './session-events.js';
 import { forgetBackground, bgTasks, backgroundLost } from './background.js';
+import { forgetCrons } from './crons.js';
 import { createView, restartSession } from './sessions.js';
 import { S, views, terms, mru, setMru, renamingId, setRenamingId, byId, newId, save, toast, touchMru, folders } from './state.js';
 
@@ -168,6 +169,7 @@ function removeTab(id) {
   forgetActivity(id);
   codexWait.forget(id);
   forgetBackground(id);
+  forgetCrons(id);
   terms.delete(id);
   terms.delete(`${id}:sh`);
   api.ptyKill(id);
@@ -210,7 +212,7 @@ export async function newConversation(id = S.activeId) {
     toast(`«${view.tab.name}» tiene algo trabajando en segundo plano: podrás empezar una conversación nueva cuando termine.`, 8000);
     return;
   }
-  await restartSession(view, { prepare: () => { view.mode = 'new'; view.tab.sessionId = null; save(); } });
+  await restartSession(view, { prepare: () => { view.mode = 'new'; view.tab.sessionId = null; forgetCrons(id); save(); } });
 }
 
 export function startRename(id) {

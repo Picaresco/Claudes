@@ -22,14 +22,15 @@ import {
 import { showView, focusTerminal } from './views.js';
 import { paintOptimize } from './optimize.js';
 import { paintBackground, headChip, bgTasks } from './background.js';
+import { cronChip, paintCronChip } from './crons.js';
 
 // Los elementos de cada pestaña se conservan de un pintado a otro: así, aunque algo cambie a mitad, no
 // se corta la animación al elegir otra.
-const tabParts = new Map(); // pestaña → { node, shape (la línea de color y el fondo), main, bar, fill, look }
+const tabParts = new Map(); // pestaña → { node, shape (la línea de color y el fondo), main, cron (el reloj de sus tareas programadas), bar, fill, look }
 
 function partsOf(id) {
   if (!tabParts.has(id)) {
-    const parts = { node: el('div', 'tab'), shape: el('span', 'tab-shape'), main: el('button', 'tab-main'), bar: el('span', 'tab-usage'), fill: el('i'), look: '' };
+    const parts = { node: el('div', 'tab'), shape: el('span', 'tab-shape'), main: el('button', 'tab-main'), cron: cronChip(id), bar: el('span', 'tab-usage'), fill: el('i'), look: '' };
     parts.node.dataset.id = id;
     parts.shape.setAttribute('aria-hidden', 'true');
     parts.main.setAttribute('role', 'tab');
@@ -43,8 +44,8 @@ function paintTab(tab, shown) {
   const view = views.get(tab.id);
   const st = statusOf(view);
   const parts = partsOf(tab.id);
-  const { node, shape, main, bar, fill } = parts;
-  if (main.parentNode !== node) node.replaceChildren(shape, main, bar); // nueva, o recién renombrada
+  const { node, shape, main, cron, bar, fill } = parts;
+  if (main.parentNode !== node) node.replaceChildren(shape, main, cron, bar); // nueva, o recién renombrada
   const hex = colorHex(tab.color);
   if (hex) node.style.setProperty('--c', hex);
   else node.style.removeProperty('--c');
@@ -52,8 +53,10 @@ function paintTab(tab, shown) {
   node.classList.toggle('attn', Boolean(st.tone));
 
   main.setAttribute('aria-selected', String(tab.id === S.activeId));
+  // El reloj con el número de tareas programadas de la sesión (ui/crons.js); sin ninguna, no sale.
+  const crons = paintCronChip(cron, tab.id);
   const usage = view && view.usage && view.usage.pct !== null ? view.usage : null;
-  main.setAttribute('aria-label', `${tab.name}, ${st.label.toLowerCase()}${tab.superpowers ? ', con SuperPowers' : ''}${usage ? `, conversación al ${usage.pct} %` : ''}`);
+  main.setAttribute('aria-label', `${tab.name}, ${st.label.toLowerCase()}${tab.superpowers ? ', con SuperPowers' : ''}${usage ? `, conversación al ${usage.pct} %` : ''}${crons ? `, ${crons.split(':')[0]}` : ''}`);
   const spent = limitsSnap.conversations[tab.id];
   main.title = `${tab.name} · ${st.label}\n${tab.cwd}${usage ? `\n${usageText(usage)}` : ''}${spent ? `\nTokens usados en esta conversación: ${nf.format(spent.total)} (${tokensBreakdown(spent)}).` : ''}\nBotón derecho: sus opciones (cerrar, cambiar nombre, color…)`;
   // Lo de dentro, solo si es otro: así tampoco se cortan el giro ni el parpadeo del icono.

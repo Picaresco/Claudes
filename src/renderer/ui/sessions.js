@@ -6,9 +6,10 @@ import { buildContextPanel, syncContextPanel, wireDropChoice } from './context.j
 import { api, el } from './dom.js';
 import { restart, afterStart, keyAfterExit } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
-import { renderToolbar } from './render.js';
+import { renderToolbar, renderTabs } from './render.js';
 import { codexWait, promptWatch } from './session-events.js';
 import { autoBackground, forgetBackground } from './background.js';
+import { forgetCrons } from './crons.js';
 import { S, views, terms, info, clamp, visibleIds, save, startDrag, toast } from './state.js';
 import { setStatus } from './status.js';
 import { makeTerminal, wireKeys, wireHost } from './terminals.js';
@@ -193,6 +194,9 @@ export async function startClaude(view) {
   if (initGit) gitWanted.delete(tab.id);
   if (res.git) gitNotice(tab, res.git);
   const next = afterStart(tab.sessionId, res, mode);
+  // Otra conversación (una nueva, o la que empieza con otra cuenta): las tareas programadas eran de la
+  // anterior. Al retomar la misma se conservan: Claude Code las recupera (ui/cron-jobs.js).
+  if (tab.sessionId && next.sessionId !== tab.sessionId && forgetCrons(tab.id)) renderTabs();
   tab.sessionId = next.sessionId;
   view.mode = next.mode;
   save();

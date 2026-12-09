@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { WRAPUP_START, OPINION_TIMEOUT } = require('./review');
 const { finishedTasks } = require('./turns');
 const { redact } = require('./redact');
+const { cronChange, cronsInTail } = require('./cron-events');
 
 // SessionStart no admite hooks HTTP, así que el identificador de la conversación se toma de los
 // demás eventos, que también lo llevan (para el contexto del proyecto, ver settingsFile).
@@ -32,6 +33,7 @@ const EVENTS = [
 // (claude-version.js): un evento desconocido bloquea el arranque. Ver `interruptHook`.
 
 const HEAD_LIMIT = 64 * 1024; // de cada aviso solo interesa el principio
+const STOP_TAIL = 64 * 1024; // y de una parada grande, también el final: ahí van sus tareas programadas (cron-events.js)
 const PLAN_HEAD_LIMIT = 1024 * 1024; // salvo del plan que presenta Claude (PlanReview), que se lee entero
 const PLAN_MAX = 60000; // caracteres de un plan que se le pasan a Codex; uno mayor no se critica
 const RESPOND_LIMIT = 2000; // ms que se espera como mucho a quien decide la respuesta (el hook caduca a los 5 s)
@@ -498,8 +500,15 @@ class HookServer {
     // hasta SHELL_BODY_LIMIT.
     const shellEvent = eventName === 'PostToolUse' || eventName === 'PostToolUseFailure';
     let keepAll = null; // null: aún no se sabe de qué herramienta es
+    const last = []; // de una parada, los últimos trozos
+    let lastSize = 0;
     req.on('data', (chunk) => {
       total += chunk.length;
+      if (eventName === 'Stop') {
+        last.push(chunk);
+        lastSize += chunk.length;
+        while (last.length > 1 && lastSize - last[0].length >= STOP_TAIL) lastSize -= last.shift().length;
+      }
       if (kept < headLimit || (keepAll && kept < SHELL_BODY_LIMIT)) {
         chunks.push(chunk);
         kept += chunk.length;
@@ -542,6 +551,12 @@ class HookServer {
         if (payload.tool_input === undefined && typeof editPath === 'string' && EDIT_TOOL_NAMES.includes(payload.tool_name)) {
           payload.tool_input = { file_path: editPath };
         }
+        // Las tareas programadas de la sesión van al final de una parada: si la respuesta es larga, se
+        // buscan en la cola. Si no están enteras, no se sabe (y la cuenta de la pestaña no se toca).
+        if (eventName === 'Stop') {
+          const crons = cronsInTail(Buffer.concat(last).toString('utf8'), jsonField);
+          if (crons) payload.session_crons = crons;
+        }
       }
       // Un cuerpo que no es un objeto (null, una lista…) se trata como vacío.
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) payload = {};
@@ -559,6 +574,8 @@ class HookServer {
         backgroundStart: backgroundStart(eventName, payload),
         backgroundList: backgroundList(eventName, payload),
         backgroundQuiet: quietTasks(eventName, payload), // lo que no cuenta como trabajo (la vigilancia de artefactos)
+        // Tareas programadas y temporizadores: lo que cambia con este aviso (cron-events.js).
+        crons: cronChange(eventName, payload),
         finishedTasks: eventName === 'UserPromptSubmit' ? finishedTasks({ request: payload.prompt }) : [],
         stoppedTask: eventName === 'PostToolUse' && payload.tool_name === 'TaskStop' && payload.tool_input ? String(payload.tool_input.task_id) : null,
         // Para emparejar el antes y el después de una misma llamada.

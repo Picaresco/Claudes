@@ -34,7 +34,7 @@ export function wireTabs() {
     if (!node) return;
     // Con el ratón, la pestaña se activa al soltar el botón (ver más abajo);
     // aquí solo llega la activación por teclado (Intro o Espacio).
-    if (e.detail === 0 && e.target.closest('.tab-main')) activate(node.dataset.id);
+    if (e.detail === 0 && e.target.closest('.tab-main, .tab-cron')) activate(node.dataset.id);
   });
   strip.addEventListener('dblclick', (e) => {
     const node = tabOf(e);

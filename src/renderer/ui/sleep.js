@@ -9,6 +9,7 @@
 import { api } from './dom.js';
 import { restartSession } from './sessions.js';
 import { views, visibleIds } from './state.js';
+import { cronJobs } from './crons.js';
 
 export let sleepAfterMs = 45 * 60 * 1000;
 export const setSleepAfterMs = (value) => { sleepAfterMs = value; };
@@ -19,6 +20,9 @@ export function sleepIdleSessions() {
   for (const view of views.values()) {
     if (shown.includes(view.tab.id)) { view.lastActive = now; continue; }
     if (!view.started || view.closing || view.keepAwake || view.status !== 'idle') continue;
+    // Con tareas programadas no se duerme: solo saltan con la sesión abierta (también las que Claude
+    // Code recupera al retomar la conversación, que no pasan por keepAwake).
+    if (cronJobs.count(view.tab.id) > 0) continue;
     if (now - (view.lastActive || now) >= sleepAfterMs) putToSleep(view);
   }
 }
