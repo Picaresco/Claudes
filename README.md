@@ -1,8 +1,131 @@
+<div align="center">
+
+<img src="docs/promo/avance.webp" width="880" alt="ClaudHome en 15 segundos: pestañas con estado, plan paso a paso, mapa Workflow, SuperPowers y varias cuentas de Claude">
+
 # ClaudHome
 
-![ClaudHome: tus sesiones de Claude Code, en casa](docs/cabecera.jpg)
+### Todas tus sesiones de Claude Code, en casa
 
-Sesiones de Claude Code en pestañas: cada pestaña es un `claude` trabajando en su carpeta, con el nombre que tú le pongas.
+Cada proyecto en su pestaña, con su nombre y su color.<br>
+De un vistazo ves cuál trabaja, cuál ha terminado y cuál te necesita.
+
+<a href="https://github.com/Picaresco/Claudes/releases/latest/download/ClaudHome-win32-x64.zip"><img src="https://img.shields.io/badge/Descargar_para_Windows-gratis-d97757?style=for-the-badge" alt="Descargar ClaudHome para Windows, gratis" height="44"></a>
+
+[![Última versión](https://img.shields.io/github/v/release/Picaresco/Claudes?label=versi%C3%B3n&color=d97757)](https://github.com/Picaresco/Claudes/releases/latest)
+![Windows 10 y 11](https://img.shields.io/badge/Windows-10_y_11-0078d4)
+![Sin instalador](https://img.shields.io/badge/sin_instalador-descomprimir_y_abrir-2ea44f)
+[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-8b949e)](LICENSE)
+
+[Vídeo](#míralo-en-90-segundos) · [Qué hace](#qué-hace-de-un-vistazo) · [Instalarlo en tres pasos](#instalarlo-en-tres-pasos) · [Qué sale de tu equipo](#qué-sale-de-tu-equipo) · [Manual completo](#manual-completo)
+
+</div>
+
+Si ya usas Claude Code, ClaudHome es la ventana que le faltaba: abres varios proyectos a la vez, sigues lo que hace Claude sin leer toda la terminal y tienes a mano el plan, los documentos del proyecto y lo que llevas gastado. Es gratis, de código abierto y se actualiza con un botón.
+
+## Míralo en 90 segundos
+
+Con voz y música. Pulsa el botón de reproducir y sube el volumen.
+
+https://github.com/user-attachments/assets/9aecd8c9-3e66-4f66-a480-924b560c1bfd
+
+<sub>Música del vídeo: «EDM Detection Mode», de Kevin MacLeod (incompetech.com), con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
+
+## Qué hace, de un vistazo
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/promo/pestanas.jpg" alt="Fila de pestañas: una trabajando, otra que te necesita y otra que ha terminado">
+<br><b>Pestañas con nombre, color y estado</b>
+<br>Un punto en cada pestaña dice si Claude trabaja, ha terminado o te necesita. Si no la estás mirando, te avisa Windows.
+</td>
+<td width="50%" valign="top">
+<img src="docs/promo/dividir.jpg" alt="Ventana de ClaudHome dividida en dos: la sesión de «Tienda online» a la izquierda y la de «App de recetas» a la derecha">
+<br><b>Vista dividida y terminal extra</b>
+<br>Dos sesiones a la vez, una al lado de la otra, y una consola (PowerShell, cmd o Git Bash) en la misma carpeta.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/promo/actividad.jpg" alt="Panel Actividad con el plan: tres pasos terminados, uno en curso y uno pendiente">
+<br><b>Actividad y plan, paso a paso</b>
+<br>Un panel te cuenta con palabras sencillas lo que va haciendo Claude, y su plan avanza a la vista.
+</td>
+<td valign="top">
+<img src="docs/promo/plan.jpg" alt="Ficha del plan con el tiempo, los archivos y las pruebas de cada punto">
+<br><b>El plan, en detalle</b>
+<br>Cada punto con su tiempo, los archivos que ha cambiado y cómo han ido las pruebas.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/promo/contexto.jpg" alt="Panel Contexto con un PDF y una hoja de cálculo añadidos al proyecto">
+<br><b>Contexto del proyecto</b>
+<br>Suelta PDF, Word, Excel, imágenes, carpetas o enlaces. Claude los tiene presentes en todas las sesiones de esa carpeta.
+</td>
+<td valign="top">
+<img src="docs/promo/workflow.jpg" alt="Mapa Workflow de una tienda online: cliente, web, servidor y base de datos unidos por flechas">
+<br><b>Workflow: el mapa de tu proyecto</b>
+<br>Un dibujo de cómo funciona tu proyecto por dentro, que recorres con zoom.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/promo/codex.jpg" alt="Claude pide una segunda opinión a Codex y el panel Actividad lo cuenta">
+<br><b>Codex, tu segundo revisor</b>
+<br>Opcional: Claude le pide una segunda opinión, le deja revisar sus cambios y crear imágenes, con tu cuenta de ChatGPT.
+</td>
+<td valign="top">
+<img src="docs/promo/superpowers.jpg" alt="SuperPowers revisa una página con capturas de pantalla a tres anchos">
+<br><b>SuperPowers</b>
+<br>Claude trabaja más a fondo: pruebas primero, revisión con capturas y una pasada final antes de dar nada por terminado.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/promo/barra.jpg" alt="Barra inferior con la CPU, la memoria, el modelo y lo gastado del plan de Claude">
+<br><b>Todo bajo control</b>
+<br>La barra inferior reúne las sesiones, la CPU y la memoria, el modelo y lo que llevas gastado de Claude y de Codex.
+</td>
+<td valign="top">
+<img src="docs/promo/cuentas.jpg" alt="Lista de cuentas de Claude con su plan y lo gastado de cada una">
+<br><b>Varias cuentas de Claude</b>
+<br>Cada cuenta con su plan y su gasto. Cambias de una a otra con un clic.
+</td>
+</tr>
+</table>
+
+<div align="center">
+<img src="docs/promo/mas.jpg" width="820" alt="Y mucho más: dictado por voz, vista previa, mejoras automáticas, avisos de claves y actualizaciones">
+</div>
+
+Y además: dictado por voz, vista previa de imágenes y PDF al pasar el ratón, sesiones que se duermen para liberar memoria, cierre ordenado que guarda por dónde iba Claude, avisos si una contraseña acaba en el código y actualizaciones con un botón. Todo está explicado en [Qué hace](#qué-hace).
+
+Las imágenes son de proyectos y cuentas de demostración.
+
+## Instalarlo en tres pasos
+
+| 1 · Descarga | 2 · Descomprime | 3 · Abre |
+| --- | --- | --- |
+| Baja [`ClaudHome-win32-x64.zip`](https://github.com/Picaresco/Claudes/releases/latest/download/ClaudHome-win32-x64.zip) (unos 150 MB). | Sácalo a una carpeta tuya, por ejemplo `%LOCALAPPDATA%\Programs`. | Abre `Claudes-win32-x64\Claudes.exe`. Desde ahí se actualiza con el botón «Actualizar». |
+
+Solo necesitas Windows 10 u 11 y [Claude Code](https://code.claude.com/docs) instalado y con tu sesión iniciada. No hay instalador ni hace falta instalar nada más.
+
+La primera vez, Windows puede decir «Windows protegió su PC», porque el programa no va firmado (la firma es de pago). Si lo has descargado de esta página, pulsa «Más información» y «Ejecutar de todas formas». Los detalles, y cómo desinstalarlo, están en [Instalación](#instalación).
+
+## Qué sale de tu equipo
+
+- ClaudHome **no tiene servidor ni recoge estadísticas**.
+- Tus conversaciones van a Anthropic a través de Claude Code, igual que sin ClaudHome.
+- Algunas funciones (Actividad, Contexto, Workflow, Optimiza, Codex…) consultan por su cuenta a un modelo de Anthropic o, si tienes Codex, de OpenAI. La tabla [Qué se envía y a quién](#qué-se-envía-y-a-quién) dice qué envía cada una, a quién y cuándo.
+- Al entrar con tus cuentas de Claude, ClaudHome nunca ve ni guarda tus claves.
+- El código está aquí, a la vista, con licencia MIT.
+
+---
+
+## Manual completo
+
+A partir de aquí está todo explicado con detalle: [Requisitos](#requisitos) · [Instalación](#instalación) · [Qué se envía y a quién](#qué-se-envía-y-a-quién) · [Qué hace](#qué-hace) · [Atajos](#atajos) · [Cómo funciona por dentro](#cómo-funciona-por-dentro) · [Desarrollo](#desarrollo) · [Publicar una versión](#publicar-una-versión) · [Licencia](#licencia)
 
 Proyecto personal para Windows. No está afiliado a Anthropic ni a OpenAI.
 
