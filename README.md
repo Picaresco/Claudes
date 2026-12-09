@@ -28,6 +28,8 @@ Con voz y música. Pulsa el botón de reproducir y sube el volumen.
 
 https://github.com/user-attachments/assets/9aecd8c9-3e66-4f66-a480-924b560c1bfd
 
+También está en YouTube, con más calidad (1080p) y subtítulos: **[ver ClaudHome en YouTube](https://youtu.be/aNORSsXR19A)**.
+
 <sub>Música del vídeo: «EDM Detection Mode», de Kevin MacLeod (incompetech.com), con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
 ## Qué hace, de un vistazo
