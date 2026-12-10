@@ -2,7 +2,8 @@
 // Los pasos que Claude apunta en su lista de tareas (src/main/plan.js), con su estado:
 // Terminado, Trabajando o Pendiente. Ocupa el cuarto de abajo de la columna; el paso en curso
 // siempre a la vista. Con todo terminado se pliega a su cabecera (pulsándola se despliega).
-// «Ver detalle» abre la ficha con todo lo de cada punto (plan-sheet.js).
+// Cada encargo tiene su plan, numerado desde 1; lo que quedó sin terminar en los anteriores sale
+// al pie, en «Pendiente de antes». «Ver detalle» abre la ficha con todo lo de cada punto (plan-sheet.js).
 import { api, $, el } from './dom.js';
 import { openPlanSheet, closePlanSheet, planSheetTab, wirePlanSheet } from './plan-sheet.js';
 
@@ -28,6 +29,23 @@ function step(s, n) {
   text.title = s.text;
   li.append(el('span', 'plan-n', String(n + 1)), dot, text, el('span', 'plan-st', LABEL[s.status] || LABEL.todo));
   return li;
+}
+
+// Lo que quedó sin terminar en planes anteriores (plan.parked): al pie, sin número y fuera de la
+// cuenta. Con el plan plegado solo se ve su título (styles.css, .has-old).
+function parkedRows(list) {
+  if (!list.length) return [];
+  const head = el('li', 'plan-old-head', `Pendiente de antes · ${list.length}`);
+  head.title = 'Pasos que quedaron sin terminar en planes anteriores. No cuentan en este plan; si Claude los retoma, vuelven a él.';
+  return [head, ...list.map((s) => {
+    const li = el('li', 'plan-step plan-old');
+    li.dataset.s = 'todo';
+    const text = el('span', 'plan-text', s.text);
+    text.title = s.text;
+    // El que Claude dejó «en curso» se quedó a medias; los demás, sin empezar.
+    li.append(el('span', 'plan-n'), el('span', 'plan-dot'), text, ...(s.status === 'work' ? [el('span', 'plan-st', 'A medias')] : []));
+    return li;
+  })];
 }
 
 // Pinta el plan de la pestaña (o lo esconde si no tiene).
@@ -58,9 +76,12 @@ export function renderPlan(tabId) {
   $('#plan-count').title = `${plan.done} de ${plan.total} terminados`;
   $('#plan-fill').style.width = `${Math.round((plan.done / plan.total) * 100)}%`;
   const list = $('#plan-list');
-  list.replaceChildren(...plan.steps.map(step));
+  const parked = Array.isArray(plan.parked) ? plan.parked : [];
+  box.classList.toggle('has-old', parked.length > 0);
+  list.replaceChildren(...plan.steps.map(step), ...parkedRows(parked));
   // El paso en curso, a la vista (sin mover nada más que la lista del plan).
-  const work = list.querySelector('[data-s="work"]') || (changedTab ? null : list.querySelector('[data-s="todo"]'));
+  const row = (status) => list.querySelector(`.plan-step:not(.plan-old)[data-s="${status}"]`);
+  const work = row('work') || (changedTab ? null : row('todo'));
   if (work && !fold) {
     const top = work.offsetTop - list.offsetTop;
     if (top < list.scrollTop || top + work.offsetHeight > list.scrollTop + list.clientHeight) {

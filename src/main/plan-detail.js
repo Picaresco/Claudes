@@ -221,6 +221,19 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
       if (status === 'done') freeze(st, step);
     }
   }
+  // Un punto sin terminar que se queda atrás al empezar otro plan (plan.js, «Pendiente de antes»):
+  // conserva lo suyo, pero su reloj se para aunque Claude lo dejara «en curso». ms: lo que llevaba
+  // trabajado cuando llegó el encargo nuevo (worked); lo de después no es suyo.
+  const worked = ({ detail: d }) => (d.from === null ? d.ms : (d.ms || 0) + Math.max(0, clock() - d.from));
+  function park(step, ms) {
+    settle(step.detail);
+    if (ms !== undefined) step.detail.ms = ms;
+  }
+  // Y si Claude lo retoma, sigue contando desde lo que llevaba.
+  function unpark(st, step, status) {
+    setStatus(st, step, status);
+    if (step.status === 'work' && st.active) start(step.detail); // ya estaba «en curso»: setStatus no lo toca
+  }
   // Al terminar un punto: lo que había cambiado desde sus pruebas se queda como suyo; lo de
   // después ya es de otros puntos.
   function freeze(st, step) {
@@ -234,7 +247,8 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
   // ── De qué punto es cada cosa ──
   function current(st) {
     const status = new Map(st.steps.map((step) => [step, step.status]));
-    for (const intent of st.intents.values()) if (status.has(intent.step)) status.set(intent.step, intent.status);
+    // También el aparcado que Claude ha pedido retomar: lo que lance a la vez ya es suyo.
+    for (const intent of st.intents.values()) if (status.has(intent.step) || st.parked.includes(intent.step)) status.set(intent.step, intent.status);
     const working = [...status].filter(([, s]) => s === 'work');
     return working.length === 1 ? working[0][0] : null;
   }
@@ -262,7 +276,7 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
     const id = ev.toolUseId;
     const input = narr.input || {};
     if (ev.toolName === 'TaskUpdate') {
-      const step = narr.agentId ? null : st.steps.find((s) => s.id === input.id);
+      const step = narr.agentId ? null : st.steps.find((s) => s.id === input.id) || st.parked.find((s) => s.id === input.id);
       const status = input.status === 'deleted' ? 'todo' : STATUS[input.status];
       if (id && step && status) remember(st.intents, id, { step, status }, MAX_CALLS);
       return null;
@@ -358,7 +372,7 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
   function looked(w, items, edits, lost, states) {
     // Un punto de una pestaña que mira otra carpeta (una que contiene esta, o al revés) lo cuenta
     // su propia vigilancia: aquí, solo los de las pestañas de esta.
-    const mine = (step) => states.some((st) => st.steps.includes(step));
+    const mine = (step) => states.some((st) => st.steps.includes(step) || st.parked.includes(step));
     for (const item of items) {
       if (item.owner && !mine(item.owner)) continue;
       if (!item.owner) {
@@ -517,7 +531,7 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
     };
   }
 
-  return { newState, newStep, begun, describe, retitle, removedStep, setStatus, event, ready, captured, looked, stopped, view, planView };
+  return { newState, newStep, begun, describe, retitle, removedStep, setStatus, worked, park, unpark, event, ready, captured, looked, stopped, view, planView };
 }
 
 module.exports = { createPlanDetail, parseDescription, testSeen, STATUS };

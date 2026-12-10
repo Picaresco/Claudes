@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.2 — 2026-12-11
+- El plan de la derecha ya no crece sin parar cuando un paso se queda sin hacer. Antes, si Claude dejaba un paso pendiente (por ejemplo, «para la versión siguiente»), todos los planes de después se sumaban al mismo: la numeración seguía subiendo y, al llegar a 60, los pasos nuevos ya ni aparecían. Ahora cada encargo tiene su propio plan, numerado desde 1. En una pestaña que ya tuviera el plan alargado, se arregla con el siguiente encargo.
+- Lo que quedó sin terminar no se pierde: sale al pie del plan, en «Pendiente de antes», sin número y sin contar en «x de y» (con «A medias» si Claude lo dejó empezado). Si Claude lo retoma, vuelve al plan. «Ver detalle» también lo dice.
+- Al cerrar y volver a abrir ClaudHome, el plan sale como estaba: ya no vuelven los pasos terminados de encargos anteriores.
+
 ## 0.52.1 — 2026-12-10
 - Una conversación ya no se queda atascada «en segundo plano». Si en una sesión pulsabas la flecha izquierda con el cuadro de escribir vacío (o escribías `/background`), Claude Code se llevaba la conversación a su servicio de segundo plano. Después, al cambiar de cuenta, al dormirse la pestaña o al volver a abrir ClaudHome, no se podía retomar: salía en inglés «That session is running in the background» y volver a intentarlo fallaba siempre. Ahora las sesiones de ClaudHome arrancan con ese traspaso apagado, así que ya no puede pasar. Lo demás sigue igual: los agentes, las tareas programadas y las órdenes en segundo plano.
 - Si una conversación ya estaba allí (de antes de actualizar, o por usar `claude --bg` fuera de ClaudHome), la pestaña te lo explica en vez de dar un error: con Intro la cierra allí y la trae a la pestaña con todo su historial, y con N empieza una nueva y deja aquella como está. Si en ese momento estaba trabajando, te avisa de que traerla interrumpe lo que esté haciendo.

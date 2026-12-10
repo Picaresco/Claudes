@@ -95,6 +95,9 @@ export function planNotes(plan) {
   const notes = [];
   const loose = plan.loose || { names: [], total: 0 };
   if (loose.total) notes.push(`Sin punto claro: ${namesText(loose.names, loose.total - loose.names.length)}.`);
+  // Lo que quedó sin terminar en planes anteriores: no es de este plan, pero sigue ahí.
+  const parked = plan.parked || { names: [], total: 0 };
+  if (parked.total) notes.push(`Pendiente de antes: ${namesText(parked.names.map((name) => `«${name}»`), parked.total - parked.names.length)}.`);
   const watch = plan.watch || {};
   if (watch.state === 'off' && WATCH[watch.why]) notes.push(`Solo se ven los cambios de las herramientas de edición: ${WATCH[watch.why]}.`);
   else if (watch.partial) notes.push('Hay carpetas dentro (enlaces u otros repositorios) que no se miran.');

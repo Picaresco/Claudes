@@ -917,3 +917,52 @@ test('lo que se cambia a mano entre dos ediciones de Claude tampoco es del punto
   await s.seen();
   assert.deepEqual([names(s.step('1')).sort(), s.plans.detail('t1').loose.names], [['a.js', 'c.js'], ['b.js']]);
 });
+
+// «Pendiente de antes» (plan.js): lo que queda sin terminar cuando otro encargo empieza un plan nuevo.
+test('un punto a medias que se queda atrás deja de contar tiempo y no recibe lo del encargo nuevo', () => {
+  const s = setup();
+  s.ev('UserPromptSubmit', { prompt: 'uno' }, { request: 'El primero' });
+  s.add('1', 'A medias');
+  s.add('2', 'Sin empezar');
+  s.set('1', 'in_progress');
+  s.tick(5);
+  s.ev('Stop');
+  s.ev('UserPromptSubmit', { prompt: 'dos' }, { request: 'El segundo' });
+  s.tick(30); // lo que tarda en apuntar el plan nuevo no es del punto que dejó «en curso»
+  s.add('3', 'Nuevo');
+  s.tick(4);
+  s.edit('nuevo.js');
+  const d = s.plans.detail('t1');
+  assert.deepEqual([d.steps.map((x) => x.text), d.request, d.steps[0].added], [['Nuevo'], 'El segundo', false]);
+  assert.deepEqual(d.parked, { names: ['Sin empezar', 'A medias'], total: 2 });
+  assert.deepEqual([d.loose.names, d.removed.total], [['nuevo.js'], 0]); // nadie en curso: sin punto claro; aparcar no es quitar
+  // Claude lo retoma: vuelve al plan con lo que llevaba (5 s) y sigue contando; lo que cambie ya es suyo.
+  s.set('1', 'in_progress');
+  s.tick(2);
+  s.edit('viejo.js');
+  assert.deepEqual([s.step('1').ms, names(s.step('1')), s.plans.detail('t1').parked.total], [7000, ['viejo.js'], 1]);
+  s.set('1', 'completed');
+  s.tick(9);
+  assert.deepEqual([s.step('1').ms, s.step('1').status], [7000, 'done']);
+});
+
+test('lo que cambia en segundo plano el punto que se quedó atrás no acaba en el plan nuevo', async () => {
+  const d = fakeDisk({ 'a.js': 'a\n' });
+  const s = setup({ look: d.look });
+  s.ev('UserPromptSubmit', { prompt: 'uno' });
+  s.add('1', 'Lento');
+  s.set('1', 'in_progress');
+  await s.seen();
+  await s.run('node genera.js', () => {}, { response: { backgroundTaskId: 'bg1' } }); // se queda trabajando
+  s.ev('Stop', { background_tasks: [{ id: 'bg1', command: 'node genera.js', status: 'running' }] });
+  await s.seen();
+  s.ev('UserPromptSubmit', { prompt: 'dos' });
+  s.add('2', 'Nuevo'); // otro plan: «Lento» queda aparte
+  await s.seen();
+  d.disk.set('generado.js', 'x\n'); // lo escribe la orden que seguía en marcha
+  s.tick(60);
+  await s.seen();
+  assert.deepEqual([s.plans.detail('t1').steps.map((x) => x.text), s.plans.detail('t1').loose.total], [['Nuevo'], 0]);
+  s.set('1', 'completed'); // al volver al plan, lo trae consigo
+  assert.deepEqual(names(s.step('1')), ['generado.js']);
+});

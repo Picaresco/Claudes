@@ -136,8 +136,9 @@ function createLauncher(deps) {
     // El plan ya está en el panel: la lista de tareas no se despliega en la conversación.
     const planPlugin = planOn ? style.planPlugin() : null;
     if (planPlugin) plugins.push(planPlugin);
-    // Y al retomarla (p. ej. al volver a abrir la app), el panel recupera el plan que tenga guardado.
-    if (chosen.resumed && planTracker) planTracker.restore(o.id, chosen.sessionId, await savedTasks(chosen.sessionId));
+    // Y al retomarla (p. ej. al volver a abrir la app), el panel recupera el plan que tenga guardado:
+    // las últimas tareas y las que el plan tuviera apuntadas, aunque sean anteriores.
+    if (chosen.resumed && planTracker) planTracker.restore(o.id, chosen.sessionId, await savedTasks(chosen.sessionId, process.env, planTracker.known(chosen.sessionId)));
     for (const plugin of plugins) args.push('--plugin-dir', plugin.dir);
     style.started(o.id, plugins);
     // handoffEnv: sin el traspaso al servicio de segundo plano de Claude Code (← y /background): aquí la

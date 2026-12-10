@@ -836,6 +836,13 @@ body.dragging #workspace * { pointer-events: none; }
 .act-plan.folded .plan-bar { margin-bottom: 8px; }
 .plan-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0; padding: 0 10px 8px; list-style: none; scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
 .act-plan.folded .plan-list { display: none; }
+/* Lo que quedó sin terminar en planes anteriores (ui/plan.js): al pie, sin número y fuera de la cuenta. Con el plan plegado solo se ve su título. */
+.plan-old-head { margin: 8px 4px 2px; padding-top: 7px; border-top: 1px dashed var(--line2); font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em; color: var(--mute); cursor: default; }
+.plan-list .plan-step.plan-old .plan-text { color: var(--mute); }
+.plan-list .plan-step.plan-old .plan-st { padding: 0 6px; border: 1px solid var(--line2); color: var(--warn); }
+.act-plan.folded.has-old .plan-list { display: block; flex: none; overflow: hidden; padding-bottom: 7px; }
+.act-plan.folded.has-old .plan-list > :not(.plan-old-head) { display: none; }
+.act-plan.folded.has-old .plan-old-head { margin-top: 0; padding-top: 0; border-top: 0; }
 .plan-step { display: grid; grid-template-columns: 18px 16px 1fr auto; align-items: center; column-gap: 7px; padding: 3px 4px; border-radius: 6px; font-size: 12px; line-height: 1.35; color: var(--txt); }
 .plan-n { font-size: 11px; color: var(--mute); text-align: right; font-variant-numeric: tabular-nums; }
 .plan-dot { display: grid; place-items: center; width: 14px; height: 14px; color: var(--ok); }

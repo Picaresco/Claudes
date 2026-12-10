@@ -432,7 +432,7 @@ function drawMeter() {
 function paint(next) {
   data = next;
   if (indexOf(current) < 0) current = (data.steps.find((s) => s.status === 'work') || data.steps.find((s) => s.status !== 'done') || data.steps[0]).id;
-  const now = JSON.stringify([data.request, data.removed, data.loose, data.watch, data.steps.map((step) => ({ ...step, ms: step.ms === null }))]);
+  const now = JSON.stringify([data.request, data.removed, data.loose, data.parked, data.watch, data.steps.map((step) => ({ ...step, ms: step.ms === null }))]);
   if (now !== drawn) {
     drawn = now;
     const focused = document.activeElement;

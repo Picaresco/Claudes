@@ -45,7 +45,7 @@ const { createOptimizeHints } = require('./optimize-hint');
 const { createChecker } = require('./optimize-check');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
-const { createPlanTracker } = require('./plan');
+const { createPlanTracker, planMemory } = require('./plan');
 const { isAgentReport } = require('./turns');
 const { createAutoBackground } = require('./auto-background');
 const { createSuperpowers } = require('./superpowers');
@@ -556,7 +556,7 @@ if (!app.requestSingleInstanceLock()) {
       workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'),
       enabled: store.get('activityEnabled', true) !== false,
     });
-    planTracker = createPlanTracker({ send, folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null, log: appLog });
+    planTracker = createPlanTracker({ send, folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null, log: appLog, memory: planMemory(store) });
     // El usuario ha parado a Claude (Esc o un permiso rechazado): con Claude Code 2.1.335 o posterior
     // llega el hook Interrupt; con las anteriores, lo descubre interrupted.js. Se le dice a todo.
     // `by`: quién lo ha parado según el hook (user, otra sesión o el sistema); sin hook, el usuario.
@@ -590,7 +590,10 @@ if (!app.requestSingleInstanceLock()) {
       if (known) trackSession(known, event);
       contexts.noticed(tabId, event); // si Claude sigue trabajando, ya sabe lo que se le contó del contexto
       const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
-      if (newTurn) turnsOpen.add(tabId);
+      if (newTurn) {
+        event.midTurn = turnsOpen.has(tabId); // llega con Claude aún trabajando: no es otro encargo (plan.js)
+        turnsOpen.add(tabId);
+      }
       if (event.event === 'StopFailure') turnsOpen.delete(tabId); // el Stop, al contestarlo (puede retenerse)
       if (newTurn) {
         review.turnStarted(tabId, event.prompt, event.request);
