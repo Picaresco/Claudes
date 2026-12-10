@@ -472,6 +472,7 @@ function createCapture({ electron, dir, log = () => {} }) {
         ],
         files: shots.map((s) => s.file),
         images: shots.length,
+        widths: shots.map((s) => s.width),
         cdn: [...cdn],
       };
     };

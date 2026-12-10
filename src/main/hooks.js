@@ -37,6 +37,7 @@ const STOP_TAIL = 64 * 1024; // y de una parada grande, también el final: ahí 
 const PLAN_HEAD_LIMIT = 1024 * 1024; // salvo del plan que presenta Claude (PlanReview), que se lee entero
 const PLAN_MAX = 60000; // caracteres de un plan que se le pasan a Codex; uno mayor no se critica
 const RESPOND_LIMIT = 2000; // ms que se espera como mucho a quien decide la respuesta (el hook caduca a los 5 s)
+const PREPARE_LIMIT = 1500; // ms que se espera como mucho, antes de avisar a la app, a lo que esta necesite tener al día
 // El hook Stop puede esperar a la revisión de Codex (review.js): Claude Code espera hasta
 // STOP_TIMEOUT y la app, un poco menos, para contestar siempre antes de que caduque.
 // Lo mismo vale para la crítica del plan (PlanReview: un PreToolUse solo de ExitPlanMode).
@@ -382,6 +383,10 @@ class HookServer {
     this.blockPrompts = false;
     this.mcp = null; // función (tabId, cuerpo) → { status, json }; la pone quien ofrezca herramientas
     this.respond = null; // función (tabId, evento) → objeto con el que contestar al hook, o null
+    // función (tabId, nombre, evento) → promesa con lo que hay que tener al día antes de avisar a la
+    // app (p. ej. lo que cambió en la carpeta la última orden), o nada si no hay que esperar
+    this.prepare = null;
+    this.prepareLimit = PREPARE_LIMIT;
     this.onStatus = null; // función (tabId, datos, arranque) con lo que Claude Code pasa a su línea de estado
     this.launchOf = null; // función (tabId) → número del arranque en curso de esa pestaña (o nada)
     this.port = 0;
@@ -606,6 +611,31 @@ class HookServer {
         reason: typeof payload.reason === 'string' ? payload.reason.slice(0, 40) : null,
         readCut: readCut(eventName, payload),
       };
+      // Antes de avisar, lo que la app necesite tener al día para decidir bien (prepare): lo que
+      // cambió en la carpeta la última orden de la terminal, antes de dar el turno por terminado o
+      // de que empiece otra. Casi nunca hay nada que esperar, y entonces no se espera (el orden de
+      // los avisos no cambia); si lo hay, con tope. Si mientras tanto Claude Code deja de esperar
+      // (Esc, pestaña cerrada), este aviso ya no cuenta: decidir ahora sobre un turno que se ha
+      // parado lanzaría una pasada o una revisión que nadie va a recibir.
+      if (this.prepare && !ONLY_ANSWER.has(eventName)) {
+        let waiting;
+        try { waiting = this.prepare(tabId, eventName, event); } catch { waiting = null; }
+        if (waiting && typeof waiting.then === 'function') {
+          let gone = false;
+          let timer = null;
+          let left = null;
+          const closed = new Promise((resolve) => { left = () => { gone = true; resolve(); }; });
+          res.once('close', left);
+          await Promise.race([
+            Promise.resolve(waiting).catch(() => { /* sin eso, se decide con lo que haya */ }),
+            new Promise((resolve) => { timer = setTimeout(resolve, this.prepareLimit); }),
+            closed,
+          ]);
+          clearTimeout(timer);
+          res.off('close', left);
+          if (gone) return;
+        }
+      }
       // Primero se avisa a la app, en el orden en que llegan los avisos: si se esperara a
       // la respuesta, uno lento (p. ej. tras una edición) podría pisar a otro posterior,
       // como el de «te necesita».

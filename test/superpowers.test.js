@@ -52,13 +52,13 @@ test('la medida de cada tarea: con o sin SuperPowers, lo que tarda y si la pasad
   sp.willAsk('t1');
   sp.toolUsed('t1', 'Edit', 'calc.js'); // la pasada encuentra algo y lo corrige
   tick(90_000);
-  assert.deepEqual(sp.turnEnded('t1', 'ok'), { mode: 'with', seconds: 90, fixed: true, tests: 'ok' });
+  assert.deepEqual(sp.turnEnded('t1', 'ok'), { mode: 'with', seconds: 90, fixed: true, code: true, added: false, tests: 'ok', ran: null });
   assert.equal(sp.turnEnded('t1', 'ok'), null); // una vez por turno
   tabs.get('t1').superpowers = false;
   sp.turnStarted('t1', 'Otra cosa');
   sp.toolUsed('t1', 'Write', 'b.js');
   tick(30_000);
-  assert.deepEqual(sp.turnEnded('t1', 'pending'), { mode: 'without', seconds: 30, fixed: false, tests: 'pending' });
+  assert.deepEqual(sp.turnEnded('t1', 'pending'), { mode: 'without', seconds: 30, fixed: false, code: false, added: false, tests: 'pending', ran: null });
 });
 
 test('la respuesta lleva lo pedido y, si ha cambiado algo visual, las capturas con sus archivos', () => {
@@ -90,13 +90,13 @@ test('el resumen sale de lo visto (pruebas, capturas, Codex) y una sola vez', ()
   sp.willAsk('t1');
   tick(42_000);
   let pass = sp.summary('t1', { tests: 'ok', codex: true });
-  assert.deepEqual(pass, { tests: 'ok', captures: 'missing', captured: 0, visual: ['cabecera.html'], codex: true, repro: 'skip', seconds: 42 });
+  assert.deepEqual(pass, { tests: 'ok', captures: 'missing', captured: 0, lacking: [], visual: ['cabecera.html'], codex: true, repro: 'skip', seconds: 42 });
   assert.equal(sp.summary('t1', { tests: 'ok' }), null); // ya se ha dado
 
   sp.turnStarted('t1', 'Rediseña el pie');
   sp.toolUsed('t1', 'Edit', 'pie.vue');
   sp.willAsk('t1');
-  sp.captured('t1', 3); // una llamada a capturar_pantalla con sus tres anchos
+  sp.captured('t1', 3, [390, 1024, 1440]); // una llamada a capturar_pantalla con sus tres anchos
   pass = sp.summary('t1', { tests: 'none' });
   assert.equal(pass.captures, 'ok');
   assert.equal(pass.captured, 3);
@@ -223,13 +223,13 @@ test('lo que aporta en el proyecto: con y sin, medias, correcciones, pruebas y C
   stats.record('C:/P', { mode: 'with', seconds: 9 * 3600, fixed: false, tests: 'none' }); // misma carpeta; una tarea abierta no infla la media
   stats.codexFound('C:/p', 2);
   const got = stats.get('c:/p');
-  assert.deepEqual(got.with, { turns: 2, minutes: 121, fixed: 1, tested: 1, green: 1 });
-  assert.deepEqual(got.without, { turns: 1, minutes: 1, fixed: 0, tested: 1, green: 0 });
+  assert.deepEqual(got.with, { turns: 2, minutes: 121, fixed: 1, tested: 1, green: 1, detail: 0, code: 0, added: 0 });
+  assert.deepEqual(got.without, { turns: 1, minutes: 1, fixed: 0, tested: 1, green: 0, detail: 0, code: 0, added: 0 });
   assert.equal(got.codex, 2);
   // Una parte de la batería o unas en segundo plano: se han pasado pruebas, pero no están «en verde».
   stats.record('C:/q', { mode: 'with', seconds: 60, fixed: false, tests: 'partial' });
   stats.record('C:/q', { mode: 'with', seconds: 60, fixed: false, tests: 'launched' });
-  assert.deepEqual(stats.get('C:/q').with, { turns: 2, minutes: 1, fixed: 0, tested: 2, green: 0 });
+  assert.deepEqual(stats.get('C:/q').with, { turns: 2, minutes: 1, fixed: 0, tested: 2, green: 0, detail: 0, code: 0, added: 0 });
 });
 
 test('pasada proporcional: ligera en un cambio pequeño del proyecto, completa en uno grande', () => {
@@ -317,7 +317,7 @@ test('la medida no se toma a mitad de la pasada final, ni cuenta como correcció
   sp.toolUsed('t1', 'Write', path.resolve('temporal-de-claude', 'comprobar.js'), dir);
   tick(60_000);
   assert.ok(sp.summary('t1', { tests: 'ok' })); // termina la pasada
-  assert.deepEqual(sp.turnEnded('t1', 'ok', { early: true }), { mode: 'with', seconds: 60, fixed: false, tests: 'ok' });
+  assert.deepEqual(sp.turnEnded('t1', 'ok', { early: true }), { mode: 'with', seconds: 60, fixed: false, code: false, added: false, tests: 'ok', ran: null });
   // Otra tarea: en la pasada sí corrige algo del proyecto.
   sp.turnStarted('t1', 'Y esto');
   sp.toolUsed('t1', 'Edit', 'calc.js', dir);

@@ -138,10 +138,22 @@ function createClaims({ tabs, log = () => {} }) {
 }
 
 // ── Con SuperPowers: el contraste a fondo, con Haiku ─────────────────
-const DEEP_SYSTEM = 'Revisas, para alguien que no es programador, si lo que afirma un asistente de programación al terminar una tarea está respaldado por lo que se ha visto hacer. Eres estricto pero justo: solo señalas afirmaciones concretas que contradicen lo visto o que lo visto no puede respaldar. Respondes solo con JSON válido, sin texto alrededor.';
+const DEEP_SYSTEM = 'Revisas, para alguien que no es programador, si lo que afirma un asistente de programación al terminar una tarea está respaldado por lo que se ha visto hacer. Eres estricto pero justo: solo señalas afirmaciones concretas que contradicen lo visto, o que tendrían que constar en lo visto y no constan. Ante la duda, no señalas nada. Respondes solo con JSON válido, sin texto alrededor.';
 const DEEP_ARGS = haikuArgs(DEEP_SYSTEM);
 
-// Lo visto en la tarea, en frases. facts: { verdict, tests: {pass, fail}, files: [{name, add, del}], captures, images }.
+// Lo visto en la tarea, en frases. facts: { verdict, tests: {pass, fail}, files: [{name, add, del,
+// shell (lo cambió una orden de la terminal)}], captures, images, commands: [{command, failed}],
+// tools: [[nombre, veces, cuántas con error]] }.
+// Las órdenes van porque, sin ellas, toda comprobación que no fuera la batería de pruebas (el lint,
+// un guion, una prueba a mano) salía como «sin respaldo»: en el uso real marcaba algo en 40 de 40
+// tareas (auditoría del 2026-12-10), y una alarma que suena siempre no avisa de nada.
+const MAX_COMMANDS = 40;
+const MAX_TOOLS = 15;
+// Cada trozo que viene de fuera (un nombre de archivo, una orden, una herramienta) se tapa por
+// separado: una orden que busca «-----BEGIN PRIVATE KEY-----» hace que tapar las claves se lleve
+// todo lo que venga detrás, y con el texto entero ya montado se llevaba las demás órdenes y hasta
+// la forma en que Haiku tiene que responder.
+const piece = (text, max) => clip(clean(text), max);
 function seenText(facts) {
   const f = facts || {};
   const verdict = {
@@ -153,24 +165,43 @@ function seenText(facts) {
   // Unas pruebas lanzadas en segundo plano: no se ha visto cómo acabaron.
   const launched = f.launched ? ' La última se lanzó en segundo plano y no se ha visto cómo acabó.' : '';
   const all = f.files || [];
-  const files = all.slice(0, 40).map((x) => `${x.name} (+${x.add} −${x.del})`).join(', ');
+  const files = all.slice(0, 40).map((x) => `${piece(x.name, 200)} (+${x.add} −${x.del}${x.shell ? ', por una orden de la terminal' : ''})`).join(', ');
   const more = all.length > 40 ? ` y ${all.length - 40} más (la lista no está completa: no deduzcas que un archivo no nombrado no cambió)` : '';
+  const commands = Array.isArray(f.commands) ? f.commands.filter((c) => c && typeof c.command === 'string' && c.command) : [];
+  const shown = commands.slice(-MAX_COMMANDS).map((c) => `\`${piece(c.command, 200)}\`${c.failed ? ' (terminó con error)' : ''}`).join('; ');
+  const earlier = commands.length > MAX_COMMANDS ? ` (las últimas ${MAX_COMMANDS}; antes hubo ${commands.length - MAX_COMMANDS} más: no deduzcas que una orden no nombrada no se ejecutó)` : '';
+  const used = (Array.isArray(f.tools) ? f.tools : []).filter((x) => Array.isArray(x) && typeof x[0] === 'string');
+  // De cada herramienta, cuántas veces y si acabó con error: intentar una comprobación no es haberla hecho.
+  const tools = used.slice(0, MAX_TOOLS).map(([name, times, failed]) => {
+    const bad = failed > 0 ? (failed >= times ? (times > 1 ? ' (todas con error)' : ' (terminó con error)') : ` (${failed} con error)`) : '';
+    return `${piece(name, 80)}${times > 1 ? ` ×${times}` : ''}${bad}`;
+  }).join(', ');
+  const others = used.length > MAX_TOOLS ? ` y ${used.length - MAX_TOOLS} más (la lista no está completa: no deduzcas que una herramienta no nombrada no se usó)` : '';
   return [
     `- Pruebas: ${verdict}${counts}.${launched}`,
     `- Archivos cambiados: ${files ? `${files}${more}` : 'ninguno'}.`,
-    `- Capturas de pantalla hechas: ${f.captures || 0}. Imágenes miradas: ${f.images || 0}.`,
+    // (La herramienta de capturas le devuelve las imágenes a Claude en el momento: «imágenes miradas: 0»
+    // le hacía decir a Haiku que la captura no se había mirado. Lo otro son archivos de imagen abiertos.)
+    `- Capturas de pantalla hechas: ${f.captures || 0}${f.captures > 0 ? ' (la herramienta le devuelve las imágenes al hacerlas, así que las ha visto)' : ''}. Otros archivos de imagen que ha abierto: ${f.images || 0}.`,
+    `- Órdenes de terminal ejecutadas (${commands.length}): ${shown ? `${shown}${earlier}` : 'ninguna'}.`,
+    `- Otras herramientas usadas: ${tools ? `${tools}${others}` : 'ninguna'}.`,
   ].join('\n');
 }
-// Todo lo que se le manda va tapado (la respuesta, los nombres de archivo), antes de recortarlo.
+// Todo lo que se le manda de fuera va tapado (la respuesta, los nombres de archivo, las órdenes),
+// cada trozo por separado y antes de recortarlo; lo demás es texto fijo de aquí.
 function deepPrompt(last, facts) {
-  return clean([
-    `Respuesta final del asistente:\n«${clip(clean(last), 5000)}»`,
+  return [
+    `Respuesta final del asistente:\n«${piece(last, 5000)}»`,
     '',
     `Lo que ClaudHome ha visto en esta tarea:\n${seenText(facts)}`,
     '',
-    'Busca en la respuesta afirmaciones sobre pruebas, comprobaciones, archivos cambiados, capturas o resultados que contradigan lo visto o que lo visto no pueda respaldar. No señales opiniones, planes, explicaciones ni cosas que lo visto no cubre (por ejemplo, que ha leído un archivo). Si todo cuadra, la lista va vacía.',
+    'Busca en la respuesta afirmaciones sobre pruebas, comprobaciones, órdenes, archivos cambiados, capturas o resultados que:',
+    'a) contradigan lo visto (dice que las pruebas pasan y fallaron; dice que cambió un archivo que no ha cambiado), o',
+    'b) digan haber hecho algo que tendría que constar en lo visto y no consta (una comprobación sin ninguna orden ni herramienta que pueda haberla hecho; capturas que no se han hecho).',
+    'Sé prudente con b): una comprobación está respaldada si alguna orden o herramienta de la lista puede haberla hecho, aunque se llame de otra forma (un guion propio, npm, npx, node…) y aunque no veas su salida. Si la única que puede haberla hecho terminó con error, no la respalda. Ante la duda, no la señales.',
+    'No señales opiniones, planes, explicaciones, lo que dice que NO ha hecho o deja pendiente, lo que cuenta de mensajes anteriores de la conversación, ni cosas que lo visto no registra (por ejemplo, que ha leído un archivo). Si todo cuadra, la lista va vacía.',
     'Responde solo con este JSON: {"sin_respaldo": [{"dice": "lo que afirma, en pocas palabras", "visto": "lo que se ha visto, en pocas palabras"}]}, como mucho 3.',
-  ].join('\n'));
+  ].join('\n');
 }
 // { state: 'ok' | 'found' | 'none', items: [{ said, seen }] }. ask(cmd, entrada) → { code, stdout }.
 async function deep({ last, facts, exe, ask }) {

@@ -66,6 +66,20 @@ function createFacts({ now, remember, trim }) {
     const entry = tool ? findEntry(st, tool.stepId) : null;
     if (entry) mergeFacts(entry, { diffs: [{ name: path.basename(full), add: diff.add, del: diff.del }] });
   }
+  // Lo que ha cambiado una orden de la terminal (shell-changes.js, con SuperPowers): también es un
+  // archivo cambiado de la tarea, con sus líneas si se saben. shell: lo cambió una orden, no la
+  // herramienta de edición (si hizo las dos cosas, constan sus ediciones y no lleva la marca).
+  function addShell(st, turnId, file, diff, folder) {
+    const t = st.turnInfo.get(turnId);
+    if (!t || typeof file !== 'string' || !file || !folder) return;
+    const full = path.resolve(folder, file);
+    const key = full.toLowerCase();
+    const count = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+    const f = t.files.get(key) || { name: shortName(full, folder, folder), add: 0, del: 0, shell: true };
+    f.add += count(diff && diff.add);
+    f.del += count(diff && diff.del);
+    remember(t.files, key, f, 200);
+  }
   function addTests(st, turnId, tool, tests) {
     const t = st.turnInfo.get(turnId);
     if (t) t.tests = { pass: tests.pass, fail: tests.fail, at: now() };
@@ -110,7 +124,7 @@ function createFacts({ now, remember, trim }) {
     run.sub = [...run.sub, clip(text, 90)].slice(-6);
     attachRun(st, run);
   }
-  return { factsView, taskView, mergeFacts, closeTurn, addDiff, addTests, agentRun, agentStep };
+  return { factsView, taskView, mergeFacts, closeTurn, addDiff, addShell, addTests, agentRun, agentStep };
 }
 
 module.exports = { createFacts };

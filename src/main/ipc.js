@@ -12,7 +12,7 @@ function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -65,6 +65,8 @@ function registerIpc({
       await ptys.kill(id);
       if (!isSession) return;
       hookServer.forget(id);
+      // (Al cerrarla la app no llega el aviso de que su proceso ha salido: la foto de su carpeta se suelta aquí.)
+      if (shellChanges) shellChanges.forget(id);
       await contexts.forget(id);
       tabs.forget(id);
     });

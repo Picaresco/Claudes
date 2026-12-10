@@ -41,6 +41,10 @@ const TRANSCRIPT_MAX = 2 * 1024 * 1024; // lo que se lee como mucho del registro
 const MERGE_MS = 20000; // pasos iguales seguidos (leer, buscar) se juntan en una línea
 const MERGEABLE = new Set(['read', 'search']);
 const WAITING = new Set(['permission_prompt', 'elicitation_dialog', 'agent_needs_input']);
+// Herramientas que no comprueban nada por sí mismas (leer, editar, llevar el plan): no hace falta
+// contárselas a quien contrasta lo que dice Claude al terminar (noteUse).
+const QUIET_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'TodoWrite',
+  'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ToolSearch', 'Skill', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode']);
 // ms que se espera tras terminar antes de contrastar lo que dice (SuperPowers): si Claude sigue
 // (una revisión de Codex que encuentra algo), se contrasta la respuesta que dé al terminar de verdad.
 const CLAIMS_DELAY = 4000;
@@ -135,7 +139,11 @@ function passText(pass) {
     ok: 'pruebas pasadas', partial: 'solo una parte de las pruebas', launched: 'pruebas en segundo plano, sin resultado', failing: 'pruebas que fallan',
     pending: 'cambios sin probar', none: 'sin pruebas que pasar', unknown: 'pruebas sin saber',
   }[pass.tests] || 'pruebas sin saber';
-  const shots = { ok: `${pass.captured} captura${pass.captured === 1 ? '' : 's'}`, missing: 'algo visual sin capturas después del cambio', skip: 'nada visual' }[pass.captures] || '';
+  const shots = {
+    ok: `${pass.captured} captura${pass.captured === 1 ? '' : 's'}`,
+    partial: `capturas a medias (falta ${(pass.lacking || []).join(' y ') || 'algún tamaño'})`,
+    missing: 'algo visual sin capturas después del cambio', skip: 'nada visual',
+  }[pass.captures] || '';
   const codex = { running: 'Codex revisa', clean: 'Codex sin objeciones', found: `Codex: ${pass.found || 0} posibles problemas`, nothing: 'Codex sin cambios que revisar', none: 'Codex no ha podido revisar', off: 'sin Codex' }[pass.codex] || '';
   const repro = { ok: 'fallo reproducido antes del arreglo', missing: 'fallo sin reproducir antes del arreglo' }[pass.repro] || '';
   const said = {
@@ -238,7 +246,7 @@ function createNarrator({
   }
 
   // Lo hecho en cada tarea y en cada paso, y el trabajo de los agentes (narrator-facts.js).
-  const { factsView, taskView, mergeFacts, closeTurn, addDiff, addTests, agentRun, agentStep } = createFacts({ now, remember, trim });
+  const { factsView, taskView, mergeFacts, closeTurn, addDiff, addShell, addTests, agentRun, agentStep } = createFacts({ now, remember, trim });
 
   // Un paso nuevo: su línea gris al momento y, con la actividad activada, a la cola de Haiku.
   // `late`: un texto de Claude que llega cuando lo que le sigue ya se ha contado: solo le
@@ -347,6 +355,27 @@ function createNarrator({
     st.entries.push({ id: `v${st.seq}-${now()}`, at: now(), src: 'seen', pending: false, steps: [], items: [], turn, ...entry });
     trim(st);
     return true;
+  }
+  // Para el contraste de lo que dice Claude al terminar (claims.js, con SuperPowers): las órdenes de
+  // la terminal de la tarea, con cómo acabaron, y las demás herramientas que no son de leer, editar
+  // ni llevar el plan. Sin ellas, cualquier comprobación que no fuera la batería de pruebas salía
+  // como «sin respaldo».
+  function noteUse(t, tool, input, failed) {
+    if (!t || !t.commands || typeof tool !== 'string') return;
+    if (tool === 'Bash' || tool === 'PowerShell') {
+      const command = oneLine(input && input.command);
+      if (!command) return;
+      t.commands.push({ command: clip(command, 160), failed: Boolean(failed) });
+      if (t.commands.length > 80) t.commands.shift();
+    } else if (!QUIET_TOOLS.has(tool)) {
+      // Cuántas veces, y cuántas de ellas acabaron con error: abrir el navegador y que falle no es
+      // haberlo comprobado.
+      const use = t.tools.get(tool) || { times: 0, failed: 0 };
+      use.times += 1;
+      if (failed) use.failed += 1;
+      t.tools.set(tool, use);
+      if (t.tools.size > 40) t.tools.delete(t.tools.keys().next().value);
+    }
   }
   function looked(st, tool, input, ctx, turn) {
     if (tool !== 'Read' || !input || typeof input !== 'object') return;
@@ -506,6 +535,7 @@ function createNarrator({
         st.agents.clear();
         remember(st.turnInfo, st.turn, {
           id: st.turn, request: clip(said, 300), startedAt: now(), endedAt: null, state: 'running', files: new Map(), tests: null, captures: 0, images: 0,
+          commands: [], tools: new Map(), // para el contraste de lo que dice al terminar (noteUse)
         }, 12);
         if (oneLine(said)) {
           st.entries.push({ id: `u${tabId.slice(0, 8)}-${++st.seq}`, at: now(), kind: 'user', text: clip(said, 160), src: 'user', pending: false, steps: [], items: [], turn: st.turn });
@@ -543,6 +573,7 @@ function createNarrator({
         // Lo de este mismo paso (no el de otro parecido): su ruta, su línea y su tarea.
         const exact = running && key === ev.toolUseId ? running : null;
         const turnId = exact ? exact.turn : st.turn;
+        noteUse(st.turnInfo.get(turnId), ev.toolName, ev.toolInput, ev.event === 'PostToolUseFailure');
         if (ev.event === 'PostToolUse') {
           const input = n.input && n.input.file ? n.input : exact ? exact.input : null;
           looked(st, ev.toolName, input, ctx, turnId);
@@ -702,6 +733,7 @@ function createNarrator({
     const facts = {
       verdict: seen.verdict || entry.pass.tests, launched: Boolean(seen.launched), tests: t && t.tests,
       files: t ? [...t.files.values()] : [], captures: t ? t.captures : 0, images: t ? t.images : 0,
+      commands: t && t.commands ? t.commands : [], tools: t && t.tools ? [...t.tools].map(([name, use]) => [name, use.times, use.failed]) : [],
     };
     asking += 1;
     st.asking = true;
@@ -805,6 +837,17 @@ function createNarrator({
     }
     changed(tabId);
   }
+  // Lo que ha cambiado una orden de la terminal en la carpeta de la pestaña (main.js, con
+  // SuperPowers): consta entre los archivos cambiados de la tarea. Sin esto, al contraste de lo que
+  // dice se le contaba «archivos cambiados: ninguno» de una tarea hecha con un `sed`.
+  // changes: [{ file (dentro de la carpeta), diff: { add, del } o null }].
+  function shellChanged(tabId, changes) {
+    const st = states.get(tabId);
+    const folder = (tabs.get(tabId) || {}).folder;
+    if (!st || !folder || !Array.isArray(changes) || !st.turnInfo.has(st.turn)) return;
+    for (const change of changes.slice(0, 50)) if (change && typeof change.file === 'string') addShell(st, st.turn, change.file, change.diff, folder);
+    changed(tabId);
+  }
   const get = (tabId) => snapshot(state(tabId));
   function forget(tabId) {
     const st = states.get(tabId);
@@ -815,7 +858,7 @@ function createNarrator({
     for (const st of states.values()) { clearTimeout(st.timer); clearTimeout(st.claimsTimer); }
     runner.stop();
   }
-  return { event, review, exited, captured, setEnabled, isEnabled: () => isOn, get, forget, stop };
+  return { event, review, exited, captured, shellChanged, setEnabled, isEnabled: () => isOn, get, forget, stop };
 }
 
 module.exports = { createNarrator, passText, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };

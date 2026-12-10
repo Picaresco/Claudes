@@ -261,6 +261,7 @@ function passRows(pass) {
     ['info', 'Lo pedido, punto por punto: lo repasa en su respuesta'],
     ({
       ok: ['ok', `Revisión visual: ${pass.captured === 1 ? '1 captura' : `${pass.captured} capturas`} de pantalla`],
+      partial: ['warn', `Revisión visual a medias: falta la captura de ${(pass.lacking || []).join(' y ') || 'algún tamaño'}`],
       missing: ['warn', `Ha cambiado ${visual || 'algo que se ve'} y no lo ha capturado después`],
     })[pass.captures] || ['off', 'Revisión visual: no hacía falta (nada que se vea)'],
     // Si parecía un fallo: ¿se vio fallar una prueba antes del arreglo y pasar después?

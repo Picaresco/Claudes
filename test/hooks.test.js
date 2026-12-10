@@ -456,3 +456,61 @@ test('la línea de estado dice de qué arranque de la pestaña viene', async (t)
   assert.match(main, /hookServer\.launchOf = \(tabId\) => \(tabs\.get\(tabId\) \|\| \{\}\)\.launch/);
   assert.match(main, /if \(!tab \|\| \(launch !== null && launch !== tab\.launch\)\) return; \/\/ [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s+if \(tab\.profile\) limits\.fromStatus\(/);
 });
+
+// Antes de decidir si un turno termina (o de que empiece otra orden de la terminal), la app necesita
+// saber qué cambió en la carpeta la última orden (shell-changes.js): el servidor se lo espera, con tope.
+test('antes de avisar a la app se espera, con tope, a lo que necesite tener al día', async (t) => {
+  const { server, events, urlOf, post } = await startServer(t);
+  // Sin nada que esperar, el aviso llega enseguida, y prepare sabe de qué aviso se trata.
+  const asked = [];
+  server.prepare = (tabId, eventName, event) => { asked.push([tabId, eventName, event.toolName]); return null; };
+  await post(urlOf('PreToolUse'), { tool_name: 'Bash', tool_input: { command: 'npm test' } });
+  assert.deepEqual(asked, [['t1', 'PreToolUse', 'Bash']]);
+  assert.equal(events.length, 1);
+  // Con algo que esperar, la app se entera después, ya con eso al día.
+  let release;
+  const order = [];
+  server.prepare = (tabId, eventName) => (eventName === 'Stop' ? new Promise((resolve) => { release = () => { order.push('al día'); resolve(); }; }) : null);
+  server.respond = (tabId, eventName) => { order.push(`responde ${eventName}`); return null; };
+  const pending = post(urlOf('Stop'), {});
+  await waitFor(() => release);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.equal(events.length, 1); // el Stop aún no se ha avisado
+  // Otro aviso que llega mientras tanto no espera.
+  await post(urlOf('PostToolUse'), { tool_name: 'Read', tool_input: { file_path: 'a.js' } });
+  assert.equal(events.length, 2);
+  release();
+  await pending;
+  assert.equal(events.length, 3);
+  assert.equal(events[2].event, 'Stop');
+  assert.deepEqual(order, ['responde PostToolUse', 'al día', 'responde Stop']);
+  // Con tope: si lo que se espera no llega, se avisa igual.
+  server.prepareLimit = 60;
+  server.prepare = () => new Promise(() => {});
+  const started = Date.now();
+  await post(urlOf('Stop'), {});
+  assert.equal(events.length, 4);
+  assert.ok(Date.now() - started < 1500);
+  // Y si lo que se espera falla, o prepare lanza un error, también.
+  server.prepare = () => Promise.reject(new Error('fallo'));
+  await post(urlOf('Stop'), {});
+  server.prepare = () => { throw new Error('fallo'); };
+  await post(urlOf('Stop'), {});
+  assert.equal(events.length, 6);
+});
+
+test('si Claude Code deja de esperar mientras la app se pone al día, ese aviso ya no cuenta', async (t) => {
+  const { server, events, urlOf, post } = await startServer(t);
+  let asked = false;
+  server.prepare = () => { asked = true; return new Promise(() => {}); };
+  server.prepareLimit = 5000;
+  let answered = false;
+  server.respond = () => { answered = true; return null; };
+  const pending = post(urlOf('Stop'), {}).catch(() => null);
+  await waitFor(() => asked);
+  server.server.closeAllConnections(); // Esc, o la pestaña cerrada
+  await pending;
+  await new Promise((resolve) => { setTimeout(resolve, 80); });
+  assert.equal(events.length, 0); // no se decide nada sobre un turno que ya se ha parado
+  assert.equal(answered, false);
+});

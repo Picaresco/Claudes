@@ -266,8 +266,12 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
 
   // Claude ha usado una herramienta: ¿ha editado código, y de qué repositorio? Si no se
   // sabe qué archivo era, se cuenta como código de la carpeta de la pestaña. cwd: la
-  // carpeta de trabajo de la sesión en ese momento (para las rutas relativas).
-  function toolUsed(tabId, toolName, file = null, cwd = null) {
+  // carpeta de trabajo de la sesión en ese momento (para las rutas relativas). inferred: el cambio
+  // no lo ha dicho la herramienta de edición, se ha visto en la carpeta tras una orden de la terminal
+  // (shell-changes.js): se revisa igual, pero no consta como escrito por Claude, porque puede haberlo
+  // cambiado otro a la vez (tú en tu editor, otra pestaña), y a Claude no se le pide que quite una
+  // clave de un archivo que quizá no ha tocado (secretAsk).
+  function toolUsed(tabId, toolName, file = null, cwd = null, { inferred = false } = {}) {
     if (!EDIT_TOOLS.has(toolName)) return;
     const tab = tabs.ensure(tabId);
     if (!reviews(tabId) || !tab.reviewArmed || tab.reviewed || tab.reviewSkip) return; // este turno no se revisa
@@ -288,7 +292,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     else if (tab.reviewRepo === null || !sameRepo(tab.reviewRepo, repo)) tab.reviewRepo = null; // de varios sitios
     tab.edited = true;
     tab.reviewEdits = (tab.reviewEdits || 0) + 1;
-    if (known) (tab.reviewFiles = tab.reviewFiles || new Set()).add(path.normalize(full).toLowerCase());
+    if (known && !inferred) (tab.reviewFiles = tab.reviewFiles || new Set()).add(path.normalize(full).toLowerCase());
   }
 
   // ¿Hay que revisar en este Stop? Se decide al recibir el aviso, antes de responder,

@@ -10,15 +10,35 @@
 // El turno lo marca turns.js: el informe de un agente no empieza uno nuevo.
 const path = require('path');
 const { cutLine: clip } = require('./text');
+const { CODE } = require('./growth');
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const CAPTURE_TOOL = 'mcp__claudhome-codex__capturar_pantalla';
 // Lo que se ve: si cambia, la pasada pide revisarlo con capturas.
 const VISUAL = /\.(html?|css|scss|sass|less|vue|svelte|jsx|tsx|svg|astro|hbs|ejs|njk|liquid)$/i;
+// Código con lógica: si cambia, la pasada pide pruebas. Es la misma lista que usa el resto de la app
+// (growth.js: el recordatorio de pruebas, la revisión de Codex…), para que un tipo de archivo no
+// cuente en un sitio y en otro no. Lleva los componentes (.jsx, .tsx, .vue, .svelte): lo que se ve y
+// su lógica van en el mismo archivo, así que cuentan como las dos cosas (capturas y pruebas).
+const LOGIC = CODE;
+// Un archivo de pruebas (por su carpeta o por su nombre): tocarlo en la pasada es añadir o cambiar
+// pruebas, no corregir el código.
+const TESTS = /(?:^|[\\/])(?:tests?|__tests__|specs?|e2e)[\\/]|[._-](?:test|spec)\.[a-z0-9]+$|(?:^|[\\/])test_[^\\/]*\.py$/i;
 const NOTE_EVERY = 30; // mensajes: se le recuerda cómo trabajar (como «Codex asesora»)
-// Cambio pequeño (pasada ligera): como mucho 2 archivos del proyecto y 6 ediciones.
+// Cambio pequeño (pasada ligera): como mucho 2 archivos del proyecto, 6 ediciones y 80 líneas
+// entre añadidas y quitadas (reescribir un módulo entero en una sola edición no es pequeño). Las
+// líneas que no se sepan no cuentan: entonces deciden los archivos y las ediciones.
 const SMALL_FILES = 2;
 const SMALL_EDITS = 6;
+const SMALL_LINES = 80;
+// Los tres tamaños de la revisión visual (390, 1024 y 1440 px de serie): la revisión está hecha si,
+// después del último cambio visual, hay captura de los tres; con otros anchos, cuenta el tamaño en
+// el que cae cada uno.
+const SIZES = [
+  ['móvil', (width) => width < 600],
+  ['tableta', (width) => width >= 600 && width < 1200],
+  ['escritorio', (width) => width >= 1200],
+];
 const WRAPUP = 'Voy a cerrar esta sesión ahora.'; // el turno de cerrar la sesión no tiene pasada
 
 const NOTE_ON = [
@@ -32,7 +52,43 @@ const NOTE_ON = [
 const NOTE_OFF = 'ClaudHome · SuperPowers desactivado por el usuario en esta pestaña: vuelve a trabajar como siempre (sin pasada final ni agentes extra).';
 // ¿Parece la petición un fallo que arreglar? Solo es un indicio: decide Claude, y si no se
 // puede reproducir, lo dice.
-const BUG = /\b(?:arregl\w*|corrig\w*|repar\w*|falla\w*|fallo\w*|error\w*|bugs?|no\s+(?:funciona|va|carga|arranca|sale|guarda|abre)|rot[oa]s?|se\s+rompe|crash\w*|excepci[oó]n|peta\w*|se\s+cuelga|fix\w*|broken|fails?|failing)\b/i;
+// Se mira el texto en minúsculas y sin tildes (plain): \b y \w solo saben de ASCII y cortarían
+// «falló» o «página». Cada expresión, con sus propios límites de palabra.
+const BUG = [
+  // Pide arreglar algo…
+  /\b(?:arregl|corr[ei][gj]|soluciona|depura|debug)\w*|\brepar(?:a|e|o)\w*/,
+  /\bfix\w*|\bbroken\b|\bfail(?:s|ed|ing|ure)?\b|\bcrash\w*|\bbugs?\b|\bwrong\b|\b(?:doesn'?t|does\s+not|isn'?t|not)\s+work(?:ing)?\b/,
+  // …o cuenta que algo falla: con la palabra…
+  /\bfall[ao]\w*|\berror(?:es)?\b(?!\.\w)|\b\w+(?:error|exception):|\b(?:da|dan|salta|sale|tira)\s+(?:una\s+)?excepcion\b|\btraceback\b|\bstack\s?trace\b/,
+  // …o con lo que se ve («no guarda», «se cierra al guardar», «sale en blanco», «calcula mal»).
+  /\bno\s+(?:(?:me|se|te|le|nos)\s+)?(?:funciona|va(?!\s+a\b)|carga|arranca|sale|guarda|abre|aparece|muestra|ve|responde|envia|llega|actualiza|conecta|entra|deja|imprime|descarga|hace\s+nada|pasa\s+nada)\b/,
+  /\brot[oa]s?\b|\bse\s+(?:me\s+)?(?:rompe|cuelga|bloquea|congela|cae)\b|\bpeta(?:n|ndo|do|ba|r)?\b/,
+  /\bse\s+(?:me\s+)?cierra\s+(?:sol[oa]|al|cuando|de\s+golpe|de\s+repente|sin)\b/,
+  /\bse\s+(?:me\s+)?queda\s+(?:en\s+blanco|colgad\w*|pillad\w*|congelad\w*|bloquead\w*|parad\w*|pensando|cargando)\b/,
+  /\b(?:sale|salen|aparece|pantalla|pagina|ventana)\s+en\s+blanco\b/,
+  /\bdej(?:a|o|an|aron|ado)\s+de\s+(?:funcionar|ir|responder|cargar|guardar|enviar|sonar|actualizarse?)\b/,
+  /\b(?:funciona|va|sale|salen|calcula|suma|ordena|guarda|esta|estan|queda|se\s+ve)\s+mal\b/,
+  /\bdesaparecen?\b|\bse\s+(?:me\s+)?(?:pierden?|duplican?|descuadra\w*)\b/,
+  /\b(?:da|dan|sale)\s+(?:un\s+)?[45]\d\d\b/,
+];
+// Hablar de errores no es tener uno: «documenta los errores», «un mensaje de error si falta el
+// nombre», «si falla el pago, avisa», «comprueba que no hay errores». Eso se quita antes de mirar.
+const BUG_TOPIC = [
+  /\b(?:mensajes?|paginas?|pantallas?|codigos?|casos?|tipos?|textos?|avisos?|manejo|gestion|control|tratamiento|registro|listado|lista|tabla)\s+de(?:\s+l[ao]s)?\s+(?:errores|error|fallos?)\b/g,
+  /\b(?:documenta|explica|traduc|lista|enumera|registra|describ|maneja|gestiona|captura|controla)\w*\s+(?:(?:todos\s+)?(?:los|el|un|unos|sus|cada)\s+)?(?:posibles?\s+)?(?:errores|error|fallos?)\b/g,
+  /\bmuestra\w*\s+(?:todos\s+)?los\s+(?:errores|fallos)\b/g,
+  /\b(?:si|cuando|aunque)\s+(?:algo\s+|se\s+)?fall[ae]\w*/g,
+  /\b(?:si|cuando)\s+hay\s+(?:un\s+|algun\s+)?(?:errores|error|fallos?)\b/g,
+  /\ben\s+caso\s+de\s+(?:error|fallo)\b/g,
+  /\b(?:sin|no\s+(?:hay|haya|tiene|tenga))\s+(?:ningun\s+)?(?:errores|error|fallos?)\b/g,
+  /\b(?:tolerancia|tolerante|resistente|a\s+prueba)\s+(?:a|de)\s+(?:fallos|errores)\b/g,
+];
+const plain = (text) => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function looksLikeBug(said) {
+  let text = plain(said);
+  for (const topic of BUG_TOPIC) text = text.replace(topic, ' ');
+  return BUG.some((sign) => sign.test(text));
+}
 const BUG_NOTE = 'ClaudHome · SuperPowers: esta petición parece un fallo que arreglar. Antes de cambiar el código, reprodúcelo: una prueba que falle por ese motivo (o, si no cabe en una prueba, una orden que lo muestre) y enseña su salida. Después del arreglo, que esa misma prueba pase. Si no se puede reproducir (depende de la red, de algo visual o de datos que no tienes), dilo y explica cómo lo has comprobado en su lugar. Si en realidad no es un fallo, sigue como siempre.';
 
 // Al arrancar la sesión con SuperPowers: esfuerzo alto como mínimo (si el elegido para la
@@ -64,7 +120,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const said = typeof request === 'string' && request ? request : String(prompt || '');
     tab.spRequest = clip(said, 1500);
     tab.spSkip = said.startsWith(WRAPUP.slice(0, 30));
-    tab.spBug = !tab.spSkip && BUG.test(said); // ¿parece un fallo? (reproducirlo antes de arreglarlo)
+    tab.spBug = !tab.spSkip && looksLikeBug(said); // ¿parece un fallo? (reproducirlo antes de arreglarlo)
     tab.spBugTold = false;
     tab.spEdited = false;
     tab.spVisual = [];
@@ -72,11 +128,15 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     tab.spSeq = 0; // orden de lo que pasa: ¿hay capturas después del último cambio visual?
     tab.spVisualSeq = 0;
     tab.spCaptureSeq = 0;
+    tab.spSizes = []; // tamaños capturados desde el último cambio visual (móvil, tableta, escritorio)
     tab.spFiles = []; // archivos del proyecto cambiados (para saber si el cambio es pequeño)
     tab.spEdits = 0;
+    tab.spLines = 0; // líneas añadidas y quitadas en ellos (las que se sepan)
     tab.spLogic = false; // ¿ha cambiado código que no es solo de vista?
     tab.superAsked = false;
-    tab.spAfter = 0; // cambios después de pedirle la pasada final
+    tab.spAfter = 0; // cambios después de pedirle la pasada final…
+    tab.spAfterCode = 0; // …de ellos, los que tocan código (o no se sabe qué)
+    tab.spAfterTests = 0; // …y los que tocan archivos de pruebas
     tab.spMeasured = false;
     tab.spPass = null; // { at, visual, told } desde que se le pide la pasada
     tab.spTurnAt = now();
@@ -85,16 +145,50 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
 
   // Lo que cambia Claude (también sus agentes). Que ha cambiado algo se apunta también sin
   // SuperPowers, para comparar (power-stats.js); y si cambia algo después de pedirle la pasada
-  // final, es que la pasada ha corregido algo.
-  function toolUsed(tabId, toolName, file = null, cwd = null) {
+  // final, es que la pasada ha corregido algo. diff: { add, del }, las líneas que añade y quita la
+  // edición (hooks.js las saca de la respuesta de la herramienta), o nada si no se saben.
+  function toolUsed(tabId, toolName, file = null, cwd = null, diff = null) {
     const tab = tabs.get(tabId);
     if (!tab || !EDIT_TOOLS.has(toolName)) return;
+    touched(tabId, tab, file, cwd, linesOf(diff));
+  }
+  const count = (n) => (Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+  const linesOf = (diff) => (diff && typeof diff === 'object' ? count(diff.add) + count(diff.del) : 0);
+
+  // Lo que cambia una orden de la terminal en el proyecto (shell-changes.js lo ve comparando fotos
+  // de la carpeta): cuenta como una edición, para que ese turno también tenga su pasada final. Solo
+  // código y lo que se ve: una orden también deja registros, cachés o datos, que no son un cambio
+  // del proyecto. files: rutas dentro de la carpeta de la pestaña. diffs: en el mismo orden, las
+  // líneas que añade y quita cada una ({ add, del }), si la foto las sabe. Devuelve los que cuentan
+  // ([{ file, diff }], 50 como mucho, contados después de quitar lo demás), para que quien avise a la
+  // revisión de Codex, al recordatorio de pruebas y al panel les pase esos mismos.
+  function shellChanged(tabId, files, diffs = []) {
+    const tab = tabs.get(tabId);
+    if (!tab || !tab.folder || !Array.isArray(files)) return [];
+    const sizes = Array.isArray(diffs) ? diffs : [];
+    const mine = [];
+    files.forEach((file, i) => {
+      if (mine.length < 50 && typeof file === 'string' && (LOGIC.test(file) || VISUAL.test(file))) mine.push({ file, diff: sizes[i] && typeof sizes[i] === 'object' ? sizes[i] : null });
+    });
+    for (const { file, diff } of mine) touched(tabId, tab, file, tab.folder, linesOf(diff));
+    if (mine.length) log(`SuperPowers: una orden ha cambiado ${mine.length === 1 ? mine[0].file : `${mine.length} archivos`} en ${tabId}`);
+    return mine;
+  }
+
+  function touched(tabId, tab, file, cwd, lines = 0) {
     tab.spEdited = true;
     // Tras pedirle la pasada, cuenta como corrección lo que cambia en el proyecto: no un guion de
     // comprobación que deja en su carpeta temporal. (Sin saber qué archivo es, se cuenta.)
     const where = typeof file === 'string' && file && tab.folder ? path.relative(tab.folder, path.resolve(cwd || tab.folder, file)) : null;
     const outside = where !== null && (!where || where === '..' || where.startsWith(`..${path.sep}`) || path.isAbsolute(where)); // («..config.js» es del proyecto)
-    if (tab.superAsked && !outside) tab.spAfter = (tab.spAfter || 0) + 1;
+    if (tab.superAsked && !outside) {
+      tab.spAfter = (tab.spAfter || 0) + 1;
+      // Qué ha tocado: pruebas, código (o no se sabe) o lo demás (documentos, datos). Para no llamar
+      // «corregir» a añadir una prueba o retocar el README (power-stats.js).
+      const name = typeof file === 'string' ? file : '';
+      if (name && TESTS.test(where || name)) tab.spAfterTests = (tab.spAfterTests || 0) + 1;
+      else if (!name || LOGIC.test(name) || VISUAL.test(name)) tab.spAfterCode = (tab.spAfterCode || 0) + 1;
+    }
     if (!on(tabId)) return;
     // El tamaño del cambio: solo lo del proyecto (no los guiones que Claude deja en su carpeta temporal).
     if (typeof file === 'string' && file) {
@@ -103,7 +197,8 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       if (tab.folder && rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
         if (!(tab.spFiles || []).includes(rel)) tab.spFiles = [...(tab.spFiles || []), rel].slice(0, 50);
         tab.spEdits = (tab.spEdits || 0) + 1;
-        if (!VISUAL.test(file) && /\.(js|mjs|cjs|ts|py|rb|go|rs|java|kt|cs|php|swift|c|cc|cpp|h|hpp|lua|dart|sh|ps1|sql)$/i.test(file)) tab.spLogic = true;
+        tab.spLines = (tab.spLines || 0) + lines;
+        if (LOGIC.test(file)) tab.spLogic = true;
       }
     }
     if (typeof file === 'string' && VISUAL.test(file)) {
@@ -111,16 +206,24 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       if (!(tab.spVisual || []).includes(name)) tab.spVisual = [...(tab.spVisual || []), name].slice(0, 12);
       tab.spSeq = (tab.spSeq || 0) + 1;
       tab.spVisualSeq = tab.spSeq;
+      tab.spSizes = []; // las capturas de antes ya no enseñan cómo ha quedado
     }
   }
 
-  // Una captura que ha salido bien (main.js, al devolverla la herramienta): cuántas imágenes.
-  function captured(tabId, images) {
+  // Una captura que ha salido bien (main.js, al devolverla la herramienta): cuántas imágenes y a
+  // qué anchos (sin ellos no se sabe qué tamaños se han visto).
+  function captured(tabId, images, widths = []) {
     const tab = tabs.get(tabId);
     if (!tab || !(images > 0)) return;
     tab.spCaptures = (tab.spCaptures || 0) + images;
     tab.spSeq = (tab.spSeq || 0) + 1;
     tab.spCaptureSeq = tab.spSeq;
+    const seen = new Set(tab.spSizes || []);
+    for (const width of Array.isArray(widths) ? widths : []) {
+      const size = Number.isFinite(width) ? SIZES.find(([, fits]) => fits(width)) : null;
+      if (size) seen.add(size[0]);
+    }
+    tab.spSizes = [...seen];
   }
 
   // ¿Toca la pasada final en este Stop? Una vez por turno, si ha cambiado algo.
@@ -133,8 +236,15 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     return true;
   }
 
-  // ¿Es un cambio pequeño? Pocos archivos del proyecto y pocas ediciones: pasada ligera.
-  const isSmall = (tab) => (tab.spFiles || []).length <= SMALL_FILES && (tab.spEdits || 0) <= SMALL_EDITS;
+  // ¿Ha cambiado código o pruebas del proyecto después de pedirle la pasada? Entonces lo último no
+  // lo ha comprobado nadie: se le recuerdan las pruebas una vez más (main.js, con testcheck).
+  const editedAfterPass = (tabId) => {
+    const tab = tabs.get(tabId);
+    return Boolean(tab && tab.superAsked && ((tab.spAfterCode || 0) + (tab.spAfterTests || 0)) > 0);
+  };
+
+  // ¿Es un cambio pequeño? Pocos archivos del proyecto, pocas ediciones y pocas líneas: pasada ligera.
+  const isSmall = (tab) => (tab.spFiles || []).length <= SMALL_FILES && (tab.spEdits || 0) <= SMALL_EDITS && (tab.spLines || 0) <= SMALL_LINES;
 
   // Con el mensaje del usuario: si parece un fallo, que lo reproduzca antes de arreglarlo (una vez
   // por turno, aparte del aviso de cómo trabajar, que no llega con cada mensaje).
@@ -190,15 +300,19 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.spPass || tab.spPass.told) return null;
     tab.spPass.told = true;
-    // Lo visual de todo el turno (también lo cambiado en la pasada), y bien solo si hay capturas
-    // después del último cambio visual (una de antes no enseña cómo ha quedado).
+    // Lo visual de todo el turno (también lo cambiado en la pasada), y bien solo si después del
+    // último cambio visual hay capturas de los tres tamaños (una de antes no enseña cómo ha quedado,
+    // y una sola de escritorio no dice cómo se ve en el móvil): 'ok', 'partial' (faltan tamaños:
+    // lacking), 'missing' (ninguna después del cambio) o 'skip' (nada visual).
     const visual = [...(tab.spVisual || [])];
     const images = tab.spCaptures || 0;
     const after = (tab.spCaptureSeq || 0) > (tab.spVisualSeq || 0);
+    const lacking = visual.length && after ? SIZES.map(([name]) => name).filter((name) => !(tab.spSizes || []).includes(name)) : [];
     return {
       tests,
-      captures: visual.length ? (after ? 'ok' : 'missing') : images ? 'ok' : 'skip',
+      captures: visual.length ? (!after ? 'missing' : lacking.length ? 'partial' : 'ok') : images ? 'ok' : 'skip',
       captured: images,
+      lacking,
       visual,
       codex: Boolean(codex),
       // Si parecía un fallo: ¿se vio una prueba fallar y luego pasar? ('ok', 'missing' o 'skip').
@@ -212,7 +326,9 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   // revisión de Codex, que se lanza a la vez que la pasada final y puede acabar antes: con la
   // pasada aún en marcha la tarea no ha terminado, y medirla ahí dejaría fuera lo que la pasada
   // tarda y corrige (se medirá cuando Claude se pare de verdad).
-  function turnEnded(tabId, tests = 'unknown', { early = false } = {}) {
+  // ran: si en la tarea se vio pasar alguna prueba (testcheck.facts): unas pendientes que nunca se
+  // lanzaron no son una tarea probada.
+  function turnEnded(tabId, tests = 'unknown', { early = false, ran = null } = {}) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.spEdited || tab.spSkip || tab.spMeasured || !tab.spTurnAt) return null;
     if (early && tab.spPass && !tab.spPass.told) return null;
@@ -221,8 +337,13 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     return {
       mode: powered ? 'with' : 'without',
       seconds: Math.max(0, Math.round((now() - tab.spTurnAt) / 1000)),
+      // Tras pedirle la pasada volvió a cambiar algo del proyecto… y qué: código, pruebas (o solo
+      // documentos, si ninguna de las dos).
       fixed: powered && (tab.spAfter || 0) > 0,
+      code: powered && (tab.spAfterCode || 0) > 0,
+      added: powered && (tab.spAfterTests || 0) > 0,
       tests,
+      ran: typeof ran === 'boolean' ? ran : null,
     };
   }
 
@@ -277,7 +398,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   const sessionStarted = (tabId) => { tabs.ensure(tabId).spTold = undefined; };
   const compacted = (tabId) => { const tab = tabs.get(tabId); if (tab && tab.spTold === true) tab.spTold = undefined; };
 
-  return { on, turnStarted, toolUsed, captured, willAsk, answer, bugHint, summary, turnEnded, codexFound, note, sessionStarted, compacted, CAPTURE_TOOL };
+  return { on, turnStarted, toolUsed, shellChanged, editedAfterPass, captured, willAsk, answer, bugHint, summary, turnEnded, codexFound, note, sessionStarted, compacted, CAPTURE_TOOL };
 }
 
-module.exports = { createSuperpowers, powerEffort, powerEnv, NOTE_ON, NOTE_OFF };
+module.exports = { createSuperpowers, powerEffort, powerEnv, looksLikeBug, NOTE_ON, NOTE_OFF };

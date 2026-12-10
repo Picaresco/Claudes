@@ -223,13 +223,16 @@ function fillPower(box, s) {
   sides.append(side('Con SuperPowers', s.with, 'on'), side('Sin', s.without, 'off'));
   const lines = el('ul', 'tc-power-lines');
   const line = (text) => lines.append(el('li', '', text));
-  line(`La pasada final corrigió algo en ${s.with.fixed} de ${s.with.turns} (${pct(s.with.fixed, s.with.turns)}).`);
+  // «Volvió a cambiar algo», no «corrigió»: puede ser código, una prueba nueva o un documento. Lo
+  // que tocó se apunta desde la auditoría del 2026-12-10 (detail: en cuántas tareas se sabe).
+  line(`Tras la pasada final, Claude volvió a cambiar algo en ${s.with.fixed} de ${s.with.turns} (${pct(s.with.fixed, s.with.turns)}).`);
+  if (s.with.detail >= 3) line(`De las ${s.with.detail} últimas: tocó el código en ${s.with.code} y las pruebas en ${s.with.added}.`);
   if (s.with.tested) {
     const both = s.without.tested >= 3 && s.with.tested >= 3;
-    line(`Pruebas en verde al terminar: ${pct(s.with.green, s.with.tested)}${both ? ` con SuperPowers y ${pct(s.without.green, s.without.tested)} sin` : ''}.`);
+    line(`Pruebas en verde al terminar: ${s.with.green} de ${s.with.tested}${both ? ` con SuperPowers y ${s.without.green} de ${s.without.tested} sin` : ''}.`);
   }
-  if (s.codex) line(`Codex encontró ${s.codex === 1 ? 'un posible problema' : `${s.codex} posibles problemas`} al revisar.`);
-  box.append(head, sides, lines, el('p', 'tc-note', 'Solo cuenta las tareas que cambian algo. Lo mide ClaudHome con lo que ve (pruebas, cambios, revisiones), no con lo que dice Claude.'));
+  if (s.codex) line(`Codex señaló ${s.codex === 1 ? 'un posible problema' : `${s.codex} posibles problemas`} al revisar (sin confirmar cuántos lo eran).`);
+  box.append(head, sides, lines, el('p', 'tc-note', 'Solo cuenta las tareas que cambian algo. Lo mide ClaudHome con lo que ve (pruebas, cambios, revisiones), no con lo que dice Claude. No es una comparación exacta: tú eliges en qué tareas lo enciendes.'));
   box.hidden = false;
 }
 

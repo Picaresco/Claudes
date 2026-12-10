@@ -4,6 +4,16 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.0 — 2026-12-10
+- SuperPowers comprueba mejor lo que Claude entrega, tras repasarlo con los datos de uso real. Lo que Claude cambia con una orden de la terminal (un `sed`, un guion, un formateador) ya tiene su pasada final y su revisión de Codex, cuenta para el recordatorio de pruebas y sale en la tarjeta «Hecho» de la tarea. Antes, esas tareas pasaban como si no hubieran cambiado nada.
+- Si después de la pasada final Claude vuelve a cambiar código o pruebas, se le recuerda una vez pasar las pruebas de nuevo: lo último ya no se queda sin comprobar.
+- «Lo que dice, a fondo» deja de dar falsas alarmas. Marcaba algo en casi todas las tareas porque no veía las órdenes que Claude había ejecutado (el lint, un guion, una prueba a mano) ni que las capturas ya las ve al hacerlas. Ahora las tiene en cuenta y solo señala lo claro; y si la única comprobación que hizo acabó con error (abrir el navegador y que falle), no la da por buena.
+- La tarjeta del proyecto cuenta con más cuidado lo que aporta SuperPowers: ya no llama «corregir» a cualquier cambio tras la pasada (distingue código y pruebas), no da por probada una tarea en la que no se pasó ninguna prueba y avisa de que no es una comparación exacta, porque tú eliges en qué tareas lo enciendes.
+- Un «cambio pequeño» (el de la pasada ligera) lo es también por su tamaño: hasta 80 líneas entre añadidas y quitadas. Reescribir un módulo entero de una sola vez ya recibe la pasada completa.
+- La revisión visual solo sale como hecha si hay capturas de los tres tamaños (móvil, tableta y escritorio) después del último cambio. Si falta alguno, la tarjeta dice cuál.
+- Los componentes (`.jsx`, `.tsx`, `.vue`, `.svelte`) cuentan como algo que se ve y como lógica: la pasada pide capturas y pruebas.
+- El aviso de «reproduce el fallo antes de arreglarlo» reconoce más formas de contarlo («se cierra al guardar», «sale en blanco», «calcula mal») y ya no salta cuando solo hablas de errores («documenta los errores», «añade un mensaje de error»).
+
 ## 0.51.0 — 2026-12-09
 - Las tareas programadas de Claude ya se ven. Cuando Claude deja en una sesión una tarea que se repite («comprueba el despliegue cada 5 minutos»), un recordatorio de una sola vez o un temporizador para seguir él solo más tarde, su pestaña lleva un reloj pequeño con el número, a la derecha del nombre. Sin ninguna, no sale nada.
 - Al pasar el ratón por ese reloj (o al llegar con el tabulador) sale una tarjeta con lo que hace cada tarea, cada cuánto se repite y cuándo le toca la siguiente.

@@ -49,6 +49,7 @@ const { createPlanTracker } = require('./plan');
 const { isAgentReport } = require('./turns');
 const { createAutoBackground } = require('./auto-background');
 const { createSuperpowers } = require('./superpowers');
+const { createShellChanges } = require('./shell-changes');
 const { boot } = require('./boot');
 const { createInterruptWatch, trackSession } = require('./interrupted');
 const { INTERRUPT_HOOK, atLeast, claudeVersion } = require('./claude-version');
@@ -96,6 +97,7 @@ let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
 let loops = null; // la misma orden fallando una y otra vez (loops.js)
 let superpowers = null; // SuperPowers por pestaña: pasada final y cómo trabajar (superpowers.js)
+let shellChanges = null; // …y lo que cambian sus órdenes de terminal en el proyecto (shell-changes.js)
 let maybeInterrupted = null; // ¿ha parado el usuario a Claude? (interrupted.js)
 let claudeProbe = { key: null, promise: Promise.resolve() }; // la última vez que se miró la versión de Claude Code
 let capture = null; // capturas de pantalla para la revisión visual de SuperPowers (capture.js)
@@ -107,7 +109,7 @@ const capturesDir = () => path.join(app.getPath('userData'), 'capturas');
 // early: lo pide el final de la revisión de Codex, que puede llegar con la pasada final a medias.
 function measureTurn(tabId, early = false) {
   if (!superpowers || !powerStats) return;
-  const ended = superpowers.turnEnded(tabId, testcheck.verdict(tabId), { early });
+  const ended = superpowers.turnEnded(tabId, testcheck.verdict(tabId), { early, ran: testcheck.facts(tabId).ran });
   const folder = (tabs.get(tabId) || {}).folder;
   if (ended && folder) powerStats.record(folder, ended);
 }
@@ -153,6 +155,7 @@ const ptys = createPtys({
       planTracker.exited(args[0]); // y el tiempo de su punto deja de correr
       turnsOpen.delete(args[0]); // ni trabaja ya (para «Optimiza»)
       autoBackground.forget(args[0]); // ni tiene una orden en marcha
+      if (shellChanges) shellChanges.forget(args[0]); // ni hay que guardar la foto de su carpeta
     }
     send(channel, ...args);
   },
@@ -419,6 +422,29 @@ if (!app.requestSingleInstanceLock()) {
     claims = createClaims({ tabs, log: appLog });
     loops = createLoops({ tabs, log: appLog });
     superpowers = createSuperpowers({ tabs, log: appLog });
+    // Con SuperPowers, lo que cambia una orden de la terminal también cuenta como un cambio del turno:
+    // tiene su pasada final y, si es código, la revisión de Codex (que lo trata como una edición).
+    shellChanges = createShellChanges({
+      folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null,
+      wanted: (tabId) => superpowers.on(tabId),
+      found: (tabId, files, diffs, { tests = false } = {}) => {
+        const mine = superpowers.shellChanged(tabId, files, diffs); // lo que cuenta: código y lo que se ve
+        const folder = (tabs.get(tabId) || {}).folder;
+        if (!mine.length || !folder) return;
+        for (const { file } of mine) {
+          // Codex lo revisa, pero no se da por escrito por Claude: puede haberlo cambiado otro a la vez.
+          review.toolUsed(tabId, 'Edit', file, folder, { inferred: true });
+          // Para el recordatorio de pruebas es un cambio más, posterior a las que ya se hubieran
+          // pasado… salvo que entre esas órdenes fueran unas pruebas: entonces no se sabe si lo cambiado
+          // es de antes de pasarlas (un formateador y las pruebas en la misma orden) o lo dejan ellas
+          // (lo que construyen), y pedirle pasarlas otra vez sería un aviso de más en cada tarea.
+          if (!tests) testcheck.toolUsed(tabId, 'Edit', { file }, { cwd: folder });
+        }
+        // Y consta entre los archivos cambiados de la tarea (el contraste de lo que dice, panel «Actividad»).
+        if (narrator) narrator.shellChanged(tabId, mine);
+      },
+      log: appLog,
+    });
     powerStats = createPowerStats({ store });
     reviewGit = createReviewGit({
       store, tabs, usable: () => codexState.usable(), isRepo: isGitRepo, unsuitable: gitUnsuitable,
@@ -567,12 +593,15 @@ if (!app.requestSingleInstanceLock()) {
         review.turnStarted(tabId, event.prompt, event.request);
         testcheck.turnStarted(tabId, event.prompt);
         superpowers.turnStarted(tabId, event.prompt, event.request);
+        shellChanges.turnStarted(tabId);
         claims.turnStarted(tabId);
         loops.turnStarted(tabId);
       }
       if (event.event === 'PostToolUse') {
         review.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
-        superpowers.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
+        superpowers.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd, event.narr && event.narr.diff);
+        // Lo que edita con su herramienta no es de ninguna orden de la terminal (shell-changes.js).
+        if (EDIT_TOOLS.has(event.toolName)) shellChanges.edited(tabId, event.toolInput && event.toolInput.file, event.cwd);
       }
       // «Optimiza»: cada cambio de código cuenta (se cuenta después de contestar).
       if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file) {
@@ -589,6 +618,8 @@ if (!app.requestSingleInstanceLock()) {
           // También la que Claude Code pasa sola a segundo plano: aún no ha terminado (no hay resultado).
           cwd: event.cwd, failed: event.event === 'PostToolUseFailure', background: event.background || Boolean(event.narr && event.narr.leftRunning), shell: event.shell, toolUseId: event.toolUseId,
         });
+        // Tras una orden de la terminal: ¿ha cambiado algo en la carpeta? (solo con SuperPowers)
+        shellChanges.toolDone(tabId, event.toolName, { tests: event.testRuns.length > 0 });
         // La misma orden fallando una y otra vez: al tercer fallo seguido, que pare (se le dice al contestar).
         // (Solo un cambio de código vuelve a contar: una nota o el README entre intentos, no.)
         if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && typeof event.toolInput.file === 'string' && isCode(event.toolInput.file)) loops.edited(tabId);
@@ -609,8 +640,11 @@ if (!app.requestSingleInstanceLock()) {
         event.superAsk = superpowers.willAsk(tabId);
         // Codex revisa mientras Claude hace la pasada final (lo que encuentre, al terminarla).
         if (event.superAsk) review.startEarly(tabId);
-        // Tras la pasada final (que ya pide las pruebas), no se le vuelve a pedir pasarlas.
-        event.testsAsk = !event.superAsk && !(tabs.get(tabId) || {}).superAsked && testcheck.willAsk(tabId);
+        // Tras la pasada final (que ya pide las pruebas), no se le vuelve a pedir pasarlas… salvo que
+        // después haya cambiado código o pruebas: eso último no lo ha comprobado nadie, y se le recuerda
+        // una vez. Que fallen se le dice siempre, como sin SuperPowers.
+        const passed = Boolean((tabs.get(tabId) || {}).superAsked);
+        event.testsAsk = !event.superAsk && testcheck.willAsk(tabId, { run: !passed || superpowers.editedAfterPass(tabId) });
         // Lo que dice de las pruebas, contrastado con lo visto: si las da por buenas y fallaron, se
         // le retiene una vez (como al recordatorio, y Codex revisa en el siguiente Stop); si no
         // cuadra de otra forma, solo un aviso en el panel.
@@ -748,6 +782,15 @@ if (!app.requestSingleInstanceLock()) {
     // crecido hasta un escalón (growth.js) o si lleva una clave escrita (secrets.js).
     growth = new Growth({ store, log: appLog });
     secrets = new Secrets({ store, log: appLog });
+    // Antes de decidir si el turno termina, y antes de que empiece otra orden de la terminal, la foto
+    // de la carpeta al día (shell-changes.js): si no, lo que cambió la última orden llegaría tarde (un
+    // turno sin pasada final) o lo que Claude editó se le apuntaría a la orden siguiente. Solo con
+    // SuperPowers y solo si hay algo pendiente; el servidor de avisos pone el tope de la espera.
+    hookServer.prepare = (tabId, eventName, event) => {
+      if (eventName === 'Stop') return isClosing(tabId) ? null : shellChanges.beforeStop(tabId);
+      if (eventName === 'PreToolUse') return shellChanges.beforeCommand(tabId, event.toolName);
+      return null;
+    };
     hookServer.respond = async (tabId, eventName, event, signal) => {
       // Antes de cada herramienta que puede cambiar algo, el plan mira lo que cambió la anterior
       // (plan-files.js): como mucho 1,5 s, y casi siempre ya está mirado.
@@ -827,7 +870,7 @@ if (!app.requestSingleInstanceLock()) {
           const roots = [tab.folder, ...await worktreeRoots(tab.folder)].filter(Boolean);
           const base = tab.cwd && inside(tab.cwd, roots) ? tab.cwd : tab.folder;
           return capture.take(tabId, args, { roots, base, signal }).then((shot) => {
-            superpowers.captured(tabId, shot.images); // la pasada final sabe que ha mirado la pantalla
+            superpowers.captured(tabId, shot.images, shot.widths); // la pasada final sabe que ha mirado la pantalla, y a qué anchos
             if (narrator) narrator.captured(tabId, shot.files); // y el panel «Actividad», sus miniaturas
             if (planTracker && Array.isArray(shot.files)) planTracker.captured(tabId, shot.files.length); // y el punto del plan
             logCdn(tabId, shot);
@@ -896,7 +939,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models,
+      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();
     systemUsage.start();

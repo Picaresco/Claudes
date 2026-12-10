@@ -502,12 +502,14 @@ function createTestReminder({ tabs, log = () => {}, home = os.homedir() }) {
   }
 
   // ¿Hay que retenerlo en este Stop? Se decide al llegar el aviso, sin esperar.
-  function willAsk(tabId) {
+  // run: false → no se le pide que las pase (ya se lo pidió la pasada final de SuperPowers y no ha
+  // cambiado nada después); que fallen sí se le dice.
+  function willAsk(tabId, { run = true } = {}) {
     const tab = tabs.get(tabId);
     if (!tab || tab.testsSkip) return false;
     const now = status(tab);
     if (now.unsure) return false;
-    if (now.run.length && !tab.testsReminded) {
+    if (run && now.run.length && !tab.testsReminded) {
       tab.testsReminded = true;
       tab.testsAnswer = { kind: 'run', list: now.run };
     } else if (now.bad.length && tab.testsEdited && !tab.testsFailTold) {
