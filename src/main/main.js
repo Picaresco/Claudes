@@ -65,6 +65,7 @@ const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
 const { createLauncher } = require('./launch');
+const { createHandoff } = require('./handoff');
 const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
 const { createStyle } = require('./style');
@@ -88,6 +89,7 @@ let stopCards = () => {}; // corta lo que esté preparando las fichas del contex
 let netlog = null; // «Log»: lo que ha visto Claude y lo que sale hacia internet (netlog.js)
 let limits = null; // límites de uso del plan y tokens gastados en cada periodo (limits.js)
 let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profiles.js)
+let handoff = null; // conversaciones que Claude Code tiene en su servicio de segundo plano (handoff.js)
 let models = null; // los modelos que ofrecen ahora Claude Code y Codex (models.js)
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
@@ -273,6 +275,7 @@ const { createPty, startingWith } = createLauncher({
   DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER,
   // Lo que se crea después de abrir la app: se lee en cada arranque.
   get profiles() { return profiles; },
+  get handoff() { return handoff; },
   get contexts() { return contexts; },
   get hookServer() { return hookServer; },
   get models() { return models; },
@@ -744,7 +747,16 @@ if (!app.requestSingleInstanceLock()) {
     const profilesDir = process.env.CLAUDES_USER_DATA && process.env.CLAUDES_PROFILES_DIR ? path.resolve(process.env.CLAUDES_PROFILES_DIR) : undefined;
     profiles = createProfiles({ store, log: appLog, findClaude: sessions.findClaude, env: () => childEnv({}), root: profilesDir, onLogin: (info) => send('profiles:loginStarted', info) });
     profiles.ensure();
-    const accountInfo = () => { const all = profiles.list(); const active = all.find((p) => p.active) || {}; return { email: active.email || null, count: all.length, index: Math.max(0, all.indexOf(active)) }; };
+    // Antes de retomar una conversación se mira si la tiene abierta el servicio de segundo plano de
+    // Claude Code, con cada cuenta (cada una tiene el suyo). Desde la carpeta de la app, como la versión.
+    handoff = createHandoff({
+      findClaude: sessions.findClaude,
+      accounts: () => profiles.list().map((p) => ({ id: p.id, env: profiles.envFor(p.id) })),
+      env: () => childEnv({}),
+      log: appLog,
+      cwd: app.getPath('userData'),
+    });
+    const accountInfo =() => { const all = profiles.list(); const active = all.find((p) => p.active) || {}; return { email: active.email || null, count: all.length, index: Math.max(0, all.indexOf(active)) }; };
     limits.setProfile(profiles.active(), accountInfo());
     profiles.refresh().then(() => { limits.setProfile(profiles.active(), accountInfo()); send('profiles:update', profiles.list()); }).catch((err) => appLog(`perfiles: ${err.message}`));
     profiles.accountInfo = accountInfo;

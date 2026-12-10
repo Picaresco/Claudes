@@ -55,9 +55,49 @@ export function afterExit(view, code, now) {
   };
 }
 
-// Lo que se teclea en una sesión cerrada: 'again' (otra vez igual), 'new' (conversación nueva) o null.
+// Un arranque que no llega a lanzar Claude (res.ok es false): lo que se escribe en la terminal.
+// Si es porque la conversación sigue abierta en el servicio de segundo plano de Claude Code (res.away,
+// src/main/handoff.js), se explica y se apunta lo que se ofrece traer: Intro la trae, con ese mismo
+// ofrecimiento como sí, y N empieza otra. → { error (en rojo), note, hint (lo que se puede pulsar) }
+// y, si se ofrece traerla, changed (la pestaña ha pasado a tener esa conversación).
+export function afterRefusal(view, res) {
+  view.away = res.away || null;
+  if (!view.away) return { error: res.error, note: null, hint: 'Pulsa Intro para reintentar.' };
+  view.resumeFailed = true; // N empieza una nueva
+  // La pestaña se queda con la conversación ofrecida (changed: hay que guardarlo). Una pestaña nueva
+  // que iba a continuar «la última de la carpeta» aún no tenía ninguna: así Intro trae esa misma aunque
+  // entretanto cambie cuál es la última, y al reabrir la app se vuelve a ofrecer. El sí no se guarda.
+  let changed = false;
+  if (view.tab && view.away.session) {
+    changed = view.tab.sessionId !== view.away.session;
+    view.tab.sessionId = view.away.session;
+    view.mode = 'resume';
+  }
+  const busy = view.away.busy ? ' Ahora mismo está trabajando: al traerla, lo que esté haciendo se interrumpe.' : '';
+  return {
+    changed,
+    error: res.error || null,
+    note: `Esta conversación sigue abierta en segundo plano en Claude Code, fuera de ClaudHome, y mientras esté allí no se puede retomar aquí.${busy}`,
+    hint: `Pulsa Intro para cerrarla allí y traerla a esta pestaña con todo su historial${res.error ? ' (otro intento)' : ''}, o N para empezar una conversación nueva y dejar aquella como está.`,
+  };
+}
+
+// Un texto en líneas de `cols` columnas como mucho, sin partir palabras (la terminal parte por letras).
+export function wrapText(text, cols) {
+  const width = Math.max(20, cols | 0);
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(' ')) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// Lo que se teclea en una sesión cerrada: 'again' (otra vez igual), 'back' (traer la conversación que
+// está en segundo plano: afterRefusal), 'new' (conversación nueva) o null.
 export function keyAfterExit(view, data) {
   if (!view.exited) return null;
-  if (data === '\r') return 'again';
+  if (data === '\r') return view.away ? 'back' : 'again';
   return view.resumeFailed && (data === 'n' || data === 'N') ? 'new' : null;
 }

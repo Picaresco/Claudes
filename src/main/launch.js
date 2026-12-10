@@ -14,6 +14,7 @@ const { compactTarget, compactEnv } = require('./project-card');
 const { localStamp, safeFileName } = require('./applog');
 const { shellCommand, childEnv, claudeCommand } = require('./shells');
 const { defaultModel } = require('./claude-config');
+const { handoffEnv } = require('./handoff');
 
 // deps: lo que es de main.js (ver launchPty). → { createPty, startingWith }
 function createLauncher(deps) {
@@ -22,18 +23,22 @@ function createLauncher(deps) {
   const startingWith = new Map();
   let launches = 0; // sesiones arrancadas desde que se abrió la app
   async function createPty(o) {
+    let res = null;
     try {
-      return await launchPty(o);
+      res = await launchPty(o);
+      return res;
     } finally {
       startingWith.delete(o && o.id);
       deps.ptys.unclaim(o && o.id);
+      // Sin proceso lanzado, el tamaño de terminal que se apuntó era para este intento (ptys.dropSize).
+      if (!(res && res.ok) && o && typeof o.id === 'string') deps.ptys.dropSize(o.id);
     }
   }
 
   async function launchPty(o) {
     // Lo de main.js. Parte se crea después de abrir la app (las cuentas, el contexto, el servidor de
     // avisos…): por eso se lee en cada arranque y no al crear esto.
-    const { DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER, profiles, contexts, hookServer, models, review, superpowers, planTracker, optimizeHints } = deps;
+    const { DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER, profiles, contexts, hookServer, models, review, superpowers, planTracker, optimizeHints, handoff } = deps;
     if (!o || typeof o.id !== 'string' || typeof o.cwd !== 'string') return { ok: false, error: 'Petición no válida.' };
     if (!(await isFolder(o.cwd))) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
 
@@ -63,6 +68,13 @@ function createLauncher(deps) {
     const profile = profiles ? profiles.active() : 'principal';
     startingWith.set(o.id, profile);
     const chosen = sessions.plan({ cwd: o.cwd, sessionId: o.sessionId, mode: o.mode, exclude: o.exclude, fresh: o.fresh, profile });
+    // Has aceptado traer una conversación del segundo plano de Claude Code (o.takeBack, handoff.js) y
+    // ya no es la que arrancaría (la han borrado, o la ha abierto otra pestaña): se dice, y no se abre
+    // otra en su lugar como si fuera esa.
+    if (o.takeBack && typeof o.takeBack === 'object' && o.takeBack.session !== chosen.sessionId) {
+      appLog(`sesión ${tabLabel(o.id)}: la conversación que se iba a traer del segundo plano (${String(o.takeBack.session).slice(0, 36)}) ya no se puede retomar aquí`);
+      return { ok: false, error: 'La conversación que ibas a traer ya no se puede retomar aquí (ya no está, o la ha abierto otra pestaña). Pulsa Intro para arrancar sin ella.' };
+    }
     // Dos pestañas nuevas pueden elegir la misma a la vez (la interfaz aún no sabe cuál ha elegido la
     // otra): se la queda la primera, hasta que arranca.
     if (!ptys.claim(chosen.sessionId, o.id)) return { ok: false, error: 'Esa conversación se está abriendo ahora mismo en otra pestaña.' };
@@ -73,6 +85,13 @@ function createLauncher(deps) {
     if (held) {
       appLog(`sesión ${tabLabel(o.id)}: no arranca, su conversación la tiene aún el proceso ${held.pid}, que no ha salido`);
       return { ok: false, error: `El Claude anterior de esta conversación todavía no se ha cerrado (proceso ${held.pid}). Espera unos segundos y vuelve a intentarlo; si sigue igual, cierra ClaudHome y ábrelo de nuevo.` };
+    }
+    // …ni si la tiene abierta el servicio de segundo plano de Claude Code (handoff.js): mientras esté
+    // allí, Claude Code se niega a retomarla. La pestaña lo pregunta y, con el sí (o.takeBack), se
+    // cierra allí antes de seguir.
+    if (chosen.resumed && handoff) {
+      const gate = await handoff.gate({ session: chosen.sessionId, agreed: o.takeBack, label: tabLabel(o.id) });
+      if (!gate.ok) return gate;
     }
     // Plan del panel «Actividad» (plan.js): la lista de tareas de Claude Code, que viene apagada
     // con los modelos nuevos. Si el usuario la ha apagado él mismo, se respeta y no se le pide.
@@ -121,7 +140,9 @@ function createLauncher(deps) {
     if (chosen.resumed && planTracker) planTracker.restore(o.id, chosen.sessionId, await savedTasks(chosen.sessionId));
     for (const plugin of plugins) args.push('--plugin-dir', plugin.dir);
     style.started(o.id, plugins);
-    const extraEnv = { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDES_TAB_ID: o.id, ...(powers ? powerEnv() : {}) };
+    // handoffEnv: sin el traspaso al servicio de segundo plano de Claude Code (← y /background): aquí la
+    // pestaña es la sesión, y una conversación que se va allí no se puede cerrar ni retomar (handoff.js).
+    const extraEnv = { CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1', CLAUDES_TAB_ID: o.id, ...handoffEnv(), ...(powers ? powerEnv() : {}) };
     if (ownTodo === undefined) extraEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS = '1';
     // Autocompactar (tarjeta del proyecto): de serie, «Automático» (null: no se pone la variable y
     // decide Claude Code); con un porcentaje, al llegar la conversación a ese % del contexto Claude

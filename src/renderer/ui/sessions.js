@@ -4,7 +4,7 @@ import { loadIdea } from './ideas.js';
 import { AT_WORK, SVG, THEME, THEME_EXTRA } from './constants.js';
 import { buildContextPanel, syncContextPanel, wireDropChoice } from './context.js';
 import { api, el } from './dom.js';
-import { restart, afterStart, keyAfterExit } from './lifecycle.js';
+import { restart, afterStart, afterRefusal, keyAfterExit, wrapText } from './lifecycle.js';
 import { registerPreviewLinks } from './preview.js';
 import { renderToolbar, renderTabs } from './render.js';
 import { codexWait, promptWatch } from './session-events.js';
@@ -46,7 +46,8 @@ export function createView(tab, mode) {
     } else {
       const what = keyAfterExit(view, data);
       if (what === 'new') view.mode = 'new';
-      if (what) { view.term.reset(); startClaude(view); }
+      // Intro tras «sigue abierta en segundo plano»: es el sí para traerla, y vale solo para lo ofrecido.
+      if (what) { view.term.reset(); startClaude(view, what === 'back' ? { takeBack: view.away } : {}); }
     }
   });
   // Claude Code gira el título mientras trabaja y lo deja en «✳» al parar: hace falta para saber si
@@ -146,7 +147,8 @@ export async function startShell(view) {
   }
 }
 
-export async function startClaude(view) {
+// takeBack: lo que has aceptado traer del segundo plano de Claude Code ({ session, job }, lo ofrecido).
+export async function startClaude(view, { takeBack = null } = {}) {
   const tab = view.tab;
   const mode = view.mode || 'resume';
   const run = (view.run || 0) + 1;
@@ -154,6 +156,8 @@ export async function startClaude(view) {
   view.started = true;
   view.exited = false;
   view.resumeFailed = false;
+  view.away = null; // lo ofrecido era para el arranque anterior
+  if (takeBack) view.term.writeln('\x1b[2mCerrando la conversación en segundo plano para traerla aquí…\x1b[0m');
   view.startedAt = Date.now();
   view.images = new Map(); // otra sesión de Claude: su numeración de imágenes empieza de nuevo
   view.usage = null; // llenado de la conversación: llega con la línea de estado
@@ -169,6 +173,7 @@ export async function startClaude(view) {
     model: tab.model || null, effort: tab.effort || null, // los elegidos para la pestaña (su tarjeta)
     superpowers: tab.superpowers === true, // el botón «SuperPowers» de la barra (ui/superpowers.js)
     fresh: freshFor(tab), // la cuenta con la que le toca empezar una conversación nueva (account-switch.js)
+    takeBack, // el sí para cerrar en segundo plano la conversación y traerla (src/main/handoff.js)
     initGit, // recién encendido con Codex: git local si la carpeta no tiene (src/main/git-init.js)
     // Autocompactar (null: «Automático») y el tamaño del contexto que se vio la última vez.
     compact: Number.isFinite(tab.compact) ? tab.compact : null, ctxSize: tab.ctxSize || null,
@@ -180,10 +185,16 @@ export async function startClaude(view) {
     view.started = false;
     view.exited = true;
     setStatus(view, 'exited');
-    view.term.writeln(`\x1b[31m${res.error}\x1b[0m`);
-    view.term.writeln('\x1b[2mPulsa Intro para reintentar.\x1b[0m');
+    // (Si la conversación sigue abierta en segundo plano en Claude Code, se explica y se ofrece traerla.)
+    const said = afterRefusal(view, res);
+    const write = (text, on = '', off = '') => { for (const line of wrapText(text, view.term.cols - 1)) view.term.writeln(`${on}${line}${off}`); };
+    if (said.error) write(said.error, '\x1b[31m', '\x1b[0m');
+    if (said.note) write(said.note);
+    write(said.hint, '\x1b[2m', '\x1b[0m');
+    if (said.changed) save();
     return;
   }
+  view.startedAt = Date.now(); // Claude acaba de lanzarse: «no ha podido retomar» se mide desde aquí, no desde los preparativos
   view.resumed = Boolean(res.resumed);
   // Al retomar una conversación de otra cuenta, Claude Code lo pregunta en la terminal: se mira.
   if (res.resumed) promptWatch.start(tab.id);

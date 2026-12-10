@@ -230,7 +230,12 @@ function createPtys({ pty, send, log, label, wait = 2000, alive = pidAlive, forc
     try { entry.proc.resize(cols | 0, rows | 0); } catch { /* el proceso acaba de salir */ }
   }
 
-  return { inOrder, spawn, kill, closeAll, killAll, leave, write, resize, lingering, release, claim, unclaim, holder, has: (id) => ptys.has(id) };
+  // Un arranque que no llega a lanzar nada (no se ha podido, o se pregunta antes: launch.js): el tamaño
+  // apuntado era para ese intento. Hasta el siguiente la terminal puede cambiar de ancho, y sin proceso
+  // la interfaz ya no lo dice: si se quedara, el Claude siguiente se pintaría a un ancho que no es.
+  const dropSize = (id) => { pending.delete(id); };
+
+  return { inOrder, spawn, kill, closeAll, killAll, leave, write, resize, dropSize, lingering, release, claim, unclaim, holder, has: (id) => ptys.has(id) };
 }
 
 module.exports = { createPtys, EXIT };

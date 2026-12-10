@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.1 — 2026-12-10
+- Una conversación ya no se queda atascada «en segundo plano». Si en una sesión pulsabas la flecha izquierda con el cuadro de escribir vacío (o escribías `/background`), Claude Code se llevaba la conversación a su servicio de segundo plano. Después, al cambiar de cuenta, al dormirse la pestaña o al volver a abrir ClaudHome, no se podía retomar: salía en inglés «That session is running in the background» y volver a intentarlo fallaba siempre. Ahora las sesiones de ClaudHome arrancan con ese traspaso apagado, así que ya no puede pasar. Lo demás sigue igual: los agentes, las tareas programadas y las órdenes en segundo plano.
+- Si una conversación ya estaba allí (de antes de actualizar, o por usar `claude --bg` fuera de ClaudHome), la pestaña te lo explica en vez de dar un error: con Intro la cierra allí y la trae a la pestaña con todo su historial, y con N empieza una nueva y deja aquella como está. Si en ese momento estaba trabajando, te avisa de que traerla interrumpe lo que esté haciendo.
+- Si cambiabas el tamaño de la ventana mientras una pestaña esperaba tu respuesta para arrancar (tras un aviso o un error al iniciar), Claude se pintaba con el ancho de antes, con las líneas montadas, hasta el siguiente cambio de tamaño. Ahora arranca con el ancho que tiene la pestaña en ese momento.
+
 ## 0.52.0 — 2026-12-10
 - SuperPowers comprueba mejor lo que Claude entrega, tras repasarlo con los datos de uso real. Lo que Claude cambia con una orden de la terminal (un `sed`, un guion, un formateador) ya tiene su pasada final y su revisión de Codex, cuenta para el recordatorio de pruebas y sale en la tarjeta «Hecho» de la tarea. Antes, esas tareas pasaban como si no hubieran cambiado nada.
 - Si después de la pasada final Claude vuelve a cambiar código o pruebas, se le recuerda una vez pasar las pruebas de nuevo: lo último ya no se queda sin comprobar.
