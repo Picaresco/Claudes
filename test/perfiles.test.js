@@ -15,7 +15,8 @@ const { tempDir } = require('./helpers');
 const MARK = ['NO', 'SE', 'COPIA'].join('-');
 
 // hold: perfiles cuyo inicio de sesión se queda abierto hasta release(nombre, correo) o hasta matarlo.
-function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [], delay = {} } = {}) {
+// baseEnv: lo que ya trae el entorno del usuario (el de los procesos que lanza ClaudHome).
+function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [], delay = {}, baseEnv = {} } = {}) {
   const dir = fs.realpathSync.native(tempDir(t));
   const principal = path.join(dir, 'principal');
   fs.mkdirSync(path.join(principal, 'projects', 'C--proyecto'), { recursive: true });
@@ -67,7 +68,7 @@ function setup(t, { logins = {}, logoutFails = false, plans = {}, hold = [], del
   };
   const root = path.join(dir, 'cuentas');
   const started = [];
-  const profiles = createProfiles({ store, findClaude: () => 'claude.exe', env: () => ({}), root, run, open, onLogin: (info) => started.push(info) });
+  const profiles = createProfiles({ store, findClaude: () => 'claude.exe', env: () => ({ ...baseEnv }), root, run, open, onLogin: (info) => started.push(info) });
   const release = (name, email) => { const go = waiting.get(name); waiting.delete(name); if (go) go(email); };
   // Autoriza en la página sin que Claude Code haya terminado aún (la carrera con cancelar).
   const authorize = (name, email) => loggedIn.set(path.join(root, name).toLowerCase(), email);
@@ -109,7 +110,7 @@ test('usar una cuenta: las sesiones y los ayudantes arrancan con su carpeta; sin
   await s.profiles.add();
   assert.deepEqual(s.profiles.envFor(), {}); // el principal, como siempre
   assert.equal(s.profiles.setActive('cuenta-2').ok, true);
-  assert.deepEqual(s.profiles.envFor(), { CLAUDE_CONFIG_DIR: path.join(s.root, 'cuenta-2') });
+  assert.equal(s.profiles.envFor().CLAUDE_CONFIG_DIR, path.join(s.root, 'cuenta-2'));
   assert.equal(s.data.claudeProfile, 'cuenta-2');
   assert.equal(s.profiles.setActive('no-existe').ok, false);
   assert.equal(s.profiles.setActive('principal').ok, true);
@@ -117,6 +118,82 @@ test('usar una cuenta: las sesiones y los ayudantes arrancan con su carpeta; sin
   const failed = await s.profiles.add(); // cuenta-3: la ventana se cierra sin iniciar sesión
   assert.equal(failed.ok, false);
   assert.equal(s.profiles.setActive('cuenta-3').ok, false);
+});
+
+// Claude Code escribe sin preguntar en la memoria de su carpeta de configuración. En una cuenta añadida
+// esa carpeta (projects) es una unión a la de la principal: ve que el archivo está en realidad en otra
+// carpeta protegida y pregunta en cada cambio, sin opción de «no volver a preguntar» (visto en real con la
+// 2.1.345: una pregunta por cada nota de memoria). Diciéndole la carpeta de verdad, la memoria es la
+// misma y no pregunta.
+test('una cuenta añadida guarda la memoria por su ruta de verdad: Claude Code no pregunta al guardarla', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.refresh();
+  await s.profiles.add();
+  const dir = path.join(s.root, 'cuenta-2');
+  const shared = { CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_REMOTE_MEMORY_DIR: s.principal };
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), shared);
+  assert.deepEqual(s.profiles.envOf('cuenta-2'), shared); // también lo que pregunta un ayudante por esa pestaña
+  // La principal no lo necesita: su memoria ya está en su carpeta.
+  assert.deepEqual(s.profiles.envFor('principal'), {});
+  // Lo que se le dice es la carpeta de la principal, no la unión: por la unión volvería a preguntar.
+  assert.equal(fs.lstatSync(s.profiles.envFor('cuenta-2').CLAUDE_CODE_REMOTE_MEMORY_DIR).isSymbolicLink(), false);
+  // Si las conversaciones de ese perfil no están unidas a las de la principal (tiene su carpeta), su
+  // memoria es la suya y está en su sitio: no se le dice otra.
+  fs.rmdirSync(path.join(dir, 'projects'));
+  fs.mkdirSync(path.join(dir, 'projects', 'C--suyo'), { recursive: true });
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), { CLAUDE_CONFIG_DIR: dir });
+  assert.ok(fs.existsSync(path.join(s.principal, 'projects', 'C--proyecto', 'conv.jsonl'))); // quitar la unión no borra lo de la principal
+  // Una unión a otra carpeta tampoco: esa memoria no es la de la principal.
+  fs.rmSync(path.join(dir, 'projects'), { recursive: true });
+  const other = path.join(s.dir, 'otra', 'projects');
+  fs.mkdirSync(other, { recursive: true });
+  fs.symlinkSync(other, path.join(dir, 'projects'), 'junction');
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), { CLAUDE_CONFIG_DIR: dir });
+  // Vuelta a unir con la de la principal (lo hace ClaudHome al arrancar), se le vuelve a decir.
+  fs.rmdirSync(path.join(dir, 'projects'));
+  s.profiles.ensure();
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), shared);
+  // Con la unión rota (la carpeta de la principal ya no está donde dice), no.
+  fs.renameSync(path.join(s.principal, 'projects'), path.join(s.principal, 'projects-movida'));
+  assert.ok(fs.lstatSync(path.join(dir, 'projects')).isSymbolicLink());
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), { CLAUDE_CONFIG_DIR: dir });
+  fs.renameSync(path.join(s.principal, 'projects-movida'), path.join(s.principal, 'projects'));
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), shared);
+});
+
+test('si el usuario ya dice dónde va la memoria de Claude Code, ClaudHome no lo cambia', async (t) => {
+  const baseEnv = { CLAUDE_CODE_REMOTE_MEMORY_DIR: 'D:\\memoria' };
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' }, baseEnv });
+  await s.profiles.add();
+  const own = { CLAUDE_CONFIG_DIR: path.join(s.root, 'cuenta-2') };
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), own);
+  // En Windows las variables no distinguen mayúsculas: escrita de otra forma es la misma, y también
+  // vacía (dos con distinta caja llegarían repetidas al proceso).
+  delete baseEnv.CLAUDE_CODE_REMOTE_MEMORY_DIR;
+  baseEnv.Claude_Code_Remote_Memory_Dir = '';
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), own);
+  // Sin ella, se le dice la de la principal.
+  delete baseEnv.Claude_Code_Remote_Memory_Dir;
+  assert.deepEqual(s.profiles.envFor('cuenta-2'), { ...own, CLAUDE_CODE_REMOTE_MEMORY_DIR: s.principal });
+});
+
+// La principal puede tener su carpeta dicha con una ruta relativa: a la pestaña le llega entera, porque
+// arranca en la carpeta de su proyecto y no en la de ClaudHome.
+test('la carpeta de memoria que se dice es una ruta completa', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  await s.profiles.add();
+  const relative = path.relative(process.cwd(), s.principal);
+  if (path.isAbsolute(relative)) { t.skip('la carpeta temporal está en otro disco: desde aquí no hay ruta relativa'); return; }
+  process.env.CLAUDE_CONFIG_DIR = relative; // setup lo deja como estaba al terminar
+  assert.equal(s.profiles.envFor('cuenta-2').CLAUDE_CODE_REMOTE_MEMORY_DIR, s.principal);
+});
+
+// Lo que dice envFor llega tal cual al proceso de la pestaña: childEnv no lo quita.
+test('la carpeta de memoria llega al proceso de Claude Code de la pestaña', () => {
+  const { childEnv } = require('../src/main/shells');
+  assert.equal(childEnv({ CLAUDE_CODE_REMOTE_MEMORY_DIR: 'C:\\principal' }).CLAUDE_CODE_REMOTE_MEMORY_DIR, 'C:\\principal');
+  const launch = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'launch.js'), 'utf8');
+  assert.match(launch, /childEnv\(\{ \.\.\.extraEnv, \.\.\.\(profiles \? profiles\.envFor\(profile\) : \{\}\) \}\)/);
 });
 
 test('al arrancar, los perfiles se ponen al día con el principal sin perder lo suyo', async (t) => {
@@ -462,7 +539,7 @@ test('los ayudantes de una pestaña usan su cuenta aunque esté en uso otra; si 
   const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
   await s.profiles.refresh();
   await s.profiles.add();
-  const second = { CLAUDE_CONFIG_DIR: path.join(s.root, 'cuenta-2') };
+  const second = { CLAUDE_CONFIG_DIR: path.join(s.root, 'cuenta-2'), CLAUDE_CODE_REMOTE_MEMORY_DIR: s.principal };
   // En uso la principal; la pestaña sigue con la segunda (trabajaba al cambiar).
   assert.deepEqual(s.profiles.envOf('cuenta-2'), second);
   assert.deepEqual(s.profiles.envOf('principal'), {});

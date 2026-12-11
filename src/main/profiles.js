@@ -31,6 +31,10 @@ const { command } = require('./haiku');
 
 const PRINCIPAL = 'principal';
 const SHARED = ['projects', 'file-history', 'plans', 'tasks', 'todos', 'skills', 'plugins', 'dev-mods', 'chrome', 'sessions', 'session-env', 'paste-cache', 'downloads'];
+// La variable con la que quien lanza Claude Code le dice dónde está la base de su memoria (dentro,
+// projects\<proyecto>\memory). No está en su documentación: si un día deja de valer, vuelve a preguntar
+// al guardar la memoria y no se pierde nada.
+const MEMORY_BASE = 'CLAUDE_CODE_REMOTE_MEMORY_DIR';
 // De .claude.json, lo que se copia al perfil (nada de la cuenta ni claves).
 const SEEDED_TOP = ['hasCompletedOnboarding', 'lastOnboardingVersion', 'theme', 'editorMode', 'autoUpdates', 'mcpServers'];
 const SEEDED_PROJECT = ['hasTrustDialogAccepted', 'hasCompletedProjectOnboarding', 'allowedTools', 'mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers', 'enableAllProjectMcpServers'];
@@ -109,6 +113,12 @@ function linksTo(link, target) {
   } catch { return false; }
 }
 
+// ¿Llevan las dos rutas a la misma carpeta del disco? Más estricto que linksTo: no vale una unión rota
+// ni una que por el nombre parezca la misma y sea otra.
+function sameFolder(a, b) {
+  try { return fs.realpathSync.native(a) === fs.realpathSync.native(b); } catch { return false; }
+}
+
 // store: store.js · findClaude() · env(): entorno base de los procesos (childEnv) · root: carpeta de
 // los perfiles añadidos · run(file, args, opts) → { code, stdout } (para las pruebas) · open(file, args,
 // opts) → proceso (la ventana del inicio de sesión; para las pruebas) · onLogin({ attempt, id, until }): se
@@ -130,10 +140,22 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   const dirOf = (id) => (id === PRINCIPAL ? principalDir() : (find(id) || {}).dir || null);
 
   // El entorno de un proceso de Claude Code con ese perfil.
+  // La memoria de cada proyecto está en projects, que en el perfil es una unión a la de la principal.
+  // Claude Code deja escribir sin preguntar en su carpeta de memoria, pero no si el archivo está en
+  // realidad en otra: por la unión pregunta en cada nota, sin opción de no volver a preguntar (visto en
+  // real con la 2.1.345; una regla de permiso tampoco lo evita). Con MEMORY_BASE se le dice la carpeta de
+  // la principal: la misma memoria, por su ruta de verdad. Solo si projects está unida de verdad (un
+  // perfil con su propia carpeta tiene su memoria en su sitio) y si el usuario no ha dicho ya otra
+  // (basta con que la variable esté, escrita con las mayúsculas que sea: en Windows es la misma, y dos
+  // con distinta caja llegarían repetidas al proceso).
   function envFor(id = activeId) {
     if (id === PRINCIPAL) return {};
     const dir = dirOf(id);
-    return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
+    if (!dir) return {};
+    const main = path.resolve(principalDir());
+    const said = Object.keys(env()).some((name) => name.toUpperCase() === MEMORY_BASE);
+    const shared = !said && sameFolder(path.join(dir, 'projects'), path.join(main, 'projects'));
+    return { CLAUDE_CONFIG_DIR: dir, ...(shared ? { [MEMORY_BASE]: main } : {}) };
   }
 
   // ¿Sigue estando esa cuenta?

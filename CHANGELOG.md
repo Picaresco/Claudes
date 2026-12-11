@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.5 — 2026-12-11
+- Con una cuenta de Claude añadida, Claude Code ya no te pregunta («Do you want to make this edit to …?») cada vez que guarda una nota de la memoria del proyecto. Pasaba porque la memoria se comparte con la cuenta principal por una carpeta enlazada y Claude Code la tomaba por una carpeta ajena; ahora ClaudHome le dice cuál es la carpeta de verdad al abrir cada pestaña, y la memoria sigue siendo la misma con todas las cuentas. En modo planificación, con una cuenta añadida, Claude Code sigue preguntando al escribir el archivo del plan.
+
 ## 0.52.4 — 2026-12-11
 - Un plan a medias ya no sale partido cuando, tras contestarle tú a algo, Claude apunta primero una tarea nueva y después sigue con los pasos que tenía: el plan vuelve entero, con lo ya terminado, y la tarea nueva queda al final. Pasa si el plan había quedado abierto de verdad: Claude acabó preguntándote algo, se le paró, dejó un paso «Trabajando» o le quedaban varios.
 - Un último paso que se dejó para otro día sigue sin pegar su plan al siguiente. Si se retoma en otro encargo, pasa al plan de ahora, lo haga Claude antes o después de apuntar lo nuevo.
