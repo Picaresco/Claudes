@@ -124,7 +124,7 @@ function planMemory(store, { max = MAX_MEMORY } = {}) {
 function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.now, clock, look, log, memory = null } = {}) {
   const plans = new Map(); // id de pestaña → estado
   const queued = new Set();
-  const holds = (st, step) => st.steps.includes(step) || st.parked.includes(step);
+  const holds = (st, step) => st.steps.includes(step) || st.parked.includes(step) || Boolean(st.prev && st.prev.steps.includes(step));
   const watches = createWatches({
     folderOf, log, now,
     changed: (w) => { for (const id of w.users) if ((plans.get(id) || {}).steps?.length) detailChanged(id); },
@@ -144,15 +144,20 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
   // said: el último encargo · request: el que empezó el plan (va en la ficha) · since: lo que llevaba
   // trabajado cada punto en curso al llegar ese encargo · top: el número de tarea más alto que se ha
   // visto · carry: números apuntados de esta conversación que aún no se han leído · kept: lo guardado.
-  const blank = () => ({ steps: [], parked: [], newTask: false, turn: false, full: false, said: '', request: '', since: null, top: 0, carry: [], kept: '', ...details.newState() });
+  // prev: el plan a medias que se acaba de apartar en este encargo, por si resulta que seguía (rejoin) ·
+  // asked y cut: cómo acabó el último turno (preguntando algo, o cortado: Esc, un error, el proceso
+  // cerrado) · open: al llegar el encargo, el plan estaba abierto (isOpen) · moved: los pasos de un
+  // plan no abierto que Claude ha retomado en este encargo · gen: cuántos planes van (para la interfaz).
+  const blank = () => ({ steps: [], parked: [], prev: null, asked: false, cut: false, open: false, moved: [], gen: 0, newTask: false, turn: false, full: false, said: '', request: '', since: null, top: 0, carry: [], kept: '', ...details.newState() });
   const state = (tabId) => {
     if (!plans.has(tabId)) plans.set(tabId, { tab: tabId, session: null, at: 0, ...blank() });
     return plans.get(tabId);
   };
 
   const brief = ({ id, text, status }) => ({ id, text, status });
+  // Sin plan en curso pero con algo pendiente de antes, el panel sigue (total 0): no se pierde de vista.
   const view = (st) => {
-    if (!st || !st.steps.length) return null;
+    if (!st || (!st.steps.length && !st.parked.length)) return null;
     const steps = st.steps.map(brief);
     return {
       steps,
@@ -160,6 +165,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
       total: steps.length,
       at: st.at,
       parked: st.parked.map(brief), // fuera de la cuenta
+      gen: st.gen, // otro número, otro plan (la interfaz olvida lo que se plegó a mano)
     };
   };
   // Para retomarla otro día: los números de las tareas del plan y de lo pendiente de antes.
@@ -192,26 +198,82 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
   const allDone = (st) => st.steps.length > 0 && st.steps.every((s) => s.status === 'done');
   const unfinished = (st) => st.steps.length > 0 && !allDone(st);
   // Un plan nuevo empieza sin lo del anterior.
-  const fresh = (st) => { st.steps = []; st.loose = new Map(); st.removed = []; st.full = false; };
+  const fresh = (st) => { st.steps = []; st.loose = new Map(); st.removed = []; st.full = false; st.gen += 1; };
+  // ¿Un plan abierto? El que está a medias (lo sin terminar, al final; no un paso suelto con otros
+  // terminados detrás) y además quedó así de verdad: Claude acabó preguntando algo, se le cortó, dejó
+  // un paso «en curso» o le quedan varios. Un último paso que se deja para otro día no lo es. Se
+  // mira al llegar el mensaje (st.open): lo que pase después en una consulta sin tareas no cuenta.
+  function isOpen(st) {
+    const first = st.steps.findIndex((s) => s.status !== 'done');
+    const left = first < 0 ? [] : st.steps.slice(first);
+    if (!left.length || left.some((s) => s.status === 'done')) return false;
+    return st.asked || st.cut || left.length > 1 || left[0].status === 'work';
+  }
   // Otro encargo: el plan empieza de cero. Lo que quedó sin terminar (pendiente o a medias) pasa a
   // «Pendiente de antes» tal como está, con su reloj parado: ni se pierde ni pega un plan con otro.
   // El tiempo desde que llegó el encargo no es de los que estaban «en curso»: se quedan con lo que
-  // llevaban entonces (since).
+  // llevaban entonces (since). Los pasos que Claude ya ha retomado en este encargo (moved) no se
+  // quedan atrás: son los primeros del plan nuevo, se apunte antes la tarea nueva o se retomen antes ellos.
+  //
+  // Puede que no fuera otro encargo, sino una aclaración a mitad de plan a la que Claude contesta
+  // apuntando una tarea antes de seguir. Eso solo se sabe después: si el plan estaba abierto, se
+  // guarda (prev) hasta el siguiente encargo, y si Claude retoma uno de sus pasos, vuelve entero (rejoin).
   function nextPlan(st) {
-    const left = st.steps.filter((s) => s.status !== 'done');
+    const keep = st.moved.filter((s) => st.steps.includes(s));
+    const left = st.steps.filter((s) => s.status !== 'done' && !keep.includes(s));
+    const prev = st.open ? { steps: [...st.steps], request: st.request, loose: st.loose, removed: st.removed, gen: st.gen } : null;
     for (const step of left) details.park(step, st.since && st.since.has(step) ? st.since.get(step) : undefined);
     st.since = null;
     fresh(st);
+    st.steps = keep;
+    st.request = st.said;
     st.parked = [...st.parked, ...left].slice(-MAX_PARKED);
+    st.prev = prev;
+    st.moved = [];
   }
+  // Era el mismo plan: vuelve como estaba (con lo ya terminado y por su orden), y lo que se ha
+  // apuntado desde entonces queda al final, como añadido con el plan empezado.
+  function rejoin(st) {
+    const old = st.prev;
+    st.prev = null;
+    const back = st.parked.filter((s) => old.steps.includes(s));
+    const added = st.steps.filter((s) => !old.steps.includes(s));
+    st.parked = st.parked.filter((s) => !old.steps.includes(s));
+    st.steps = [...old.steps, ...added];
+    st.gen = old.gen;
+    st.request = old.request;
+    st.loose = new Map([...old.loose, ...st.loose]);
+    st.removed = [...old.removed, ...st.removed];
+    for (const step of added) step.detail.added = true;
+    for (const step of back) details.unpark(st, step, step.status); // el que estaba «en curso» sigue contando
+  }
+  // Un paso que ya no existe (borrado, o su número lo tiene otra tarea) no está aparte ni vuelve con el plan.
+  function gone(st, same) {
+    st.parked = st.parked.filter((s) => !same(s));
+    if (st.prev) st.prev.steps = st.prev.steps.filter((s) => !same(s));
+  }
+  // ¿Trabaja Claude en ese paso con este cambio? Sí si lo pone «en curso» (aunque ya lo estuviera:
+  // dice que sigue con él) o si le cambia el estado de verdad (lo termina o lo reabre). Repetir que
+  // está terminado (p. ej. para corregir su resultado) o cambiarle el título, no. El mismo criterio
+  // vale para un paso del plan, para uno aparcado y para uno terminado del plan recién apartado: así
+  // da igual en qué orden lleguen ese cambio y la tarea nueva.
+  const touches = (step, status) => status === 'work' || (Boolean(status) && status !== step.status);
   // Un cambio en un paso de «Pendiente de antes». Si Claude lo retoma (lo pone en curso o lo
   // termina), vuelve al plan; si es lo primero que hace con un encargo nuevo, el plan empieza con él.
   function parkedChange(st, step, task) {
     const drop = () => { st.parked = st.parked.filter((s) => s !== step); };
-    if (task.status === 'deleted') { drop(); return; }
+    if (task.status === 'deleted') { gone(st, (s) => s === step); return; }
     if (task.subject) step.text = clip(task.subject);
     details.describe(st, step, task);
     const status = STATUS[task.status];
+    if (st.prev && st.prev.steps.includes(step) && touches(step, status)) {
+      rejoin(st);
+      st.newTask = false;
+      st.since = null;
+      details.setStatus(st, step, status);
+      return;
+    }
+    if (status === 'todo') details.setStatus(st, step, 'todo'); // deja de estar «en curso», pero sigue aparte
     if (status !== 'work' && status !== 'done') return;
     drop();
     if (st.newTask) nextPlan(st);
@@ -222,6 +284,20 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     st.steps.push(step);
     details.unpark(st, step, status);
   }
+  // Un cambio en un paso ya terminado del plan que se acaba de apartar (solo está en prev). Borrado,
+  // deja de ser suyo; reabierto, es que el plan seguía: vuelve entero. Devuelve si cambia lo que se ve.
+  function keptChange(st, step, task) {
+    if (task.status === 'deleted') { gone(st, (s) => s === step); return false; }
+    if (task.subject) step.text = clip(task.subject);
+    details.describe(st, step, task); // lo que se corrija de él (su resultado) vuelve con el plan
+    const status = STATUS[task.status];
+    if (!touches(step, status)) return false;
+    rejoin(st);
+    st.newTask = false;
+    st.since = null;
+    details.setStatus(st, step, status);
+    return true;
+  }
 
   function event(tabId, ev) {
     if (!ev || typeof ev.event !== 'string') return;
@@ -231,7 +307,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     if (ev.sessionId && ev.sessionId !== st.session) {
       // Un agente de la conversación anterior que aún trabaja: lo que cambie no es de este plan.
       if (narr.agentId) { watches.event(tabId, ev, null); return; }
-      const had = st.steps.length > 0;
+      const had = Boolean(view(st)); // también si solo se veía lo pendiente de antes
       if (st.session) {
         Object.assign(st, blank());
         watches.release(tabId);
@@ -241,7 +317,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
       // tareas): lo que tenía sin cerrar sigue apuntado como pendiente de antes para la próxima vez.
       const saved = memory ? memory.get(st.session) : null;
       if (saved) Object.assign(st, { top: saved.top, carry: [...saved.parked, ...saved.steps] });
-      if (had && !st.steps.length) changed(tabId, st);
+      if (had && !view(st)) changed(tabId, st);
     }
     // El número más alto que se ha visto apuntar (también a un agente: comparten la lista, y lo
     // suyo no cambia el plan, así que se guarda aquí).
@@ -256,7 +332,8 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     const mid = typeof ev.midTurn === 'boolean' ? ev.midTurn : st.turn;
     if (!narr.agentId) {
       if (ev.event === 'UserPromptSubmit' && !ev.agentReport) st.turn = true;
-      else if (ev.event === 'StopFailure' || ev.event === 'Interrupted' || (ev.event === 'Stop' && !ev.superAsk && !ev.testsAsk && !ev.claimAsk)) st.turn = false;
+      else if (ev.event === 'StopFailure' || ev.event === 'Interrupted') Object.assign(st, { turn: false, asked: false, cut: true });
+      else if (ev.event === 'Stop' && !ev.superAsk && !ev.testsAsk && !ev.claimAsk) Object.assign(st, { turn: false, asked: narr.asks === true, cut: false });
     }
     // Con un plan, se mira lo que cambia en la carpeta (desde que se apunta el primer punto).
     const planning = !narr.agentId && ev.event === 'PreToolUse' && (ev.toolName === 'TaskCreate' || ev.toolName === 'TodoWrite');
@@ -272,9 +349,13 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
       // Un encargo nuevo si el plan anterior ya estaba terminado o el turno había acabado: lo
       // siguiente que se apunte es otro plan. Un mensaje a mitad de turno sigue en el mismo.
       if (st.steps.length && (allDone(st) || !mid)) {
-        if (!st.newTask) st.since = worked;
+        // Cómo estaba el plan al quedar pendiente de sustituir. Si desde el mensaje anterior no se
+        // ha tocado (una consulta sin tareas), vale lo que se vio entonces.
+        if (!st.newTask || (!mid && st.moved.length)) Object.assign(st, { since: worked, open: isOpen(st) });
         st.newTask = true;
+        if (!mid) st.moved = []; // lo retomado en el encargo anterior ya no es de este
       }
+      if (!mid) st.prev = null; // otro mensaje con el turno ya cerrado: lo apartado antes ya no vuelve entero
       return;
     }
     if (ev.event !== 'PostToolUse') return;
@@ -285,7 +366,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
       st.since = null;
       // Una tarea con el número de un paso aparcado (también el que se acaba de aparcar): Claude
       // Code ha empezado otra lista y aquel ya no existe.
-      st.parked = st.parked.filter((s) => s.id !== task.id);
+      gone(st, (s) => s.id === task.id);
       st.carry = st.carry.filter((id) => id !== task.id);
       // Sin puntos, empieza un plan; salvo si en este mismo encargo se acaba de quitar el último:
       // entonces es el mismo plan, rehecho, y se conserva lo quitado.
@@ -307,18 +388,24 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     } else if (ev.toolName === 'TaskUpdate' && task && task.id) {
       const step = st.steps.find((s) => s.id === task.id);
       const old = step ? null : st.parked.find((s) => s.id === task.id);
-      if (!step && !old) return; // de un plan anterior o de otra sesión
-      if (old) parkedChange(st, old, task);
+      if (!step && !old) {
+        const kept = st.prev ? st.prev.steps.find((s) => s.id === task.id) : null;
+        if (!kept || !keptChange(st, kept, task)) return; // de un plan anterior o de otra sesión
+      } else if (old) parkedChange(st, old, task);
       else if (task.status === 'deleted') {
         details.removedStep(st, step);
         st.steps = st.steps.filter((s) => s !== step);
         if (!st.steps.length) watches.release(tabId); // sin plan, no se mira la carpeta
       } else {
-        const was = step.status;
+        const touched = touches(step, STATUS[task.status]);
         if (STATUS[task.status]) details.setStatus(st, step, STATUS[task.status]);
-        // Claude avanza el plan que tenía: sigue vivo, y lo que apunte después es suyo. Repetir
-        // el estado que ya tenía no es avanzar.
-        if (step.status !== was && step.status !== 'todo') { st.newTask = false; st.since = null; }
+        // Claude trabaja en un paso del plan que tenía (touches). Si el plan estaba abierto, sigue
+        // vivo y lo que apunte después es suyo. Si no (un paso que quedó de otro día), aún puede
+        // ser otro encargo: se apunta (moved) y, si después llega una tarea nueva, el plan nuevo
+        // empieza con él.
+        if (touched) {
+          if (st.newTask && !st.open) { if (!st.moved.includes(step)) st.moved.push(step); } else Object.assign(st, { newTask: false, since: null });
+        }
         if (task.subject) details.retitle(st, step, clip(task.subject));
         details.describe(st, step, task);
       }
@@ -366,7 +453,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
       // Las de número mayor que el último visto se apuntaron después; las demás que no estén
       // guardadas son de planes ya cerrados.
       const mine = [...saved.steps.map((id) => byId.get(id)).filter(Boolean), ...tasks.filter((task) => Number(task.id) > saved.top)];
-      st.steps = mine.slice(-MAX_STEPS).map(step);
+      st.steps = mine.map(step); // todos los que tenía: el tope es solo para apuntar tareas nuevas
       st.parked = saved.parked.map((id) => byId.get(id)).filter((task) => task && task.status !== 'completed').slice(-MAX_PARKED).map(step);
     } else st.steps = tasks.slice(-MAX_STEPS).map(step);
     st.top = Math.max(saved ? saved.top : 0, ...tasks.map((task) => Number(task.id)).filter(Number.isFinite));
@@ -399,10 +486,12 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     const st = plans.get(tabId);
     if (st && details.captured(st, count)) detailChanged(tabId);
   }
-  function exited(tabId) {
+  // open: si main.js daba el turno por abierto (lo sabe mejor: puede estar retenido por una revisión).
+  function exited(tabId, open) {
     watches.exited(tabId);
     const st = plans.get(tabId);
-    if (st) st.turn = false; // su turno ha acabado con él
+    if (st && (typeof open === 'boolean' ? open : st.turn)) Object.assign(st, { turn: false, asked: false, cut: true }); // su turno ha acabado con él, a medias
+    else if (st) st.turn = false;
     if (st && details.stopped(st)) detailChanged(tabId);
   }
 

@@ -209,6 +209,18 @@ function testCounts(text) {
   return null;
 }
 
+// ¿Termina el mensaje preguntando algo? Alguna de sus tres últimas líneas con texto acaba en
+// interrogación (sin contar las marcas de formato ni las comillas que la cierren). No cuentan el
+// código ni las citas, y una lista de opciones al final es parte de la pregunta que la presenta.
+function endsAsking(text) {
+  if (typeof text !== 'string') return false;
+  const plain = text.slice(-20000).replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, '\n').replace(/`[^`\n]*`/g, ' ');
+  const lines = plain.split(/\r?\n/).map((line) => line.trim().replace(/[\s*_~"'»”)\]]+$/, '')).filter((line) => line && !line.startsWith('>'));
+  const asks = (line) => /[?？]$/.test(line);
+  while (lines.length && /^(?:[-*•–]|\d+[.)])\s/.test(lines[lines.length - 1]) && !asks(lines[lines.length - 1])) lines.pop();
+  return lines.slice(-3).some(asks);
+}
+
 // Del aviso entero, lo del panel «Actividad»: el paso, de qué agente es (si no es Claude), el
 // registro de la conversación, la última respuesta (al pararse) y el error (si ha fallado), y de
 // lo ya hecho, las líneas cambiadas y el resultado de las pruebas.
@@ -226,6 +238,8 @@ function narration(eventName, payload) {
     transcript: s(payload.transcript_path, 4000),
     // Entera (hasta 6 000 caracteres): el contraste de lo que dice (claims.js) no debe perder una salvedad del final.
     last: s(payload.last_assistant_message, 6000),
+    // Si al pararse termina preguntando algo (plan.js: lo que conteste el usuario sigue el plan que había).
+    asks: eventName === 'Stop' ? endsAsking(payload.last_assistant_message) : null,
     error: eventName === 'PostToolUseFailure' ? s(payload.error, 400) : null,
     interrupted: payload.is_interrupt === true,
     // Lo que sigue en segundo plano (plan-files.js): la orden que se queda trabajando y, al
@@ -739,4 +753,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks };

@@ -21,6 +21,18 @@ export function timeText(step, elapsed = 0) {
   return step.partial ? `al menos ${text}` : text;
 }
 
+// En qué está el plan del panel (ui/plan.js): none (no hay nada que enseñar), empty (sin plan en
+// curso: solo lo pendiente de antes), done (terminado) u open. Al pasar de uno a otro, el panel
+// vuelve a lo de siempre: desplegado mientras se trabaja, plegado al terminar.
+export function planKind(plan) {
+  if (!plan) return 'none';
+  if (!plan.total) return 'empty';
+  return plan.done === plan.total ? 'done' : 'open';
+}
+// ¿Es otro plan, o el mismo en otro momento? gen: el número de plan que da plan.js. Lo que se
+// plegó a mano no pasa de un plan al siguiente.
+export const planMoved = (before, now) => planKind(before) !== planKind(now) || Boolean(before && now && before.gen !== now.gen);
+
 const doneCount = (steps) => steps.filter((s) => s.status === 'done').length;
 // El título. removed: los puntos quitados con el plan ya empezado ({ names, total }).
 export function titleText(steps, removed = null) {

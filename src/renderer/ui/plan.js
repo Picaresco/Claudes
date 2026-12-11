@@ -6,6 +6,7 @@
 // al pie, en «Pendiente de antes». «Ver detalle» abre la ficha con todo lo de cada punto (plan-sheet.js).
 import { api, $, el } from './dom.js';
 import { openPlanSheet, closePlanSheet, planSheetTab, wirePlanSheet } from './plan-sheet.js';
+import { planMoved } from './plan-sheet-data.js';
 
 const plans = new Map(); // id de pestaña → { steps, done, total } o null
 const asked = new Set(); // pestañas cuyo plan ya se ha pedido al proceso principal
@@ -84,10 +85,14 @@ export function renderPlan(tabId) {
   box.classList.toggle('finished', done);
   $('#plan-head').setAttribute('aria-expanded', String(!fold));
   $('#plan-head').title = fold ? 'Ver los pasos del plan' : 'Plegar el plan';
+  // Sin plan en curso (total 0) el panel sigue por lo que quedó pendiente de antes: sin cuenta, sin
+  // barra y sin «Ver detalle», que ahí no tienen nada que enseñar (styles.css, .empty).
+  const none = !plan.total;
+  box.classList.toggle('empty', none);
   // Corto, para que quepa al lado de «Ver detalle» (fitHead); entero, al pasar el ratón.
-  $('#plan-count').replaceChildren(...(done ? [el('span', 'plan-word', 'Terminado · ')] : []), `${plan.done} de ${plan.total}`);
-  $('#plan-count').title = `${plan.done} de ${plan.total} terminados`;
-  $('#plan-fill').style.width = `${Math.round((plan.done / plan.total) * 100)}%`;
+  $('#plan-count').replaceChildren(...(done ? [el('span', 'plan-word', 'Terminado · ')] : []), none ? 'nada en curso' : `${plan.done} de ${plan.total}`);
+  $('#plan-count').title = none ? 'No hay ningún plan en curso' : `${plan.done} de ${plan.total} terminados`;
+  $('#plan-fill').style.width = none ? '0%' : `${Math.round((plan.done / plan.total) * 100)}%`;
   const list = $('#plan-list');
   const parked = Array.isArray(plan.parked) ? plan.parked : [];
   box.classList.toggle('has-old', parked.length > 0);
@@ -106,11 +111,13 @@ export function renderPlan(tabId) {
 
 function setPlan(tabId, plan) {
   const before = plans.get(tabId);
-  plans.set(tabId, plan && Array.isArray(plan.steps) && plan.steps.length ? plan : null);
-  // Al empezar o terminar un plan, vuelve a lo de siempre: desplegado mientras se trabaja,
-  // plegado al terminar.
-  if (finished(before) !== finished(plans.get(tabId)) || !before) folded.delete(tabId);
-  if (!plans.get(tabId) && planSheetTab() === tabId) closePlanSheet({ now: true }); // ya no hay plan
+  // Hay algo que enseñar si hay plan o, sin él, algo pendiente de antes.
+  const any = plan && Array.isArray(plan.steps) && (plan.steps.length > 0 || (Array.isArray(plan.parked) && plan.parked.length > 0));
+  plans.set(tabId, any ? plan : null);
+  // Al empezar o terminar un plan (o quedarse sin él), vuelve a lo de siempre: desplegado mientras
+  // se trabaja, plegado al terminar. Lo que se plegó a mano no pasa de un plan al siguiente.
+  if (planMoved(before, plans.get(tabId))) folded.delete(tabId);
+  if (!(any && plan.steps.length) && planSheetTab() === tabId) closePlanSheet({ now: true }); // ya no hay plan
   onChange(tabId);
 }
 

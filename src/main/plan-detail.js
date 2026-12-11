@@ -372,7 +372,8 @@ function createPlanDetail({ now = Date.now, clock = () => performance.now(), fol
   function looked(w, items, edits, lost, states) {
     // Un punto de una pestaña que mira otra carpeta (una que contiene esta, o al revés) lo cuenta
     // su propia vigilancia: aquí, solo los de las pestañas de esta.
-    const mine = (step) => states.some((st) => st.steps.includes(step) || st.parked.includes(step));
+    // También los aparcados y los del plan recién apartado (prev), que puede volver entero.
+    const mine = (step) => states.some((st) => st.steps.includes(step) || st.parked.includes(step) || Boolean(st.prev && st.prev.steps.includes(step)));
     for (const item of items) {
       if (item.owner && !mine(item.owner)) continue;
       if (!item.owner) {

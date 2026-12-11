@@ -107,17 +107,43 @@ test('si Claude avanza el plan tras el mensaje, lo que añada después es del mi
   plans.event('t1', created('4', 'Un paso más'));
   assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['Uno', 'Dos', 'Tres', 'Un paso más'], []]);
 
-  // Repetir el estado que ya tenía (o borrar un paso) no es avanzar: lo siguiente es otro plan.
-  const other = createPlanTracker();
-  other.event('t1', hook('UserPromptSubmit'));
-  for (const [id, text] of [['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres']]) other.event('t1', created(id, text));
-  other.event('t1', updated('1', 'in_progress'));
-  other.event('t1', hook('Stop'));
-  other.event('t1', hook('UserPromptSubmit'));
-  other.event('t1', updated('1', 'in_progress'));
-  other.event('t1', updated('3', 'deleted'));
-  other.event('t1', created('4', 'Cuatro'));
-  assert.deepEqual([texts(other.get('t1')), before(other.get('t1'))], [['Cuatro'], ['Uno', 'Dos']]);
+  // Decir otra vez que un paso sigue «en curso» también es seguir con el plan.
+  const paused = (first) => {
+    const other = createPlanTracker();
+    other.event('t1', hook('UserPromptSubmit'));
+    for (const [id, text] of [['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres']]) other.event('t1', created(id, text));
+    other.event('t1', updated('1', first));
+    other.event('t1', hook('Stop'));
+    other.event('t1', hook('UserPromptSubmit'));
+    other.event('t1', updated('1', first)); // el mismo estado que ya tenía
+    other.event('t1', updated('3', 'deleted'));
+    other.event('t1', created('4', 'Cuatro'));
+    return [texts(other.get('t1')), before(other.get('t1'))];
+  };
+  assert.deepEqual(paused('in_progress'), [['Uno', 'Dos', 'Cuatro'], []]);
+  // Repetir que uno está terminado (p. ej. para corregir su resultado) o borrar un paso, no: lo siguiente es otro plan.
+  assert.deepEqual(paused('completed'), [['Cuatro'], ['Dos']]);
+});
+
+test('da igual que Claude toque antes el plan que tenía o apunte antes la tarea nueva', () => {
+  // Un plan abierto («Preparar» terminado, «Publicar» en curso) y otro mensaje. change: lo que hace con el plan que tenía.
+  const both = (change) => [true, false].map((createFirst) => {
+    const plans = deferred({ left: 'in_progress', create: createFirst });
+    plans.event('t1', change);
+    if (!createFirst) plans.event('t1', created('3', 'Corregir la factura'));
+    return shown(plans);
+  });
+  const same = (change, expected) => { const [a, b] = both(change); assert.deepEqual(a, expected); assert.deepEqual(b, expected); };
+  same(updated('2', 'in_progress'), [[['Preparar', 'done'], ['Publicar', 'work'], ['Corregir la factura', 'todo']], [], 'El primero']); // repite «en curso»
+  same(updated('2', 'completed'), [[['Preparar', 'done'], ['Publicar', 'done'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  same(updated('2', 'pending'), [[['Preparar', 'done'], ['Publicar', 'todo'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  same(updated('1', 'pending'), [[['Preparar', 'todo'], ['Publicar', 'work'], ['Corregir la factura', 'todo']], [], 'El primero']); // reabre el terminado
+  same(updated('1', 'in_progress'), [[['Preparar', 'work'], ['Publicar', 'work'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  // Lo que no es trabajar en él (repetir que está terminado, cambiarle el título) deja el plan aparte en los dos órdenes.
+  for (const change of [updated('1', 'completed'), updated('1', undefined, { subject: 'Preparar (bis)' })]) {
+    const [a, b] = both(change);
+    assert.deepEqual([a[0], a[2], b[0], b[2]], [[['Corregir la factura', 'todo']], 'El segundo', [['Corregir la factura', 'todo']], 'El segundo']);
+  }
 });
 
 test('lo pendiente de antes vuelve al plan si Claude lo retoma, y se va si lo borra', () => {
@@ -167,16 +193,281 @@ test('lo pendiente de antes vuelve al plan si Claude lo retoma, y se va si lo bo
   assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['De la nueva'], []]);
 });
 
+test('si Claude apunta una tarea y después sigue con el plan que tenía, el plan vuelve entero', () => {
+  const plans = createPlanTracker();
+  plans.event('t1', hook('UserPromptSubmit'));
+  for (const [id, text] of [['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres'], ['4', 'Cuatro']]) plans.event('t1', created(id, text));
+  plans.event('t1', updated('1', 'completed'));
+  plans.event('t1', updated('2', 'in_progress'));
+  plans.event('t1', hook('Stop')); // se para a preguntar algo, con el plan a medias
+  plans.event('t1', hook('UserPromptSubmit')); // «sí, y añade esto»
+  plans.event('t1', created('5', 'Lo añadido'));
+  // Hasta aquí puede ser otro encargo: plan nuevo, y lo de antes aparte.
+  assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['Lo añadido'], ['Dos', 'Tres', 'Cuatro']]);
+  // Sigue con un paso del plan que tenía: era el mismo plan. Vuelve entero, con lo ya terminado, y lo añadido al final.
+  plans.event('t1', updated('2', 'completed'));
+  let plan = plans.get('t1');
+  assert.deepEqual([plan.steps.map((s) => [s.text, s.status]), before(plan), plan.done, plan.total],
+    [[['Uno', 'done'], ['Dos', 'done'], ['Tres', 'todo'], ['Cuatro', 'todo'], ['Lo añadido', 'todo']], [], 2, 5]);
+  plans.event('t1', updated('3', 'in_progress'));
+  plans.event('t1', created('6', 'Otro más'));
+  plan = plans.get('t1');
+  assert.deepEqual([texts(plan), plan.steps[2].status, before(plan)], [['Uno', 'Dos', 'Tres', 'Cuatro', 'Lo añadido', 'Otro más'], 'work', []]);
+
+  // Un paso que se borró mientras estaba aparte no vuelve con el plan.
+  const cut = createPlanTracker();
+  cut.event('t1', hook('UserPromptSubmit'));
+  for (const [id, text] of [['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres']]) cut.event('t1', created(id, text));
+  cut.event('t1', updated('1', 'completed'));
+  cut.event('t1', hook('Stop', { last_assistant_message: 'Hecho el primero.\n\n**¿Sigo con los otros dos?**' }));
+  cut.event('t1', hook('UserPromptSubmit'));
+  cut.event('t1', created('4', 'Lo añadido'));
+  cut.event('t1', updated('3', 'deleted'));
+  cut.event('t1', updated('2', 'in_progress'));
+  assert.deepEqual([texts(cut.get('t1')), before(cut.get('t1'))], [['Uno', 'Dos', 'Lo añadido'], []]);
+});
+
+// Un plan con «Preparar» terminado y «Publicar» sin hacer; después, otro mensaje y una tarea nueva.
+// end: cómo acaba el primer turno · left: en qué estado queda «Publicar».
+// create: si Claude apunta ya la tarea nueva (false: aún no ha hecho nada con el segundo mensaje).
+function deferred({ end = hook('Stop'), left = null, create = true } = {}) {
+  const plans = createPlanTracker();
+  plans.event('t1', hook('UserPromptSubmit', {}, { request: 'El primero' }));
+  plans.event('t1', created('1', 'Preparar'));
+  plans.event('t1', created('2', 'Publicar'));
+  plans.event('t1', updated('1', 'completed'));
+  if (left) plans.event('t1', updated('2', left));
+  plans.event('t1', end);
+  plans.event('t1', hook('UserPromptSubmit', {}, { request: 'El segundo' }));
+  if (create) plans.event('t1', created('3', 'Corregir la factura'));
+  return plans;
+}
+const shown = (plans) => [plans.get('t1').steps.map((s) => [s.text, s.status]), before(plans.get('t1')), plans.detail('t1').request];
+
+test('un último paso que se dejó para otro día no trae de vuelta su plan', () => {
+  // Claude acabó sin más («queda Publicar para cuando quieras»): lo de ahora es otro encargo, aunque
+  // en él se haga también aquel paso, antes o después de lo nuevo.
+  const end = hook('Stop', { last_assistant_message: 'Hecho. Queda «Publicar» para cuando quieras.' });
+  let plans = deferred({ end });
+  plans.event('t1', updated('3', 'in_progress'));
+  plans.event('t1', updated('2', 'completed'));
+  assert.deepEqual(shown(plans), [[['Corregir la factura', 'work'], ['Publicar', 'done']], [], 'El segundo']);
+  plans = deferred({ end });
+  plans.event('t1', updated('2', 'in_progress'));
+  assert.deepEqual(shown(plans), [[['Corregir la factura', 'todo'], ['Publicar', 'work']], [], 'El segundo']);
+  // Da igual el orden: si primero termina aquel paso, el plan se ve entero mientras no haya nada
+  // nuevo; al apuntar la tarea nueva es otro plan, que empieza con lo retomado.
+  plans = deferred({ end, create: false });
+  plans.event('t1', updated('2', 'completed'));
+  assert.deepEqual(shown(plans), [[['Preparar', 'done'], ['Publicar', 'done']], [], 'El primero']);
+  plans.event('t1', created('3', 'Corregir la factura'));
+  assert.deepEqual(shown(plans), [[['Publicar', 'done'], ['Corregir la factura', 'todo']], [], 'El segundo']);
+  // Lo retomado en un encargo no pasa al siguiente: ahí ya es un paso terminado más.
+  plans = deferred({ end, create: false });
+  plans.event('t1', updated('2', 'completed'));
+  plans.event('t1', hook('Stop'));
+  plans.event('t1', hook('UserPromptSubmit', {}, { request: 'El tercero' }));
+  plans.event('t1', created('3', 'Corregir la factura'));
+  assert.deepEqual(shown(plans), [[['Corregir la factura', 'todo']], [], 'El tercero']);
+  // Una consulta entre medias (sin tareas) que acaba en pregunta, o que se corta, no abre aquel plan.
+  for (const between of [hook('Stop', { last_assistant_message: '¿Te lo explico con más detalle?' }), { event: 'Interrupted' }]) {
+    plans = deferred({ end, create: false });
+    plans.event('t1', between);
+    plans.event('t1', hook('UserPromptSubmit', {}, { request: 'El tercero' }));
+    plans.event('t1', created('3', 'Corregir la factura'));
+    plans.event('t1', updated('2', 'completed'));
+    assert.deepEqual(shown(plans), [[['Corregir la factura', 'todo'], ['Publicar', 'done']], [], 'El tercero']);
+  }
+});
+
+test('si el proceso se cierra con el turno abierto, el plan quedó a medias', () => {
+  // Lo dice main.js: el plan ha podido ver un Stop que en realidad se retuvo (la revisión de Codex).
+  const after = (open) => {
+    const plans = createPlanTracker();
+    plans.event('t1', hook('UserPromptSubmit'));
+    plans.event('t1', created('1', 'Preparar'));
+    plans.event('t1', created('2', 'Publicar'));
+    plans.event('t1', updated('1', 'completed'));
+    plans.event('t1', hook('Stop')); // para el plan, cerrado
+    plans.exited('t1', open);
+    plans.event('t1', hook('UserPromptSubmit'));
+    plans.event('t1', created('3', 'Corregir la factura'));
+    plans.event('t1', updated('2', 'in_progress'));
+    return texts(plans.get('t1'));
+  };
+  assert.deepEqual(after(true), ['Preparar', 'Publicar', 'Corregir la factura']); // retenido: se cortó a medias
+  assert.deepEqual(after(false), ['Corregir la factura', 'Publicar']); // ya había terminado
+  assert.deepEqual(after(undefined), ['Corregir la factura', 'Publicar']); // sin el dato, lo que el plan ha visto
+  assert.match(read('main/main.js'), /planTracker\.exited\(args\[0\], turnsOpen\.has\(args\[0\]\)\)/);
+});
+
+test('un plan que quedó abierto vuelve entero, haga Claude antes lo nuevo o lo que tenía', () => {
+  // Acabó preguntando: lo que diga el usuario es la respuesta.
+  let plans = deferred({ end: hook('Stop', { last_assistant_message: 'Preparado.\n\n¿Publico ya?' }) });
+  plans.event('t1', updated('3', 'in_progress')); // primero lo nuevo…
+  plans.event('t1', updated('3', 'completed'));
+  assert.deepEqual(shown(plans)[1], ['Publicar']);
+  plans.event('t1', updated('2', 'in_progress')); // …y después sigue con lo que tenía
+  assert.deepEqual(shown(plans), [[['Preparar', 'done'], ['Publicar', 'work'], ['Corregir la factura', 'done']], [], 'El primero']);
+  // Se le cortó (Esc, un error): también estaba a medias.
+  for (const end of [{ event: 'Interrupted' }, hook('StopFailure')]) {
+    plans = deferred({ end });
+    plans.event('t1', updated('2', 'completed'));
+    assert.deepEqual(shown(plans), [[['Preparar', 'done'], ['Publicar', 'done'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  }
+  // Dejó un paso «en curso».
+  plans = deferred({ left: 'in_progress' });
+  plans.event('t1', updated('2', 'completed'));
+  assert.deepEqual(shown(plans)[0].map(([text]) => text), ['Preparar', 'Publicar', 'Corregir la factura']);
+
+  // Mientras está apartado: lo que se borra no vuelve, y lo que deja de estar «en curso» vuelve sin estarlo.
+  plans = deferred({ left: 'in_progress' });
+  plans.event('t1', updated('1', 'deleted')); // «Preparar», ya terminado
+  plans.event('t1', updated('2', 'pending'));
+  assert.deepEqual(shown(plans), [[['Publicar', 'todo'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  plans.event('t1', updated('2', 'in_progress'));
+  assert.deepEqual(shown(plans), [[['Publicar', 'work'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  // Reabrir uno de sus pasos terminados también es seguir con él.
+  plans = deferred({ left: 'in_progress' });
+  plans.event('t1', updated('1', 'in_progress'));
+  assert.deepEqual(shown(plans), [[['Preparar', 'work'], ['Publicar', 'work'], ['Corregir la factura', 'todo']], [], 'El primero']);
+  // Con otro mensaje (turno cerrado) ya es otro encargo: retomarlo empieza plan con él.
+  plans = deferred({ left: 'in_progress' });
+  plans.event('t1', updated('3', 'completed'));
+  plans.event('t1', hook('Stop'));
+  plans.event('t1', hook('UserPromptSubmit', {}, { request: 'El tercero' }));
+  plans.event('t1', updated('2', 'completed'));
+  assert.deepEqual(shown(plans), [[['Publicar', 'done']], [], 'El tercero']);
+});
+
+test('se nota si un mensaje termina preguntando algo', () => {
+  const asks = (text) => narration('Stop', { last_assistant_message: text }).asks;
+  for (const text of ['¿Publico ya?', 'Listo.\n\n**¿Lo subo a GitHub?**', 'Hecho.\n¿Sigo?\n', 'Dos opciones:\n- una\n- otra\n\n¿Cuál prefieres?  ', 'Is it ok?\n\nQuedo a la espera.', 'Dime: «¿sigo?»',
+    'Which environment?\n- dev\n- staging\n- prod', '¿Cuál hago?\n\n1. La primera\n2) La segunda', 'Elige:\n- ¿Lo publico ya?\n- ¿Lo dejo para mañana?']) assert.equal(asks(text), true, text);
+  // Ni una cita, ni el código, ni una pregunta que ya quedó atrás.
+  for (const text of ['Hecho.', '¿Hacía falta? No. Ya está hecho.\n\nTodo publicado.\n\nSin pendientes.\n\nFin.', '> Should we publish?\n\nAlready resolved.', 'Ejecuta:\n\n```\necho Ready?\n```\n\nHecho.', 'Ejemplo:\n~~~sh\necho Ready?\n~~~', 'Queda a medias:\n```js\nconst ok = a ? b : c;', 'Usa `git status?` y listo.',
+    'Lo hecho:\n- una cosa\n- otra', '', null, 42]) assert.equal(asks(text), false, String(text));
+  // Aunque sea muy largo, cuenta el final; y solo al pararse.
+  assert.equal(asks(`${'x'.repeat(9000)}\n¿Sigo?`), true);
+  assert.equal(narration('PostToolUse', { last_assistant_message: '¿Sigo?' }).asks, null);
+});
+
+test('retomar un paso suelto de otro encargo no vuelve a pegar los planes', () => {
+  // Como en la captura del fallo: el pendiente quedó en medio, con pasos terminados detrás. Si en el
+  // encargo siguiente Claude lo retoma, se añade al plan de ahora; lo terminado de antes no vuelve.
+  const plans = createPlanTracker();
+  const request = worker(plans);
+  request('A', 4, 2); // A2 pendiente; A3 y A4, terminados
+  plans.event('t1', hook('UserPromptSubmit'));
+  plans.event('t1', created('5', 'B1'));
+  plans.event('t1', updated('2', 'in_progress'));
+  assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['B1', 'A2'], []]);
+
+  // Y un plan a medias que se retoma ya en otro encargo (no en el que se apartó) empieza plan con él.
+  const later = createPlanTracker();
+  later.event('t1', hook('UserPromptSubmit'));
+  for (const [id, text] of [['1', 'Uno'], ['2', 'Dos'], ['3', 'Publicar']]) later.event('t1', created(id, text));
+  later.event('t1', updated('1', 'completed'));
+  later.event('t1', updated('2', 'completed'));
+  later.event('t1', hook('Stop')); // «Publicar» se queda para más adelante
+  later.event('t1', hook('UserPromptSubmit'));
+  later.event('t1', created('4', 'Otra cosa'));
+  later.event('t1', updated('4', 'completed'));
+  later.event('t1', hook('Stop'));
+  later.event('t1', hook('UserPromptSubmit')); // «ahora publica»
+  later.event('t1', updated('3', 'in_progress'));
+  assert.deepEqual([texts(later.get('t1')), before(later.get('t1'))], [['Publicar'], []]);
+
+  // Uno suelto que quedó «en curso» y que Claude deja para después sigue aparte, ya sin estar a medias.
+  const loose = createPlanTracker();
+  loose.event('t1', hook('UserPromptSubmit'));
+  loose.event('t1', created('1', 'A medias'));
+  loose.event('t1', created('2', 'Hecho'));
+  loose.event('t1', updated('1', 'in_progress'));
+  loose.event('t1', updated('2', 'completed'));
+  loose.event('t1', hook('Stop'));
+  loose.event('t1', hook('UserPromptSubmit'));
+  loose.event('t1', created('3', 'Otra cosa'));
+  assert.deepEqual(loose.get('t1').parked.map((s) => [s.text, s.status]), [['A medias', 'work']]);
+  loose.event('t1', updated('1', 'pending'));
+  assert.deepEqual([texts(loose.get('t1')), loose.get('t1').parked.map((s) => [s.text, s.status])], [['Otra cosa'], [['A medias', 'todo']]]);
+});
+
+test('sin plan en curso, lo pendiente de antes se sigue viendo', () => {
+  const start = (memory = null) => {
+    const plans = createPlanTracker({ memory });
+    worker(plans)('A', 3, 2); // A2 pendiente, en medio
+    plans.event('t1', hook('UserPromptSubmit'));
+    plans.event('t1', created('4', 'Otra cosa'));
+    plans.event('t1', updated('4', 'deleted')); // Claude la quita: el plan se queda sin pasos
+    return plans;
+  };
+  let plans = start();
+  let plan = plans.get('t1');
+  assert.deepEqual([plan.steps, plan.done, plan.total, before(plan)], [[], 0, 0, ['A2']]);
+  assert.equal(plans.detail('t1'), null); // sin plan no hay ficha
+  // Con la siguiente tarea vuelve a haber plan; y si se borra también lo pendiente, el panel se va.
+  plans.event('t1', created('5', 'Nueva'));
+  assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['Nueva'], ['A2']]);
+  plans.event('t1', updated('5', 'deleted'));
+  plans.event('t1', updated('2', 'deleted'));
+  assert.equal(plans.get('t1'), null);
+  // Retomarlo desde ahí lo convierte en el plan.
+  plans = start();
+  plans.event('t1', updated('2', 'in_progress'));
+  plan = plans.get('t1');
+  assert.deepEqual([plan.steps.map((s) => [s.text, s.status]), before(plan)], [[['A2', 'work']], []]);
+  // Y al volver a abrir la app sale igual: solo lo pendiente de antes.
+  const memory = planMemory(fakeStore());
+  start(memory);
+  assert.deepEqual(memory.get('s1'), { steps: [], parked: ['2'], top: 4 });
+  const sent = [];
+  const again = createPlanTracker({ memory, send: (...args) => sent.push(args) });
+  again.restore('t1', 's1', [{ id: '1', subject: 'A1', status: 'completed' }, { id: '2', subject: 'A2', status: 'pending' }, { id: '3', subject: 'A3', status: 'completed' }]);
+  plan = again.get('t1');
+  assert.deepEqual([plan.steps, plan.total, before(plan)], [[], 0, ['A2']]);
+  // Otra conversación en la pestaña (/clear): el panel se entera de que eso ya no está.
+  again.event('t1', hook('UserPromptSubmit', { session_id: 's2' }));
+  assert.deepEqual([again.get('t1'), sent.filter(([channel]) => channel === 'plan:update').at(-1).slice(1)], [null, ['t1', null]]);
+});
+
+test('el panel vuelve a plegarse o desplegarse solo al cambiar de plan, también desde «sin plan»', async () => {
+  const { planKind, planMoved } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'plan-sheet-data.js')).href);
+  assert.deepEqual([null, undefined, { total: 0, done: 0 }, { total: 3, done: 1 }, { total: 3, done: 3 }].map(planKind), ['none', 'none', 'empty', 'open', 'done']);
+  // Lo que se plegó a mano no pasa de un plan al siguiente, ni de un estado a otro (ui/plan.js).
+  const open = { total: 3, done: 1, gen: 4 };
+  assert.deepEqual([planMoved(null, open), planMoved(open, { ...open, done: 2 }), planMoved(open, { ...open, done: 3 }), planMoved(open, { ...open, gen: 5 }), planMoved(open, { total: 0, done: 0, gen: 4 }), planMoved(open, null)],
+    [true, false, true, true, true, true]);
+  assert.match(read('renderer/ui/plan.js'), /if \(planMoved\(before, plans\.get\(tabId\)\)\) folded\.delete\(tabId\);/);
+  // plan.js da otro número a cada plan, y el que vuelve entero recupera el suyo.
+  const plans = deferred({ left: 'in_progress', create: false });
+  const first = plans.get('t1').gen;
+  plans.event('t1', created('3', 'Corregir la factura'));
+  assert.notEqual(plans.get('t1').gen, first);
+  plans.event('t1', updated('2', 'completed'));
+  assert.equal(plans.get('t1').gen, first);
+});
+
+test('al reabrir vuelve el plan entero aunque sea muy largo', () => {
+  const memory = planMemory(fakeStore());
+  const ids = Array.from({ length: 230 }, (_, n) => String(n + 1));
+  memory.set('s1', { steps: ids, parked: [], top: 230 });
+  const plans = createPlanTracker({ memory });
+  plans.restore('t1', 's1', ids.map((id) => ({ id, subject: `Paso ${id}`, status: 'completed' })));
+  assert.deepEqual([plans.get('t1').total, plans.get('t1').steps[0].text], [230, 'Paso 1']);
+});
+
 test('con muchos pendientes de antes no se pierde ninguno', () => {
   const plans = createPlanTracker();
   plans.event('t1', hook('UserPromptSubmit'));
   for (let id = 1; id <= 45; id += 1) plans.event('t1', created(String(id), `Paso ${id}`));
+  plans.event('t1', updated('45', 'completed')); // los demás quedan sueltos, con uno terminado detrás
   plans.event('t1', hook('Stop'));
   plans.event('t1', hook('UserPromptSubmit'));
   plans.event('t1', created('46', 'Otra cosa'));
-  assert.deepEqual([texts(plans.get('t1')), plans.get('t1').parked.length], [['Otra cosa'], 45]);
+  assert.deepEqual([texts(plans.get('t1')), plans.get('t1').parked.length], [['Otra cosa'], 44]);
   plans.event('t1', updated('1', 'in_progress')); // el más antiguo: sigue ahí y vuelve al plan
-  assert.deepEqual([texts(plans.get('t1')), plans.get('t1').parked.length], [['Otra cosa', 'Paso 1'], 44]);
+  assert.deepEqual([texts(plans.get('t1')), plans.get('t1').parked.length], [['Otra cosa', 'Paso 1'], 43]);
 });
 
 test('con los avisos repetidos de la extensión, el plan nuevo y lo aparcado quedan igual', () => {
@@ -186,14 +477,15 @@ test('con los avisos repetidos de la extensión, el plan nuevo y lo aparcado que
   twice(created('1', 'Uno'));
   twice(created('2', 'Dos'));
   twice(updated('1', 'completed'));
-  plans.event('t1', hook('Stop'));
+  plans.event('t1', hook('Stop', { last_assistant_message: '¿Sigo con el dos?' }));
   plans.event('t1', hook('UserPromptSubmit'));
   twice(created('3', 'Tres'));
   twice(created('4', 'Cuatro'));
   assert.deepEqual([texts(plans.get('t1')), before(plans.get('t1'))], [['Tres', 'Cuatro'], ['Dos']]);
+  // Sigue con el paso que le quedaba al plan apartado (había acabado preguntando): vuelve entero, una sola vez.
   twice(updated('2', 'in_progress'));
   twice(updated('2', 'completed'));
-  assert.deepEqual([plans.get('t1').steps.map((s) => [s.text, s.status]), before(plans.get('t1'))], [[['Tres', 'todo'], ['Cuatro', 'todo'], ['Dos', 'done']], []]);
+  assert.deepEqual([plans.get('t1').steps.map((s) => [s.text, s.status]), before(plans.get('t1'))], [[['Uno', 'done'], ['Dos', 'done'], ['Tres', 'todo'], ['Cuatro', 'todo']], []]);
 
   // Varias a la vez: primero llegan las copias de la extensión y después las de Claude, cruzadas.
   const mixed = createPlanTracker();
@@ -205,7 +497,8 @@ test('con los avisos repetidos de la extensión, el plan nuevo y lo aparcado que
   own(hook('UserPromptSubmit'));
   copy(created('3', 'Tres')); copy(updated('1', 'in_progress')); copy(created('4', 'Cuatro'));
   own(created('3', 'Tres')); own(updated('1', 'in_progress')); own(created('4', 'Cuatro'));
-  assert.deepEqual([mixed.get('t1').steps.map((s) => [s.text, s.status]), before(mixed.get('t1'))], [[['Tres', 'todo'], ['Uno', 'work'], ['Cuatro', 'todo']], ['Dos']]);
+  // (Le quedaban dos pasos: el plan estaba a medias, y al retomar uno vuelve entero.)
+  assert.deepEqual([mixed.get('t1').steps.map((s) => [s.text, s.status]), before(mixed.get('t1'))], [[['Uno', 'work'], ['Dos', 'todo'], ['Tres', 'todo'], ['Cuatro', 'todo']], []]);
 });
 
 test('un plan de más de 60 pasos sigue enseñando los nuevos', () => {

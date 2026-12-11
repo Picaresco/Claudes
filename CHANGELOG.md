@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.4 — 2026-12-11
+- Un plan a medias ya no sale partido cuando, tras contestarle tú a algo, Claude apunta primero una tarea nueva y después sigue con los pasos que tenía: el plan vuelve entero, con lo ya terminado, y la tarea nueva queda al final. Pasa si el plan había quedado abierto de verdad: Claude acabó preguntándote algo, se le paró, dejó un paso «Trabajando» o le quedaban varios.
+- Un último paso que se dejó para otro día sigue sin pegar su plan al siguiente. Si se retoma en otro encargo, pasa al plan de ahora, lo haga Claude antes o después de apuntar lo nuevo.
+- Si el plan actual se queda sin pasos, lo «Pendiente de antes» se sigue viendo: el panel se queda con «nada en curso» y esa lista, también al volver a abrir ClaudHome.
+
 ## 0.52.3 — 2026-12-11
 - Con la columna «Actividad» estrecha, la cuenta del plan ya no sale cortada («0 d…», «Terminado …»). Cuando no cabe, el botón «Ver detalle» se queda solo con su icono y, si aun así falta sitio, la cuenta sale sin la palabra «Terminado» (sigue en verde). Con sitio de sobra, todo se ve como antes.
 

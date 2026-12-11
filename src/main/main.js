@@ -154,7 +154,7 @@ const ptys = createPtys({
   send: (channel, ...args) => {
     if (channel === 'pty:exit' && narrator && typeof args[0] === 'string' && !args[0].includes(':')) {
       narrator.exited(args[0]);
-      planTracker.exited(args[0]); // y el tiempo de su punto deja de correr
+      planTracker.exited(args[0], turnsOpen.has(args[0])); // y el tiempo de su punto deja de correr (si el turno seguía abierto, quedó a medias)
       turnsOpen.delete(args[0]); // ni trabaja ya (para «Optimiza»)
       autoBackground.forget(args[0]); // ni tiene una orden en marcha
       if (shellChanges) shellChanges.forget(args[0]); // ni hay que guardar la foto de su carpeta

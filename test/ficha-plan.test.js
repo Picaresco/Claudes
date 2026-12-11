@@ -936,14 +936,36 @@ test('un punto a medias que se queda atrás deja de contar tiempo y no recibe lo
   assert.deepEqual([d.steps.map((x) => x.text), d.request, d.steps[0].added], [['Nuevo'], 'El segundo', false]);
   assert.deepEqual(d.parked, { names: ['Sin empezar', 'A medias'], total: 2 });
   assert.deepEqual([d.loose.names, d.removed.total], [['nuevo.js'], 0]); // nadie en curso: sin punto claro; aparcar no es quitar
-  // Claude lo retoma: vuelve al plan con lo que llevaba (5 s) y sigue contando; lo que cambie ya es suyo.
+  // Claude lo retoma en ese mismo encargo: era el mismo plan. Vuelve entero, con su primer encargo,
+  // lo que llevaba (5 s) y sigue contando; lo que cambie ya es suyo, y lo apuntado después queda como añadido.
   s.set('1', 'in_progress');
   s.tick(2);
   s.edit('viejo.js');
-  assert.deepEqual([s.step('1').ms, names(s.step('1')), s.plans.detail('t1').parked.total], [7000, ['viejo.js'], 1]);
+  const back = s.plans.detail('t1');
+  assert.deepEqual([back.steps.map((x) => [x.text, x.added]), back.request, back.parked.total, back.loose.names], [[['A medias', false], ['Sin empezar', false], ['Nuevo', true]], 'El primero', 0, ['nuevo.js']]);
+  assert.deepEqual([s.step('1').ms, names(s.step('1'))], [7000, ['viejo.js']]);
   s.set('1', 'completed');
   s.tick(9);
   assert.deepEqual([s.step('1').ms, s.step('1').status], [7000, 'done']);
+});
+
+test('un punto suelto de otro encargo, al retomarlo, sigue contando desde lo que llevaba', () => {
+  const s = setup();
+  s.ev('UserPromptSubmit', { prompt: 'uno' }, { request: 'El primero' });
+  s.add('1', 'A medias');
+  s.add('2', 'Terminado');
+  s.set('1', 'in_progress');
+  s.tick(5);
+  s.set('2', 'completed'); // detrás queda uno terminado: «A medias» es un paso suelto, no un plan a medias
+  s.ev('Stop');
+  s.ev('UserPromptSubmit', { prompt: 'dos' }, { request: 'El segundo' });
+  s.tick(30);
+  s.add('3', 'Nuevo');
+  s.tick(4);
+  s.set('1', 'in_progress'); // lo retoma: se añade al plan de ahora, sin traer lo terminado de antes
+  s.tick(2);
+  const d = s.plans.detail('t1');
+  assert.deepEqual([d.steps.map((x) => x.text), d.request, d.parked.total, s.step('1').ms], [['Nuevo', 'A medias'], 'El segundo', 0, 7000]);
 });
 
 test('lo que cambia en segundo plano el punto que se quedó atrás no acaba en el plan nuevo', async () => {
@@ -965,4 +987,62 @@ test('lo que cambia en segundo plano el punto que se quedó atrás no acaba en e
   assert.deepEqual([s.plans.detail('t1').steps.map((x) => x.text), s.plans.detail('t1').loose.total], [['Nuevo'], 0]);
   s.set('1', 'completed'); // al volver al plan, lo trae consigo
   assert.deepEqual(names(s.step('1')), ['generado.js']);
+});
+
+test('un punto que deja de estar «en curso» mientras está aparte no vuelve contando tiempo', () => {
+  const s = setup();
+  s.ev('UserPromptSubmit', { prompt: 'uno' }, { request: 'El primero' });
+  s.add('1', 'Uno');
+  s.add('2', 'Dos');
+  s.set('1', 'in_progress');
+  s.tick(5);
+  s.ev('Stop');
+  s.ev('UserPromptSubmit', { prompt: 'dos' }, { request: 'El segundo' });
+  s.add('3', 'Nuevo'); // el plan se aparta, con «Uno» en curso
+  s.set('1', 'pending'); // Claude lo deja para después…
+  s.set('2', 'in_progress'); // …y sigue con el otro: el plan vuelve entero, con uno solo en curso
+  s.tick(3);
+  s.edit('dos.js');
+  assert.deepEqual(s.plans.detail('t1').steps.map((x) => [x.text, x.status, x.ms, names(x)]),
+    [['Uno', 'todo', 5000, []], ['Dos', 'work', 3000, ['dos.js']], ['Nuevo', 'todo', null, []]]);
+});
+
+test('lo que se corrige de un punto terminado mientras su plan está aparte vuelve con él', () => {
+  const s = setup();
+  s.ev('UserPromptSubmit', { prompt: 'uno' });
+  s.add('1', 'Uno');
+  s.add('2', 'Dos');
+  s.set('1', 'completed', { metadata: { resultado: 'Primera versión' } });
+  s.set('2', 'in_progress');
+  s.ev('Stop');
+  s.ev('UserPromptSubmit', { prompt: 'dos' });
+  s.add('3', 'Nuevo');
+  s.set('1', 'completed', { metadata: { resultado: 'Corregido' } }); // sigue terminado: solo cambia lo que dice
+  assert.deepEqual(s.plans.detail('t1').steps.map((x) => x.text), ['Nuevo']);
+  s.set('2', 'completed');
+  assert.deepEqual([s.plans.detail('t1').steps.map((x) => x.text), s.step('1').result], [['Uno', 'Dos', 'Nuevo'], 'Corregido']);
+});
+
+test('lo que cambia en segundo plano un punto ya terminado del plan apartado vuelve con él', async () => {
+  const d = fakeDisk({ 'a.js': 'a\n' });
+  const s = setup({ look: d.look });
+  s.ev('UserPromptSubmit', { prompt: 'uno' });
+  s.add('1', 'Lanza');
+  s.add('2', 'Sigue');
+  s.set('1', 'in_progress');
+  await s.seen();
+  await s.run('node genera.js', () => {}, { response: { backgroundTaskId: 'bg1' } }); // se queda trabajando
+  s.set('1', 'completed');
+  s.set('2', 'in_progress');
+  s.ev('Stop', { background_tasks: [{ id: 'bg1', command: 'node genera.js', status: 'running' }] });
+  await s.seen();
+  s.ev('UserPromptSubmit', { prompt: 'dos' });
+  s.add('3', 'Nuevo'); // el plan se aparta; «Lanza», ya terminado, solo queda guardado por si vuelve
+  await s.seen();
+  d.disk.set('generado.js', 'x\n');
+  s.tick(60);
+  await s.seen();
+  assert.equal(s.plans.detail('t1').loose.total, 0);
+  s.set('2', 'completed'); // sigue con el plan: vuelve entero, y «Lanza» con lo suyo
+  assert.deepEqual([s.plans.detail('t1').steps.map((x) => x.text), names(s.step('1'))], [['Lanza', 'Sigue', 'Nuevo'], ['generado.js']]);
 });

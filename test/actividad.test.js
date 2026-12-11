@@ -414,7 +414,7 @@ test('el aviso trae lo del panel: el agente, el registro, la respuesta final y e
     transcript_path: 'C:\\x\\conv.jsonl', error: 'Exit code 1', is_interrupt: false,
   });
   assert.deepEqual(n, {
-    diff: null, tests: null, input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, error: 'Exit code 1', interrupted: false, leftRunning: null, running: null,
+    diff: null, tests: null, input: { command: 'npm test', description: 'Run tests' }, task: null, agentId: 'a1', agentType: 'Explore', transcript: 'C:\\x\\conv.jsonl', last: null, asks: null, error: 'Exit code 1', interrupted: false, leftRunning: null, running: null,
   });
   assert.equal(narration('Stop', { last_assistant_message: 'Hecho.' }).last, 'Hecho.');
   // Lo que sigue en segundo plano, tal como lo manda Claude Code 2.1.334 (visto en sesiones reales).
