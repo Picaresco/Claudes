@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.52.3 — 2026-12-11
+- Con la columna «Actividad» estrecha, la cuenta del plan ya no sale cortada («0 d…», «Terminado …»). Cuando no cabe, el botón «Ver detalle» se queda solo con su icono y, si aun así falta sitio, la cuenta sale sin la palabra «Terminado» (sigue en verde). Con sitio de sobra, todo se ve como antes.
+
 ## 0.52.2 — 2026-12-11
 - El plan de la derecha ya no crece sin parar cuando un paso se queda sin hacer. Antes, si Claude dejaba un paso pendiente (por ejemplo, «para la versión siguiente»), todos los planes de después se sumaban al mismo: la numeración seguía subiendo y, al llegar a 60, los pasos nuevos ya ni aparecían. Ahora cada encargo tiene su propio plan, numerado desde 1. En una pestaña que ya tuviera el plan alargado, se arregla con el siguiente encargo.
 - Lo que quedó sin terminar no se pierde: sale al pie del plan, en «Pendiente de antes», sin número y sin contar en «x de y» (con «A medias» si Claude lo dejó empezado). Si Claude lo retoma, vuelve al plan. «Ver detalle» también lo dice.

@@ -19,6 +19,10 @@
 .plan-more:active { transform: none; }
 .plan-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s; }
 .plan-more:hover svg { transform: scale(1.18); }
+/* Con el panel estrecho (ui/plan.js, fitHead): si la cuenta no cabe, el botón se queda con su icono; si aun así no, la cuenta va sin «Terminado». */
+.plan-top.tight .plan-more { gap: 0; padding: 0 8px; }
+.plan-top.tight .plan-more span { display: none; }
+.plan-top.tighter .plan-word { display: none; }
 /* Hasta que se abre por primera vez, un aro lo señala. */
 .plan-more.hint::after { content: ''; position: absolute; inset: -5px; border: 2px solid var(--focus); border-radius: 13px; opacity: 0; pointer-events: none; animation: plan-hint 2s ease-out infinite; }
 @keyframes plan-hint { 0% { opacity: 0.8; transform: scale(0.95); } 100% { opacity: 0; transform: scale(1.12, 1.35); } }

@@ -48,6 +48,19 @@ function parkedRows(list) {
   })];
 }
 
+// La cabecera, a la medida del panel (que puede ser estrecho: 240 px): si la cuenta no cabe entera,
+// «Ver detalle» se queda con su icono; si aun así no cabe, se quita la palabra «Terminado» (sigue
+// en verde y con la barra llena). Se mide, en vez de fijar un ancho: depende de las cifras.
+function fitHead() {
+  const top = $('#act-plan .plan-top');
+  const count = $('#plan-count');
+  top.classList.remove('tight', 'tighter');
+  if (!top.offsetParent) return; // no se ve: se medirá cuando se vea (wirePlan)
+  const cut = () => count.scrollWidth > count.clientWidth;
+  if (cut()) top.classList.add('tight');
+  if (cut()) top.classList.add('tighter');
+}
+
 // Pinta el plan de la pestaña (o lo esconde si no tiene).
 export function renderPlan(tabId) {
   const box = $('#act-plan');
@@ -71,8 +84,8 @@ export function renderPlan(tabId) {
   box.classList.toggle('finished', done);
   $('#plan-head').setAttribute('aria-expanded', String(!fold));
   $('#plan-head').title = fold ? 'Ver los pasos del plan' : 'Plegar el plan';
-  // Corto, para que quepa al lado de «Ver detalle»; entero, al pasar el ratón.
-  $('#plan-count').textContent = `${done ? 'Terminado · ' : ''}${plan.done} de ${plan.total}`;
+  // Corto, para que quepa al lado de «Ver detalle» (fitHead); entero, al pasar el ratón.
+  $('#plan-count').replaceChildren(...(done ? [el('span', 'plan-word', 'Terminado · ')] : []), `${plan.done} de ${plan.total}`);
   $('#plan-count').title = `${plan.done} de ${plan.total} terminados`;
   $('#plan-fill').style.width = `${Math.round((plan.done / plan.total) * 100)}%`;
   const list = $('#plan-list');
@@ -88,6 +101,7 @@ export function renderPlan(tabId) {
       list.scrollTop = Math.max(0, top - list.clientHeight / 2 + work.offsetHeight / 2);
     }
   }
+  fitHead();
 }
 
 function setPlan(tabId, plan) {
@@ -112,6 +126,8 @@ export function wirePlan(changed) {
   onChange = changed;
   api.onPlan(setPlan);
   wirePlanSheet();
+  // Al cambiar el ancho de la columna (su borde, la ventana) o al volver a verse, la cabecera se ajusta.
+  new ResizeObserver(() => fitHead()).observe($('#act-plan'));
   const more = $('#plan-more');
   more.classList.toggle('hint', !wasSeen());
   more.addEventListener('click', (e) => {
