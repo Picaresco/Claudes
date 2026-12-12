@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.53.1 — 2026-12-12
+- Las imágenes que Claude pide a Codex también usan razonamiento medio, como todo lo demás. Antes usaban el de la configuración de tu Codex.
+- La actualización automática de Codex es más segura en dos casos raros: si tu npm tiene apagados los lanzadores (`bin-links=false`), ya no puede dejar Codex sin su `codex.cmd`; y si Windows no deja cortar una instalación que se alarga, ClaudHome espera a que termine antes de hacer nada más con Codex.
+
 ## 0.53.0 — 2026-12-12
 - ClaudHome mantiene Codex al día. Hasta ahora preguntaba a Codex en cada arranque qué modelos ofrecía, pero no lo actualizaba, y un Codex antiguo no enseña los modelos nuevos: por eso no aparecía GPT-6.3-Astra. Ahora, al abrir y cada 6 horas, mira si hay una versión estable más nueva de Codex y la instala sola; después pasa al modelo nuevo y te lo dice con un aviso. Solo toca el Codex instalado con npm, nunca mientras está en uso (espera a que termine), y comprueba que arranca: si algo falla, vuelve a la versión que tenías, y si ClaudHome se cierra a media instalación, la repara al volver a abrirlo.
 - Codex razona siempre con esfuerzo medio («medium») en todo lo que ClaudHome le pide: revisiones, crítica de planes, segundas opiniones, el mapa «Workflow» y las ideas. Antes iba de bajo a muy alto según el trabajo. Las consultas son más rápidas y gastan menos de tu plan de ChatGPT; las revisiones de seguridad y de cambios grandes razonan menos que antes. Claude ya no elige la «profundidad» de una segunda opinión.

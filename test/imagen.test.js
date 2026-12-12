@@ -10,6 +10,7 @@ const { waitFor } = require('./helpers');
 const windows = process.platform === 'win32';
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'claudes-imagen-'));
 const pids = path.join(base, 'pids');
+const argsFile = path.join(base, 'argumentos');
 const mode = path.join(base, 'modo');
 const bin = path.join(base, 'node_modules', '@openai', 'codex', 'bin');
 fs.mkdirSync(bin, { recursive: true });
@@ -19,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const say = (text) => console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)));
 if (fs.readFileSync(${JSON.stringify(mode)}, 'utf8') === 'tarda') {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' });
   fs.writeFileSync(${JSON.stringify(pids)}, process.pid + ',' + child.pid + ',');
@@ -70,6 +72,10 @@ test('la imagen que hace Codex se copia a la carpeta de la sesión', { skip: !wi
   const { path: file } = await image;
   assert.equal(file, path.join(cwd, 'img', 'faro.png'));
   assert.equal(fs.readFileSync(file, 'utf8'), 'imagen');
+  // Con el mismo razonamiento que todo lo demás que ClaudHome pide a Codex: medio.
+  const args = JSON.parse(fs.readFileSync(argsFile, 'utf8'));
+  assert.equal(args[args.indexOf('-c') + 1], 'model_reasoning_effort="medium"');
+  assert.equal(args.at(-1), '-'); // la petición sigue yendo por la entrada estándar
   await assert.rejects(ask(t, { description: 'otra cosa' }).image, /no ha generado ninguna imagen. No entiendo la petición/);
   await assert.rejects(ask(t, { description: '  ' }).image, /Falta la descripción/);
   await assert.rejects(ask(t, { file: '../fuera.png' }).image, /dentro de la carpeta de la sesión/);

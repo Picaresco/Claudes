@@ -14,7 +14,8 @@ const DIR = 'C:\\Usuarios\\prueba\\npm';
 const PKG = `${DIR}\\node_modules\\@openai\\codex`;
 const KIT = { dir: DIR, pkgDir: PKG, node: 'C:\\node\\node.exe', npmCli: 'C:\\node\\node_modules\\npm\\bin\\npm-cli.js' };
 // how: '--offline' (solo con lo ya bajado: así se instala la nueva) o '--prefer-offline' (y, si falta algo, la red).
-const INSTALL = (version, how = '--offline') => ['install', '-g', `@openai/codex@${version}`, '--prefix', DIR, '--ignore-scripts', '--include=optional', '--no-audit', '--no-fund', how, '--loglevel=error'];
+const INSTALL = (version, how = '--offline') => ['install', '-g', `@openai/codex@${version}`, '--prefix', DIR, '--ignore-scripts', '--include=optional', '--bin-links=true', '--no-audit', '--no-fund', how, '--loglevel=error'];
+// --bin-links=true: con «bin-links=false» en el .npmrc del usuario, npm quitaría codex.cmd y no lo volvería a crear.
 const WINDOWS = '@openai/codex-win32-x64'; // el programa de Windows: una dependencia opcional del paquete
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -597,6 +598,30 @@ test('del paquete instalado se sabe cuál es su programa de Windows, para bajar 
   write(undefined);
   assert.equal(platformOf(i.pkgDir), null);
   assert.equal(platformOf(path.join(i.dir, 'no-existe')), null);
+});
+
+test('si npm da un error estando vivo (no se le pudo cortar), se le sigue esperando hasta que se cierra', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-npm-error-'));
+  const cli = path.join(dir, 'npm-cli.js');
+  fs.writeFileSync(cli, 'setInterval(() => {}, 1000);');
+  let child = null;
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) { const closed = new Promise((resolve) => child.once('close', resolve)); child.kill(); await closed; }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  let answered = null;
+  const running = runNpm({
+    at: { node: process.execPath, npmCli: cli }, args: ['install'], timeout: 60000, cwd: path.join(dir, 'trabajo'), env: process.env,
+    onChild: (c) => { child = c; },
+  }).then((r) => { answered = r; return r; });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  child.emit('error', new Error('kill EPERM')); // como cuando Node no consigue cortarlo
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(answered, null); // sigue vivo: podría estar escribiendo
+  child.kill();
+  const result = await running;
+  assert.equal(result.ok, false);
+  assert.match(result.text, /kill EPERM/);
 });
 
 test('si npm no se deja cortar, se insiste; y no se da por terminado hasta que se cierra', async (t) => {

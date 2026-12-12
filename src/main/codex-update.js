@@ -186,7 +186,8 @@ function runNpm({ at, args, timeout, cwd, env = process.env, kill = killTree, gr
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', add);
     child.stderr.on('data', add);
-    child.on('error', (err) => { add(String(err && err.message)); finish(false); });
+    // Un error con el proceso vivo (Node no pudo cortarlo) no es que haya terminado: se espera a que se cierre.
+    child.on('error', (err) => { add(String(err && err.message)); if (child.pid === undefined) finish(false); });
     child.on('close', (code) => finish(code === 0));
   });
 }
@@ -241,10 +242,10 @@ function createCodexUpdate({
 
   // Con el cerrojo echado: instala `version` y dice si ha quedado esa, con su lanzador y arrancando.
   // Con el programa de Windows aunque el usuario tenga dicho a npm que no instale lo opcional (sin
-  // él, Codex no arranca). how: '--offline' (solo lo ya bajado) o '--prefer-offline' (y, si falta
+  // él, Codex no arranca), y con codex.cmd aunque tenga «bin-links=false» (npm lo quitaría sin crearlo). how: '--offline' (solo lo ya bajado) o '--prefer-offline' (y, si falta
   // algo, la red).
   async function install(at, version, how) {
-    const result = await npm(at, ['install', '-g', `${PACKAGE}@${version}`, '--prefix', at.dir, '--ignore-scripts', '--include=optional', '--no-audit', '--no-fund', how, '--loglevel=error'], INSTALL_TIMEOUT);
+    const result = await npm(at, ['install', '-g', `${PACKAGE}@${version}`, '--prefix', at.dir, '--ignore-scripts', '--include=optional', '--bin-links=true', '--no-audit', '--no-fund', how, '--loglevel=error'], INSTALL_TIMEOUT);
     const disk = onDisk(at);
     const answer = await runs(at);
     const whole = Boolean(disk) && disk === answer && Boolean(shim(at)); // lo que hay arranca, y con su lanzador

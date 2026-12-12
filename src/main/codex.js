@@ -8,6 +8,7 @@ const { execFile, spawn } = require('child_process');
 const { localStamp } = require('./applog');
 const { gate } = require('./codex-gate');
 const { packageVersion } = require('./codex-update');
+const { CODEX_EFFORT } = require('./models');
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
 const GENERATE_TIMEOUT = 5 * 60 * 1000;
@@ -258,7 +259,8 @@ async function generateImage({ description, shape, transparent, file, cwd, workD
   let result;
   try {
     result = await runCodex({
-      args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-'],
+      // Razonando en medio, como todo lo que ClaudHome pide a Codex (models.js); el modelo, el de Codex.
+      args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-c', `model_reasoning_effort="${CODEX_EFFORT}"`, '-'],
       cwd: workDir, stdin: buildPrompt({ description: description.trim(), shape, transparent }), signal, timeout, json: true,
     });
   } finally { drawing.delete(mine); }
