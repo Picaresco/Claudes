@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { MEDIA_TOOL, mediaKind, frameTimes, mediaPrompt, wavBytes, createCodexMedia, MAX_BYTES } = require('../src/main/codex-media');
+const { MEDIA_TOOL, mediaKind, sampleTimes, changedPixels, pickFrames, mediaPrompt, wavBytes, createCodexMedia, MAX_BYTES, MAX_FRAMES } = require('../src/main/codex-media');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-medio-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -24,15 +24,42 @@ test('qué archivos son audio o vídeo, por su extensión', () => {
   for (const n of ['a.txt', 'a.exe', 'a.png', 'wav', 'a.wav.exe']) assert.equal(mediaKind(n), null, n);
 });
 
-test('los fotogramas se reparten por todo el vídeo, sin pasarse de los que caben', () => {
-  assert.deepEqual(frameTimes(9), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]); // uno por segundo en un vídeo corto
-  const long = frameTimes(600);
-  assert.equal(long.length, 24);
-  assert.ok(long[0] > 0 && long.at(-1) < 600);
-  assert.ok(long.every((t, i) => i === 0 || t > long[i - 1]));
-  assert.deepEqual(frameTimes(0.3), [0.15]);
-  assert.deepEqual(frameTimes(0), []);
-  assert.deepEqual(frameTimes(NaN), []);
+test('el vídeo se mira hasta 4 veces por segundo, y menos en los largos, sin pasarse', () => {
+  const short = sampleTimes(10);
+  assert.equal(short.length, 40); // 4 por segundo: lo que dura 0,3 s cae dentro
+  assert.deepEqual(short.slice(0, 3), [0.13, 0.38, 0.63]);
+  assert.ok(short.every((x, i) => i === 0 || x - short[i - 1] <= 0.26));
+  const long = sampleTimes(20 * 60);
+  assert.ok(long.length <= 1200 && long.length >= 1100); // uno por segundo en 20 minutos
+  assert.ok(long.at(-1) < 1200);
+  assert.deepEqual(sampleTimes(0.1), [0.05]);
+  for (const bad of [0, -3, NaN, Infinity]) assert.deepEqual(sampleTimes(bad), []);
+});
+
+test('se nota cuándo cambia la imagen, también algo pequeño', () => {
+  const W = 160; const H = 90;
+  const frame = (paint) => { const d = new Uint8ClampedArray(W * H * 4).fill(150); for (let i = 3; i < d.length; i += 4) d[i] = 255; if (paint) paint(d); return d; };
+  const a = frame();
+  assert.equal(changedPixels(a, frame()), 0);
+  // Un texto pequeño en una esquina: unos pocos píxeles muy distintos.
+  const text = frame((d) => { for (let y = 5; y < 9; y += 1) for (let x = 5; x < 15; x += 1) { const i = (y * W + x) * 4; d[i] = 255; d[i + 1] = 0; d[i + 2] = 0; } });
+  assert.ok(changedPixels(a, text) >= 40);
+  // El ruido de la compresión (cambios suaves en toda la imagen) no cuenta.
+  const noise = frame((d) => { for (let i = 0; i < d.length; i += 4) { d[i] += 6; d[i + 1] -= 6; } });
+  assert.equal(changedPixels(a, noise), 0);
+});
+
+test('si hay más cambios de los que caben, se quedan los mayores, en orden, y siempre el primero', () => {
+  const frames = Array.from({ length: 300 }, (_x, i) => ({ t: i / 4, score: i === 0 ? Infinity : (i * 37) % 101 }));
+  const kept = pickFrames(frames, MAX_FRAMES);
+  assert.equal(kept.length, MAX_FRAMES);
+  assert.equal(kept[0].t, 0);
+  assert.ok(kept.every((f, i) => i === 0 || f.t > kept[i - 1].t));
+  const minKept = Math.min(...kept.slice(1).map((f) => f.score));
+  const maxDropped = Math.max(...frames.filter((f) => !kept.includes(f)).map((f) => f.score));
+  assert.ok(minKept >= maxDropped);
+  assert.deepEqual(pickFrames(frames.slice(0, 5), MAX_FRAMES), frames.slice(0, 5)); // si caben, todos
+  assert.equal(MAX_FRAMES, 120);
 });
 
 test('lo que se le dice a Codex: qué es, los segundos de cada fotograma y lo que pregunta Claude', () => {

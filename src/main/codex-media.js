@@ -1,8 +1,10 @@
 // «entender_medio»: Claude no oye, y de un vídeo solo vería fotogramas sueltos si alguien se los saca.
 // Codex (gpt-6.3-astra) entiende audio de forma nativa. Así que, cuando Claude lo pide:
 //   · ClaudHome prepara el archivo sin instalar nada, con el Chromium de Electron, en una ventana
-//     oculta sin red ni node: el sonido en WAV (16 kHz, mono) y, si es un vídeo, hasta 24 fotogramas
-//     repartidos, con su segundo;
+//     oculta sin red ni node: el sonido en WAV (16 kHz, mono) y, si es un vídeo, lo recorre hasta 4
+//     veces por segundo y se queda con cada imagen en la que cambia algo (hasta 120), con su segundo;
+//     así no se pierde lo que sale un instante. (GPT-6.3 Astra ve vídeo de forma nativa con su
+//     herramienta video_read, pero Codex aún no la ofrece: cuando lo haga, se usará eso.)
 //   · se lo da a Codex por su servidor (codex-api.js), como audio e imágenes de verdad;
 //   · Codex contesta lo que se oye y se ve, y eso es lo que recibe Claude.
 // El archivo sale hacia OpenAI con la cuenta de ChatGPT del usuario: queda en el «Log».
@@ -13,8 +15,8 @@ const { CODEX_EFFORT } = require('./models');
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const MAX_SECONDS = 20 * 60;
-const MAX_FRAMES = 24;
-const FRAME_WIDTH = 768;
+const MAX_FRAMES = 120;
+const FRAME_WIDTH = 640;
 const ASK_TIMEOUT = 10 * 60 * 1000;
 const PREPARE_TIMEOUT = 3 * 60 * 1000;
 const AUDIO = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|weba)$/i;
@@ -24,8 +26,8 @@ const MEDIA_TOOL = {
   name: 'entender_medio',
   description: 'Pide a Codex (OpenAI) lo que se oye y se ve en un archivo de audio o de vídeo de este equipo: transcribe la voz palabra por palabra, '
     + 'describe lo que pasa en cada momento o contesta a tu pregunta sobre él. Tú no puedes oír audio; úsala siempre que necesites saber qué hay en un audio '
-    + 'o en un vídeo (una grabación, una nota de voz, una reunión, un tutorial, una grabación de pantalla). ClaudHome saca el sonido y hasta 24 fotogramas '
-    + 'del vídeo, así que algo muy breve entre fotogramas puede no verse. Formatos: wav, mp3, m4a, aac, ogg, opus, flac, mp4, mov, m4v, webm, mkv; hasta 200 MB y 20 minutos. '
+    + 'o en un vídeo (una grabación, una nota de voz, una reunión, un tutorial, una grabación de pantalla). ClaudHome recorre el vídeo hasta 4 veces por segundo '
+    + 'y le pasa cada imagen en la que cambia algo (hasta 120), con su sonido entero. Formatos: wav, mp3, m4a, aac, ogg, opus, flac, mp4, mov, m4v, webm, mkv; hasta 200 MB y 20 minutos. '
     + 'El archivo se envía a OpenAI con la suscripción de ChatGPT del usuario y queda en el «Log»: no la uses con un archivo que el usuario no quiera compartir. '
     + 'Tarda unos segundos (un vídeo largo, más).',
   inputSchema: {
@@ -41,13 +43,30 @@ const MEDIA_TOOL = {
 // 'audio', 'video' o null, por la extensión.
 const mediaKind = (name) => (AUDIO.test(name) ? 'audio' : VIDEO.test(name) ? 'video' : null);
 
-// En qué segundos se saca un fotograma: uno por segundo en un vídeo corto y, en uno largo, 24
-// repartidos (cada uno en el centro de su tramo).
-function frameTimes(duration) {
+// En qué segundos se mira el vídeo: 4 veces por segundo y, en uno largo, menos (como mucho 1200
+// veces en total: uno de 20 minutos, una vez por segundo). Cada una en el centro de su tramo.
+function sampleTimes(duration) {
   if (!Number.isFinite(duration) || duration <= 0) return [];
-  const n = Math.min(MAX_FRAMES, Math.max(1, Math.round(duration)));
+  const fps = Math.min(4, 1200 / duration);
+  const n = Math.max(1, Math.floor(duration * fps));
   const step = duration / n;
   return Array.from({ length: n }, (_x, i) => Math.round((i + 0.5) * step * 100) / 100);
+}
+// Cuántos píxeles han cambiado de verdad entre dos imágenes pequeñas (RGBA del mismo tamaño): los
+// que difieren en más de 40 en algún color. El ruido de la compresión no llega.
+function changedPixels(a, b) {
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 40) n += 1;
+  }
+  return n;
+}
+// Si hay más imágenes de las que caben, se quedan las de los cambios mayores (la primera, siempre),
+// en orden.
+function pickFrames(frames, cap) {
+  if (frames.length <= cap) return frames;
+  const kept = new Set([...frames].sort((x, y) => y.score - x.score).slice(0, cap));
+  return frames.filter((f) => kept.has(f));
 }
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -55,7 +74,7 @@ const secs = (t) => `${String(t).replace('.', ',')} s`;
 function mediaPrompt({ name, kind, duration, times, audio, question }) {
   return [
     `Eres los oídos y los ojos de Claude, otro asistente que no puede oír audio. Te paso ${kind === 'video' ? `un vídeo de ${clock(duration)}` : `un audio de ${clock(duration)}`}, «${name}».`,
-    kind === 'video' ? `Van ${times.length} fotogramas en orden, de los segundos ${times.map(secs).join(', ')}${audio ? ', y su sonido entero' : '. El vídeo no tiene sonido'}.` : 'Va el audio entero.',
+    kind === 'video' ? `Van ${times.length} fotogramas en orden, elegidos donde cambia la imagen (el vídeo se ha mirado hasta 4 veces por segundo, así que entre dos fotogramas seguidos no cambia nada que se vea), de los segundos ${times.map(secs).join(', ')}${audio ? ', y su sonido entero' : '. El vídeo no tiene sonido'}.` : 'Va el audio entero.',
     question ? `Lo que quiere saber Claude: ${String(question).trim().slice(0, 4000)}` : `Describe ${kind === 'video' ? 'lo que se ve en cada momento (con sus segundos aproximados) y ' : ''}lo que se oye, y transcribe la voz palabra por palabra en su idioma, con tiempos aproximados.`,
     'No inventes: si algo no se ve o no se entiende, dilo. Contesta en español, salvo las transcripciones, que van tal cual.',
   ].join('\n\n');
@@ -103,17 +122,34 @@ function pageScript({ kind, maxSeconds, width }) {
       if (!Number.isFinite(v.duration) || v.duration <= 0) throw new Error('formato');
       if (v.duration > ${maxSeconds}) throw new Error('largo');
       if (out.video && ${kind === 'video'}) {
-        const want = ((MAX_FRAMES) => ${frameTimes.toString()})(${MAX_FRAMES})(v.duration);
+        // Se mira hasta 4 veces por segundo y se guarda cada imagen en la que cambia algo respecto a
+        // la última guardada (y, aunque no cambie, una de vez en cuando).
+        const times = (${sampleTimes.toString()})(v.duration);
+        const changedPixels = ${changedPixels.toString()};
         const c = document.getElementById('c');
         const scale = Math.min(1, ${width} / v.videoWidth);
         c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
         const g = c.getContext('2d');
-        for (const t of want) {
-          v.currentTime = Math.min(t, v.duration - 0.05);
+        const s = document.createElement('canvas'); s.width = 160; s.height = 90;
+        const sg = s.getContext('2d', { willReadFrequently: true });
+        const gap = Math.max(2, v.duration / 40);
+        let last = null;
+        let lastAt = -Infinity;
+        const found = [];
+        for (const t of times) {
+          v.currentTime = Math.min(t, Math.max(0, v.duration - 0.01));
           await new Promise((ok) => { v.onseeked = ok; });
-          g.drawImage(v, 0, 0, c.width, c.height);
-          out.frames.push({ t, data: c.toDataURL('image/jpeg', 0.8).split(',')[1] });
+          sg.drawImage(v, 0, 0, 160, 90);
+          const px = sg.getImageData(0, 0, 160, 90).data;
+          const n = last ? changedPixels(last, px) : Infinity;
+          if (n >= 20 || t - lastAt >= gap) {
+            g.drawImage(v, 0, 0, c.width, c.height);
+            found.push({ t, score: n >= 20 ? n : 0.5, data: c.toDataURL('image/jpeg', 0.75).split(',')[1] });
+            last = px;
+            lastAt = t;
+          }
         }
+        out.frames = (${pickFrames.toString()})(found, ${MAX_FRAMES}).map((f) => ({ t: f.t, data: f.data }));
       }
       try {
         const bytes = await (await fetch('${HOST}/media')).arrayBuffer();
@@ -241,7 +277,7 @@ function createCodexMedia({ prepare, server, model, enabled, tabs, busy = () => 
       if (result.timedOut) throw new Error('Codex ha tardado demasiado y se ha parado. Si el archivo es largo, prueba con un trozo.');
       if (!result.ok || !result.message) throw new Error(`Codex no ha podido contestar${result.failure ? `: ${result.failure}` : '.'}`);
       log(`Codex: ${name} entendido en ${Math.round((Date.now() - start) / 1000)} s`);
-      const seen = media.kind === 'video' ? `ha visto y escuchado ${name} (${times.length} fotogramas${media.audio ? ' y su sonido' : ', sin sonido'}; algo muy breve entre fotogramas puede no verse)` : `ha escuchado ${name}`;
+      const seen = media.kind === 'video' ? `ha visto y escuchado ${name} (${times.length} fotogramas, elegidos donde cambia la imagen mirándolo hasta 4 veces por segundo${media.audio ? ', y su sonido' : ', sin sonido'})` : `ha escuchado ${name}`;
       return `Codex (${which}, razonamiento ${CODEX_EFFORT}, ${result.seconds} s) ${seen}:\n\n${result.message}`;
     } finally {
       busy(-1, tabId, 'audio o vídeo');
@@ -251,4 +287,4 @@ function createCodexMedia({ prepare, server, model, enabled, tabs, busy = () => 
   return { understand };
 }
 
-module.exports = { MEDIA_TOOL, mediaKind, frameTimes, mediaPrompt, wavBytes, pageScript, serveFile, electronPrepare, createCodexMedia, MAX_BYTES, MAX_SECONDS };
+module.exports = { MEDIA_TOOL, mediaKind, sampleTimes, changedPixels, pickFrames, MAX_FRAMES, mediaPrompt, wavBytes, pageScript, serveFile, electronPrepare, createCodexMedia, MAX_BYTES, MAX_SECONDS };
