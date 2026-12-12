@@ -35,6 +35,7 @@ const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
 const { appCodexUpdate } = require('./codex-update');
+const { createCodexMedia, electronPrepare, MEDIA_TOOL } = require('./codex-media');
 const { registerIpc } = require('./ipc');
 const { projectHead, prepState, saveState, startGit, gitExe } = require('./optimize');
 const { guardedEnv, runGit } = require('./git');
@@ -93,6 +94,7 @@ let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profile
 let handoff = null; // conversaciones que Claude Code tiene en su servicio de segundo plano (handoff.js)
 let models = null; // los modelos que ofrecen ahora Claude Code y Codex (models.js)
 let codexUpdate = null; // Codex al día: su última versión, instalada sola (codex-update.js)
+let codexMedia = null; // «entender_medio»: lo que se oye y se ve en un audio o un vídeo (codex-media.js)
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
@@ -398,6 +400,10 @@ if (!app.requestSingleInstanceLock()) {
     });
     // Codex al día (codex-update.js): al arrancar y cada 6 horas instala solo su última versión, para
     // que salgan sus modelos nuevos. Desde el código no (las pruebas no tocan el Codex del equipo), salvo que se pida.
+    codexMedia = createCodexMedia({
+      prepare: electronPrepare({ BrowserWindow, session }), server: () => codex.server, model: () => models.codexMedia(), enabled: () => Boolean(review && review.enabled && codexState.advisorUsable()),
+      tabs, busy: (delta, tabId, what) => codexState.adviseBusy(delta, tabId, what, 'opinion'), record: (r) => { if (netlog) netlog.record(r); }, log: appLog, tempRoot: () => path.join(app.getPath('temp'), 'Claudes-medios'),
+    });
     codexUpdate = appCodexUpdate({
       app, codex, codexState, store, models: () => models, log: appLog,
       enabled: () => (app.isPackaged ? !process.env.CLAUDES_NO_CODEX_UPDATE : process.env.CLAUDES_CODEX_UPDATE === '1'),
@@ -900,6 +906,7 @@ if (!app.requestSingleInstanceLock()) {
             return shot;
           });
         }
+        if (name === MEDIA_TOOL.name) return codexMedia.understand(tabId, args, signal);
         return name === codex.OPINION_TOOL.name ? review.secondOpinion(tabId, args, signal) : codexState.drawImage(tabId, args, signal);
       },
     });
@@ -917,7 +924,7 @@ if (!app.requestSingleInstanceLock()) {
     codexState.restore({ enabled: store.get('codexImages', false) });
     style.brief = store.get('briefMode', false) === true;
     codexState.refresh().catch(() => { /* se reintentará al consultar el estado */ });
-    codexState.start();
+    codexState.start(); codex.startServer(appLog); // y el Codex compartido, que se abre al primer uso (codex-api.js)
     updater = new Updater({
       app, net, shell, log: appLog, logsDir,
       onChange: (info) => {

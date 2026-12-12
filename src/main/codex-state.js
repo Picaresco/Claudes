@@ -6,6 +6,7 @@
 //   - cada trabajo en curso, con su pestaña y desde cuándo (indicador de la barra superior);
 //   - y genera las imágenes que pide Claude con la herramienta «generar_imagen».
 // Cada cambio se avisa a la interfaz por «codex:changed».
+const { MEDIA_TOOL } = require('./codex-media');
 const LIMITS_EVERY = 10 * 60 * 1000;
 const LIMITS_AFTER_JOB = 4000;
 
@@ -168,7 +169,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   // (se niega por su cuenta si no hay sesión de ChatGPT o el asesor está apagado); las
   // imágenes, si están activadas.
   const tools = () => [
-    ...(state.installed && state.advisor !== false ? [codex.OPINION_TOOL] : []),
+    ...(state.installed && state.advisor !== false ? [codex.OPINION_TOOL, MEDIA_TOOL] : []), // y lo que se oye y se ve (codex-media.js)
     ...(state.enabled && usable() ? [codex.IMAGE_TOOL] : []),
   ];
 

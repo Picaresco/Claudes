@@ -35,14 +35,14 @@ test('sabe si Codex se puede usar y solo enciende las imágenes si se puede', as
   assert.equal(ok.state.advisorUsable(), true);
   assert.equal((await ok.state.setEnabled(true)).active, true);
   assert.deepEqual(ok.saved, [true]);
-  assert.deepEqual(ok.state.tools().map((t) => t.name), ['segunda_opinion', 'generar_imagen']);
+  assert.deepEqual(ok.state.tools().map((t) => t.name), ['segunda_opinion', 'entender_medio', 'generar_imagen']);
   // Con una clave de API, ni asesora ni dibuja; la segunda opinión se ofrece igual (se niega ella).
   const api = setup({ found: { installed: true, loggedIn: true, mode: 'api', advisor: true } });
   await api.state.refresh();
   assert.equal(api.state.usable(), false);
   assert.equal((await api.state.setEnabled(true)).enabled, false);
   assert.deepEqual(api.saved, [false]);
-  assert.deepEqual(api.state.tools().map((t) => t.name), ['segunda_opinion']);
+  assert.deepEqual(api.state.tools().map((t) => t.name), ['segunda_opinion', 'entender_medio']); // se niegan ellas
   // Con un Codex antiguo no hay segunda opinión; sin Codex, ninguna herramienta.
   const old = setup({ found: { installed: true, loggedIn: true, mode: 'chatgpt', advisor: false } });
   await old.state.refresh();

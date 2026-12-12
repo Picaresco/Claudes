@@ -431,6 +431,7 @@ function createCodexUpdate({
     say(`Codex: hay una versión nueva (${latest}); se instalará cuando termine lo que está haciendo`);
     if (forget) forget();
     forget = gate.onIdle(() => { forget = null; later(SOON); });
+    if (gate.drain) gate.drain(); // el Codex que se queda abierto sin trabajar (codex-api.js) se cierra ya
     return { status: 'busy' };
   }
 

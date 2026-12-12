@@ -319,7 +319,7 @@ function leftInBackground(eventName, payload) {
 // Lo que Claude le pide a Codex. Si tarda más de 2 minutos, pasa a segundo plano: Claude Code contesta
 // con el número de su tarea, y la respuesta de verdad llega después, en otro mensaje (turns.js).
 // A los agentes no les pasa: esperan su respuesta.
-const CODEX_CALL = /^mcp__claudhome-codex__(segunda_opinion|generar_imagen)$/;
+const CODEX_CALL = /^mcp__claudhome-codex__(segunda_opinion|generar_imagen|entender_medio)$/;
 const MOVED = /^MCP tool "[^"]+" is still running after \d+s\. It was moved to the background as task ([\w-]+)/;
 function backgroundTask(eventName, payload) {
   if (eventName !== 'PostToolUse' || !CODEX_CALL.test(payload.tool_name)) return null;
@@ -332,7 +332,7 @@ function backgroundTask(eventName, payload) {
 // Lo que la interfaz enseña en la cabecera mientras algo sigue en segundo plano («En segundo
 // plano · <orden> · 1:47»). El nombre, de una línea, con las claves tapadas antes de recortarlo.
 const BG_LABEL_MAX = 80;
-const CODEX_LABELS = { segunda_opinion: 'Codex · segunda opinión', generar_imagen: 'Codex · imagen' };
+const CODEX_LABELS = { segunda_opinion: 'Codex · segunda opinión', generar_imagen: 'Codex · imagen', entender_medio: 'Codex · audio o vídeo' };
 const bgLabel = (text) => redact(String(text || '').split(/\r?\n/).find((line) => line.trim()) || '').trim().slice(0, BG_LABEL_MAX);
 // Al pasar a segundo plano una orden del hilo principal (Ctrl+B, run_in_background o su límite de
 // tiempo) o una llamada a Codex: { id, label }.

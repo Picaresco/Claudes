@@ -510,6 +510,24 @@ test('el aviso de los modelos nuevos no tapa al de «Codex se ha actualizado», 
   assert.equal(f.modelsNoticeText([], 1700), ''); // sin novedades, nada que decir
 });
 
+test('de cada modelo de Codex se sabe si entiende audio, y para audio y vídeo se elige uno que lo entienda', () => {
+  const { mediaModel } = require('../src/main/models');
+  const list = codexCatalog([
+    { model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, inputModalities: ['text', 'image', 'audio'] },
+    { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', input_modalities: ['text', 'image'] },
+    { model: 'gpt-6.2-astra', displayName: 'GPT-6.2-Astra', hidden: false, inputModalities: ['text', 'image', 'audio', 'raro<script>'] },
+    { model: 'gpt-oculto', hidden: true, inputModalities: ['text', 'audio'] },
+  ]);
+  assert.deepEqual(list[0].modalities, ['text', 'image', 'audio']);
+  assert.deepEqual(list[1].modalities, ['text', 'image']);
+  assert.deepEqual(list[2].modalities, ['text', 'image', 'audio']); // lo que no es un tipo conocido, fuera
+  assert.deepEqual(codexCatalog(list), list); // lo guardado vuelve igual
+  assert.equal(mediaModel(list, 'gpt-6.3-astra'), 'gpt-6.3-astra'); // el de revisar, si lo entiende
+  assert.equal(mediaModel(list, 'gpt-6.2-sol'), 'gpt-6.3-astra'); // si no, el primero que se ofrezca y lo entienda
+  assert.equal(mediaModel(list.filter((m) => m.id === 'gpt-6.2-sol'), 'gpt-6.2-sol'), null); // ninguno: no se puede
+  assert.equal(mediaModel(null, 'gpt-6.2-astra'), null); // sin catálogo no se sabe
+});
+
 test('con la lista de verdad del Codex 0.177.1: el más capaz para revisar, el rápido para el mapa y razonamiento medio', () => {
   // Lo que contesta «codex debug models» en la 0.177.1 (2026-12-12), recortado a lo que se lee.
   const levels = (...names) => names.map((effort) => ({ effort }));

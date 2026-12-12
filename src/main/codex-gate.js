@@ -79,7 +79,13 @@ function createGate({ maxWait = MAX_WAIT, now = Date.now, timers = { set: setTim
     return () => idle.delete(fn);
   }
 
-  return { track, pass, exclusive, onIdle, busy: () => live, changing: () => Boolean(held) };
+  // Lo que tiene Codex abierto sin necesidad (el servidor compartido, codex-api.js) se apunta aquí,
+  // y una actualización que espera le pide que se cierre en cuanto no tenga trabajo.
+  const drainers = new Set();
+  function onDrain(fn) { drainers.add(fn); return () => drainers.delete(fn); }
+  function drain() { for (const fn of [...drainers]) { try { fn(); } catch { /* que no pare a los demás */ } } }
+
+  return { track, pass, exclusive, onIdle, onDrain, drain, busy: () => live, changing: () => Boolean(held) };
 }
 
 // El de la app: todo lo que lanza Codex pasa por aquí.

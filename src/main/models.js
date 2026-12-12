@@ -66,6 +66,13 @@ function effortsOf(m) {
   const list = raw.map((e) => (e && typeof e === 'object' ? e.reasoningEffort || e.effort : e)).filter((e) => typeof e === 'string' && EFFORT.test(e));
   return list.length ? [...new Set(list)].slice(0, 10) : null;
 }
+const MODALITIES = ['text', 'image', 'audio', 'video'];
+// El modelo con el que Codex escucha un audio o ve un vídeo: el de revisar si entiende audio; si no,
+// el primero que se ofrezca y lo entienda. null si no hay ninguno (o no se sabe).
+function mediaModel(list, preferred) {
+  const visible = Array.isArray(list) ? list.filter((m) => !m.hidden && Array.isArray(m.modalities) && m.modalities.includes('audio')) : [];
+  return (visible.find((m) => m.id === preferred) || visible[0] || { id: null }).id;
+}
 function codexCatalog(raw) {
   if (!Array.isArray(raw)) return null;
   const out = [];
@@ -75,6 +82,8 @@ function codexCatalog(raw) {
     if (!id || !SLUG.test(id) || out.some((x) => x.id === id)) continue;
     const up = m.upgrade && typeof m.upgrade === 'object' ? m.upgrade.model || m.upgrade.id : m.upgrade;
     const efforts = effortsOf(m);
+    const raw = [m.inputModalities, m.input_modalities, m.modalities].find(Array.isArray);
+    const modalities = raw ? [...new Set(raw.filter((x) => MODALITIES.includes(x)))] : null;
     out.push({
       id,
       name: clean(m.displayName || m.display_name || m.name, 40) || id,
@@ -82,6 +91,7 @@ function codexCatalog(raw) {
       isDefault: m.isDefault === true,
       upgrade: typeof up === 'string' && SLUG.test(up) ? up : null,
       ...(efforts ? { efforts } : {}),
+      ...(modalities ? { modalities } : {}),
     });
     if (out.length === MAX_CODEX) break;
   }
@@ -429,7 +439,9 @@ function createModels({ store, askClaude, askCodex, profile = () => 'principal',
     persist();
   }
 
-  return { refresh, publish, claude, codexModel, codexEffort, snapshot, seen };
+  // El modelo para audio y vídeo, o null si no hay ninguno que lo entienda.
+  const codexMedia = () => mediaModel(codexList(), codexModel('review'));
+  return { refresh, publish, claude, codexModel, codexEffort, codexMedia, snapshot, seen };
 }
 
-module.exports = { createModels, claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT };
+module.exports = { createModels, claudeFamilies, codexCatalog, mediaModel, pickCodex, fitEffort, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT };

@@ -81,6 +81,7 @@ const ADVISOR_ON = 'ClaudHome · Codex asesora (activado por el usuario): tienes
   + 'cambios de infraestructura, como despliegues, bases de datos o redes; '
   + 'antes de ejecutar el plan de una tarea grande fuera del modo planificación (ámbito «plan»; en modo planificación no hace falta, ClaudHome ya se lo envía al presentarlo); '
   + 'y cuando lleves dos o tres intentos sin resolver un problema (ámbito «problema»). '
+  + 'Y si necesitas saber qué se oye o se ve en un audio o un vídeo (tú no oyes), pídeselo con mcp__claudhome-codex__entender_medio. '
   + 'No la uses para cosas sencillas. Tarda entre medio minuto y unos minutos: dile al usuario que la pides. Con su respuesta, compárala con tu análisis y dale una sola recomendación, diciendo en qué coincidís y en qué no.';
 const ADVISOR_EVERY = 30; // mensajes tras los que se le vuelve a recordar en una conversación larga
 const ADVISOR_OFF = 'ClaudHome · Codex asesora desactivado por el usuario: ya no pidas segundas opiniones a Codex (la herramienta mcp__claudhome-codex__segunda_opinion se negará). Si el usuario te la pide, dile que lo active en la rueda de opciones, «Codex asesora».';

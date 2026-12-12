@@ -9,6 +9,28 @@ const { localStamp } = require('./applog');
 const { gate } = require('./codex-gate');
 const { packageVersion } = require('./codex-update');
 const { CODEX_EFFORT } = require('./models');
+const { createCodexServer } = require('./codex-api');
+
+// El Codex abierto y compartido (codex-api.js): las consultas, la revisión y los límites van por él
+// y, si no se puede usar (no arranca o no queda aislado), por el camino de antes (codex exec).
+let server = null;
+const useServer = (s) => { server = s; };
+// El de la app: lanzado como los demás (sin intérprete con la instalación de npm y sin claves de API).
+function startServer(log = () => {}) {
+  server = createCodexServer({
+    gate, log, authStamp: () => authStamp(),
+    configText: () => { try { return fs.readFileSync(configPath(), 'utf8'); } catch { return ''; } },
+    launch: (args) => {
+      const exe = findCodex();
+      if (!exe) return null;
+      const l = launcher(exe);
+      return spawn(l.command, [...l.prefix, ...args], { cwd: os.homedir(), env: reviewEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: l.shell });
+    },
+  });
+  return server;
+}
+// La carpeta con su ruta completa (sin nombres abreviados de Windows), que es la que reconoce la zona protegida.
+const realDir = (cwd) => { try { return fs.realpathSync.native(cwd); } catch { return cwd; } };
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
 const GENERATE_TIMEOUT = 5 * 60 * 1000;
@@ -467,6 +489,10 @@ function startCodex({ args, cwd, stdin = null, signal = null, timeout, json = fa
 }
 
 async function reviewChanges({ cwd, model, effort, signal, timeout = REVIEW_TIMEOUT }) {
+  if (server) {
+    const result = await server.review({ cwd: realDir(cwd), model, effort, signal, timeout });
+    if (!result.unavailable) return result;
+  }
   const args = ['exec', 'review', '--uncommitted', '--ephemeral', ...isolation(),
     '-c', 'history.persistence="none"', '-c', 'sandbox_mode="read-only"', '-c', 'model_provider="openai"'];
   // review_model manda sobre model en las revisiones: se fijan los dos.
@@ -519,7 +545,11 @@ const killTree = (child, viaCmd) => {
   } catch { /* ya había salido */ }
 };
 
-function readLimits(timeout = 15000) {
+async function readLimits(timeout = 15000) {
+  if (server) {
+    const result = await server.request('account/rateLimits/read', undefined, timeout);
+    if (result) return limitsFrom(result);
+  }
   return gate.pass(() => new Promise((resolve) => {
     const exe = findCodex();
     if (!exe) { resolve(null); return; }
@@ -571,6 +601,7 @@ function readLimits(timeout = 15000) {
 // Para todo lo de Codex en marcha (al cerrar la app).
 function stopReviews() {
   for (const stop of [...activeRuns]) stop();
+  if (server) server.close();
 }
 
 // ── Segunda opinión ──────────────────────────────────────────────────
@@ -621,6 +652,10 @@ function lastAgentMessage(stdout) {
 // Pide a Codex una respuesta en solo lectura, en la carpeta del proyecto. Devuelve lo de
 // runCodex con `text` = la respuesta de Codex y `failure` = su error, si lo hubo.
 async function askCodex({ cwd, prompt, model, effort, signal, timeout = ANSWER_TIMEOUT }) {
+  if (server) {
+    const result = await server.ask({ cwd: realDir(cwd), prompt, model, effort, signal, timeout });
+    if (!result.unavailable) return { ...result, ok: result.ok && Boolean(result.message), text: result.message };
+  }
   // La carpeta va solo como directorio de trabajo: con -C y una ruta abreviada de Windows
   // (C:\Users\NOMBRE~1\…), la zona protegida le niega a Codex la lectura del proyecto.
   const args = ['exec', '--sandbox', 'read-only', '--ephemeral', '--skip-git-repo-check', '--json', ...isolation(),
@@ -690,5 +725,6 @@ module.exports = {
   detect, findCodex, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
   ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
-  messageTracker, newestGeneratedImage,
+  messageTracker, newestGeneratedImage, useServer, startServer,
+  get server() { return server; },
 };

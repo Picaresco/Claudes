@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.54.0 — 2026-12-12
+- Codex contesta antes: ClaudHome deja un solo Codex abierto para todas las pestañas, con tu suscripción de ChatGPT como siempre, en vez de arrancar uno en cada consulta (eso eran 4-5 segundos cada vez). Las segundas opiniones, la crítica de planes, la revisión del código, el mapa «Workflow», las ideas y los límites de uso van por él. Queda aislado como antes y, si algo falla, se usa el camino de antes.
+- Claude puede pedir a Codex lo que se oye y se ve en un audio o un vídeo de tu equipo: lo transcribe, lo describe o contesta a una pregunta sobre él. Por ejemplo: «¿qué se dice en esta nota de voz?» o «resúmeme este vídeo». ClaudHome prepara el archivo sin instalar nada y Codex lo escucha de verdad (unos 5 segundos en un archivo corto). Hace falta «Codex asesora» encendido; el archivo sale hacia OpenAI y queda en el «Log».
+
 ## 0.53.1 — 2026-12-12
 - Las imágenes que Claude pide a Codex también usan razonamiento medio, como todo lo demás. Antes usaban el de la configuración de tu Codex.
 - La actualización automática de Codex es más segura en dos casos raros: si tu npm tiene apagados los lanzadores (`bin-links=false`), ya no puede dejar Codex sin su `codex.cmd`; y si Windows no deja cortar una instalación que se alarga, ClaudHome espera a que termine antes de hacer nada más con Codex.

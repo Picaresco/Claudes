@@ -206,6 +206,7 @@ function describe(tool, input, { folder = null, cwd = null, exists = fs.existsSy
     const [, server = '', what = ''] = /^mcp__(.+?)__(.+)$/.exec(tool) || [];
     if (what === 'segunda_opinion') return step('codex', 'Pidiendo una segunda opinión a Codex', 'Pide una segunda opinión a Codex (otro asistente)');
     if (what === 'generar_imagen') return step('codex', 'Pidiendo una imagen a Codex', 'Pide a Codex que dibuje una imagen');
+    if (what === 'entender_medio') return step('codex', 'Pidiendo a Codex que escuche o vea un archivo', 'Pide a Codex lo que se oye o se ve en un audio o un vídeo');
     return step('tool', `Usando «${what.replace(/_/g, ' ')}» de ${server.replace(/^claude_ai_/, '').replace(/_/g, ' ')}`,
       `Usa la herramienta «${what}» del servicio ${server}${i.summary ? ` con ${clip(redact(i.summary), 150)}` : ''}`);
   }

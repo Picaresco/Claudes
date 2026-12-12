@@ -1,1 +1,7 @@
-{}
+{
+  "src/main/main.js": {
+    "lineas": 1006,
+    "fecha": "2026-12-12",
+    "nota": "0.54.0: 6 líneas para crear la herramienta de audio y vídeo y el Codex compartido; lo demás está en codex-api.js y codex-media.js"
+  }
+}
