@@ -36,4 +36,10 @@ function findProgram(name, others = []) {
   return found.find((file) => /\.exe$/i.test(file)) || found[0] || null;
 }
 
-module.exports = { findProgram, onPath };
+// ¿Es esa carpeta una de las del PATH (con ruta completa)?
+function inPath(dir) {
+  const wanted = path.resolve(dir).toLowerCase();
+  return pathDirs().filter((d) => path.isAbsolute(d)).some((d) => path.resolve(tidy(d)).toLowerCase() === wanted);
+}
+
+module.exports = { findProgram, onPath, inPath };

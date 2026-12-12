@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const { maskSecrets } = require('./secrets');
 const { command, resultText, jsonIn, createRunner } = require('./haiku');
 const digest = require('./workflow-digest');
+const { CODEX_EFFORT } = require('./models');
 
 const SCHEMA = 2;
 // Codex para el mapa: gpt-6.2-sol. En la prueba del 25-11-2026 (5 pasadas sobre ClaudHome) dio el
@@ -275,17 +276,17 @@ function createWorkflow({ codexState, codex, model: codexModel = CODEX_MODEL, fi
     if (useCodex) {
       // El de ahora (models.js mira en cada arranque si hay uno más nuevo), el mismo para todo este mapa.
       const model = typeof codexModel === 'function' ? codexModel() : codexModel;
-      const effortFor = (kind) => fitEffort(model, kind === 'full' ? 'medium' : 'low'); // uno que ese modelo admita
+      const effortFor = () => fitEffort(model, CODEX_EFFORT); // «medium» (models.js), o el más cercano que ese modelo admita
       return {
         name: 'codex',
-        label: (kind) => `Codex (${model}, razonamiento ${EFFORT_NAMES[effortFor(kind)] || effortFor(kind)})`,
+        label: () => `Codex (${model}, razonamiento ${EFFORT_NAMES[effortFor()] || effortFor()})`,
         dest: 'OpenAI (Codex)',
         async run(prompt, kind, signal, name) {
           if (!(await codex.chatgptLogin())) return { error: 'Codex no tiene la sesión de ChatGPT iniciada.' };
           const cwd = workDir();
           fs.mkdirSync(cwd, { recursive: true });
           const busy = { kind: 'map', icon: 'map', what: 'el mapa del proyecto', name }; // se ve en el indicador de Codex
-          const ask = (m) => codexState.during(busy, () => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: m ? effortFor(kind) : kind === 'full' ? 'medium' : 'low', signal, timeout: TIMEOUT }));
+          const ask = (m) => codexState.during(busy, () => codex.askCodex({ cwd, prompt: `${SYSTEM}\n\n${prompt}`, model: m, effort: m ? effortFor() : CODEX_EFFORT, signal, timeout: TIMEOUT }));
           let result = await ask(model);
           // Una cuenta sin ese modelo: otra vez con el que tenga Codex por defecto.
           if (!result.ok && !result.aborted && /model/i.test(`${result.failure || ''} ${result.log || ''}`)) {

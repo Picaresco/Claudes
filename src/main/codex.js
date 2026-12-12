@@ -6,6 +6,8 @@ const { guardedEnv } = require('./git');
 const { findProgram, onPath } = require('./programs');
 const { execFile, spawn } = require('child_process');
 const { localStamp } = require('./applog');
+const { gate } = require('./codex-gate');
+const { packageVersion } = require('./codex-update');
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
 const GENERATE_TIMEOUT = 5 * 60 * 1000;
@@ -34,13 +36,15 @@ function launcher(exe) {
   return { command: exe, prefix: [], shell: true };
 }
 
+// Todo lo que lanza Codex pasa por el cerrojo (codex-gate.js): espera si se está actualizando y
+// queda contado hasta que se cierra, para no actualizarlo con él en marcha.
 function run(exe, args, timeout) {
-  const l = launcher(exe);
-  return new Promise((resolve) => {
-    execFile(l.command, [...l.prefix, ...args], { encoding: 'utf8', windowsHide: true, timeout, shell: l.shell }, (error, stdout, stderr) => {
+  return gate.pass(() => new Promise((resolve) => {
+    const l = launcher(exe);
+    gate.track(execFile(l.command, [...l.prefix, ...args], { encoding: 'utf8', windowsHide: true, timeout, shell: l.shell }, (error, stdout, stderr) => {
       resolve({ ok: !error, text: `${stdout || ''}\n${stderr || ''}` });
-    });
-  });
+    }));
+  }), { cancelled: () => ({ ok: false, text: '' }) }); // la actualización se alarga: como si no contestara
 }
 
 // Estado de Codex en este equipo:
@@ -57,7 +61,7 @@ async function detect() {
   // El asesor necesita poder lanzar Codex aislado (versiones recientes).
   const help = await run(exe, ['exec', '--help'], 15000);
   const advisor = help.ok && /--ignore-user-config/.test(help.text) && /--ignore-rules/.test(help.text);
-  return { installed: true, loggedIn, mode, advisor, sandbox: sandboxConfigured() };
+  return { installed: true, loggedIn, mode, advisor, sandbox: sandboxConfigured(), version: viaShell(exe) ? packageVersion(path.dirname(exe)) : null };
 }
 
 // En Windows, Codex necesita su zona protegida configurada ([windows] sandbox en su
@@ -336,13 +340,13 @@ function reviewEnv() {
 function chatgptLogin() {
   const exe = findCodex();
   if (!exe) return Promise.resolve(false);
-  return new Promise((resolve) => {
+  return gate.pass(() => new Promise((resolve) => {
     const l = launcher(exe);
-    execFile(l.command, [...l.prefix, 'login', 'status'], { encoding: 'utf8', windowsHide: true, timeout: 15000, shell: l.shell, env: reviewEnv() }, (error, stdout, stderr) => {
+    gate.track(execFile(l.command, [...l.prefix, 'login', 'status'], { encoding: 'utf8', windowsHide: true, timeout: 15000, shell: l.shell, env: reviewEnv() }, (error, stdout, stderr) => {
       const text = `${stdout || ''}\n${stderr || ''}`;
       resolve(!error && /logged in/i.test(text) && !/not logged in/i.test(text) && /chatgpt/i.test(text));
-    });
-  });
+    }));
+  }), { cancelled: () => false });
 }
 const activeRuns = new Set(); // cómo parar cada ejecución de Codex en marcha
 // Codex como asesor, aislado: sin la configuración del usuario (sus servidores MCP, que no
@@ -382,18 +386,29 @@ function isolation() {
 // progreso, solo lo último), seconds, aborted, timedOut, blocked, partial }. Con `json` (codex exec --json)
 // la salida se lee evento a evento y no se guarda: `text` queda vacío y se devuelven `message`
 // (el último mensaje de Codex) y `failure` (su error).
-function runCodex({ args, cwd, stdin = null, signal = null, timeout, json = false }) {
+// Si Codex se está actualizando, espera a que acabe (codex-gate.js): lo esperado cuenta en su plazo,
+// que es el que conocen los avisos de Claude Code, y se puede cancelar. Si la actualización se
+// alarga, no se lanza: se dice.
+const NONE = { ok: false, code: null, text: '', log: '', message: '', failure: '', seconds: 0, aborted: false, timedOut: false };
+const UPDATING = 'Codex se está actualizando y tarda más de lo normal. Vuelve a intentarlo dentro de unos minutos.';
+function runCodex(options) {
+  return gate.pass((waited) => startCodex({ ...options, timeout: Math.max(1000, options.timeout - waited) }), {
+    signal: options.signal || null,
+    cancelled: () => ({ ...NONE, aborted: true }),
+    late: () => ({ ...NONE, failure: UPDATING, log: UPDATING }),
+  });
+}
+function startCodex({ args, cwd, stdin = null, signal = null, timeout, json = false }) {
   return new Promise((resolve) => {
     const start = Date.now();
     const exe = findCodex();
-    const none = { ok: false, code: null, text: '', log: '', message: '', failure: '', seconds: 0, aborted: false, timedOut: false };
-    if (!exe) { resolve({ ...none, log: 'Codex no está instalado.' }); return; }
-    if (signal && signal.aborted) { resolve({ ...none, aborted: true }); return; }
+    if (!exe) { resolve({ ...NONE, log: 'Codex no está instalado.' }); return; }
+    if (signal && signal.aborted) { resolve({ ...NONE, aborted: true }); return; }
     const l = launcher(exe);
     // La ruta completa (sin nombres abreviados de Windows), que es la que la zona protegida reconoce.
     let dir = cwd;
     try { dir = fs.realpathSync.native(cwd); } catch { /* se usa tal cual */ }
-    const child = spawn(l.command, [...l.prefix, ...args], { cwd: dir, env: reviewEnv(), stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: l.shell });
+    const child = gate.track(spawn(l.command, [...l.prefix, ...args], { cwd: dir, env: reviewEnv(), stdio: [stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true, shell: l.shell }));
     let text = '';
     let log = '';
     let settled = false;
@@ -503,13 +518,13 @@ const killTree = (child, viaCmd) => {
 };
 
 function readLimits(timeout = 15000) {
-  return new Promise((resolve) => {
+  return gate.pass(() => new Promise((resolve) => {
     const exe = findCodex();
     if (!exe) { resolve(null); return; }
     const l = launcher(exe);
     let child;
     try {
-      child = spawn(l.command, [...l.prefix, 'app-server'], { cwd: os.homedir(), env: reviewEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: l.shell });
+      child = gate.track(spawn(l.command, [...l.prefix, 'app-server'], { cwd: os.homedir(), env: reviewEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: l.shell }));
     } catch { resolve(null); return; }
     let buf = '';
     let done = false;
@@ -548,7 +563,7 @@ function readLimits(timeout = 15000) {
       }
     });
     send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'claudhome', version: '1' } } });
-  });
+  }), { cancelled: () => null });
 }
 
 // Para todo lo de Codex en marcha (al cerrar la app).
@@ -619,7 +634,7 @@ async function askCodex({ cwd, prompt, model, effort, signal, timeout = ANSWER_T
 // La herramienta tal como la ve Claude en sus sesiones.
 const OPINION_TOOL = {
   name: 'segunda_opinion',
-  description: 'Pide a Codex (OpenAI, su modelo más capaz, razonando a fondo) una segunda opinión independiente. '
+  description: 'Pide a Codex (OpenAI, su modelo más capaz, con razonamiento medio) una segunda opinión independiente. '
     + 'Codex es tu asesor en este proyecto: puede leer sus archivos, pero no cambia nada. '
     + 'Úsala ante decisiones importantes (arquitectura, enfoque de una tarea grande, cambios de seguridad o de infraestructura), '
     + 'y cuando prepares un plan para una tarea grande fuera del modo planificación: pídela con ámbito «plan» antes de empezar a ejecutarlo '
@@ -643,11 +658,6 @@ const OPINION_TOOL = {
         type: 'array',
         items: { type: 'string' },
         description: 'Rutas de los archivos más relevantes, para que Codex empiece por ellos.',
-      },
-      profundidad: {
-        type: 'string',
-        enum: ['rapida', 'normal', 'a_fondo'],
-        description: 'Cuánto debe razonar Codex: «rapida» para una duda concreta, «normal» para una decisión de código corriente, «a_fondo» para seguridad, arquitectura de algo grande o un problema que se resiste. Más a fondo tarda más y gasta más. Si no se indica, se elige por el ámbito.',
       },
     },
     required: ['pregunta'],

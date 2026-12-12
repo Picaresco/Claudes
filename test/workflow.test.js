@@ -334,10 +334,10 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
   // Sin cambios, los ciclos no preguntan nada.
   await wait(200);
   assert.equal(asked.length, 1);
-  // Un cambio: se rehace con razonamiento bajo y con el mapa actual.
+  // Un cambio: se rehace con el mapa actual (y con razonamiento medio, como todo).
   fs.writeFileSync(path.join(dir, 'src', 'index.js'), "const cola = require('./cola');\n");
   assert.ok(await until(() => asked.length === 2));
-  assert.equal(asked[1].effort, 'low');
+  assert.equal(asked[1].effort, 'medium');
   assert.match(asked[1].prompt, /Este es el mapa actual/);
   assert.match(asked[1].prompt, /src\/index\.js/);
   // Cerrada la ventana, no se rehace aunque cambie.
@@ -363,7 +363,7 @@ test('el mapa se hace al abrir, se guarda, y solo se rehace si el proyecto cambi
   const third = make();
   third.open(dir, 't1');
   assert.ok(await until(() => asked.length === before + 1));
-  assert.equal(asked[before].effort, 'low');
+  assert.equal(asked[before].effort, 'medium');
   assert.match(asked[before].prompt, /Se hizo con la versión 1 de la guía/);
   assert.match(asked[before].prompt, /=== package\.json ===/); // los manifiestos, para sacar el stack
   assert.ok(await until(() => third.get(dir).status === 'ready' && !third.get(dir).oldGuide));
@@ -434,7 +434,7 @@ test('el mapa solo se pide al abrirlo, de uno en uno; con la ventana cerrada no 
   assert.equal(asked.length, 2);
   wf.open(one, 't1');
   assert.ok(await until(() => asked.length === 3));
-  assert.equal(asked[2], 'low');
+  assert.equal(asked[2], 'medium');
   await quiet(wf);
 });
 
@@ -559,7 +559,7 @@ test('un archivo de código vaciado no se da por dibujado sin pedirlo; lo que ni
   // Se vacía el único archivo de código: no se enseña nada, pero el mapa ya no vale; se pide.
   fs.writeFileSync(path.join(dir, 'main.py'), '');
   assert.ok(await until(() => asked.length === 2));
-  assert.equal(asked[1], 'low');
+  assert.equal(asked[1], 'medium');
   await quiet(wf);
 });
 
@@ -695,16 +695,31 @@ test('el mapa usa el modelo de Codex de ahora, y lo dice', async (t) => {
   await quiet(wf);
 });
 
+test('si la cuenta no tiene ese modelo, el mapa se pide con el que tenga Codex y con el razonamiento de siempre', async (t) => {
+  const dir = project(t);
+  const data = tempDir(t);
+  const asked = [];
+  const codex = {
+    chatgptLogin: async () => true,
+    askCodex: async (o) => { asked.push([o.model, o.effort]); return o.model ? { ok: false, failure: 'The model gpt-9-sol does not exist' } : { ok: true, text: JSON.stringify(MAP) }; },
+  };
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: () => 'gpt-9-sol', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
+  wf.open(dir, 't1');
+  assert.ok(await until(() => wf.get(dir).status === 'ready'));
+  assert.deepEqual(asked, [['gpt-9-sol', 'medium'], [null, 'medium']]);
+  await quiet(wf);
+});
+
 test('el mapa pide a Codex un esfuerzo que su modelo admita, y lo dice', async (t) => {
   const dir = project(t);
   const data = tempDir(t);
   const asked = [];
   const logs = [];
   const codex = { chatgptLogin: async () => true, askCodex: async (o) => { asked.push([o.model, o.effort]); return { ok: true, text: JSON.stringify(MAP) }; } };
-  const wf = createWorkflow({ codexState: codexIs(true), codex, model: () => 'gpt-7-luna', fitEffort: (_m, effort) => (effort === 'medium' ? 'high' : effort), findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), log: (x) => logs.push(x) });
+  const wf = createWorkflow({ codexState: codexIs(true), codex, model: () => 'gpt-7-luna', fitEffort: (_m, effort) => (effort === 'medium' ? 'low' : effort), findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas'), log: (x) => logs.push(x) });
   wf.open(dir, 't1');
   assert.ok(await until(() => wf.get(dir).status === 'ready'));
-  assert.deepEqual(asked, [['gpt-7-luna', 'high']]);
-  assert.match(logs.join('\n'), /Codex \(gpt-7-luna, razonamiento alto\)/);
+  assert.deepEqual(asked, [['gpt-7-luna', 'low']]);
+  assert.match(logs.join('\n'), /Codex \(gpt-7-luna, razonamiento bajo\)/);
   await quiet(wf);
 });

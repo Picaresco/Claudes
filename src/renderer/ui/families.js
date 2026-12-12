@@ -40,6 +40,28 @@ export function followFamilies(tabs) {
 // → { text, full, off }: el nombre corto (sin «GPT-»), el entero, y off si ahora solo dibuja (ese
 // modelo lo decide Codex, no ClaudHome). null si aún no se sabe.
 export const shortModel = (name) => String(name || '').replace(/^gpt[- ]/i, '');
+// La versión de Codex, si se sabe y tiene forma de versión.
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+export const codexVersion = (info) => (info && typeof info.version === 'string' && VERSION.test(info.version) ? info.version : '');
+// Lo que se dice cuando Codex se ha actualizado solo, o ha quedado roto al intentarlo
+// (src/main/codex-update.js). notice: { kind: 'updated' | 'broken', from, to }. Sin nada que decir, ''.
+export function codexNoticeText(notice) {
+  if (!notice || !VERSION.test(notice.from) || !VERSION.test(notice.to)) return '';
+  if (notice.kind === 'updated') return `Codex se ha actualizado solo a la versión ${notice.to} (antes tenías la ${notice.from}).`;
+  if (notice.kind === 'broken') return `No se ha podido actualizar Codex a la versión ${notice.to} y ha quedado sin instalar. Para arreglarlo, escribe en una terminal: npm install -g @openai/codex`;
+  return '';
+}
+// Solo hay un sitio donde decir las cosas, y el aviso de los modelos nuevos llega un instante después
+// del de «Codex se ha actualizado»: lo taparía. Se recuerda un momento para que el segundo lo lleve delante.
+const KEEP_NOTICE = 15000;
+let lastNotice = { text: '', at: 0 };
+export const noteCodexNotice = (text, now = Date.now()) => { lastNotice = { text: String(text || ''), at: now }; };
+// Lo que se dice cuando cambian los modelos. news: lo que cambia, en frases cortas.
+export function modelsNoticeText(news, now = Date.now()) {
+  if (!Array.isArray(news) || !news.length) return '';
+  const before = lastNotice.text && now - lastNotice.at >= 0 && now - lastNotice.at < KEEP_NOTICE ? `${lastNotice.text} ` : '';
+  return `${before}Modelos actualizados: ${news.join('; ')}. ClaudHome ya trabaja con ellos.`;
+}
 export function codexLine(picks, jobs = []) {
   const named = (m) => (m && typeof m.name === 'string' && m.name ? m.name : m && typeof m.id === 'string' ? m.id : '');
   const review = picks ? named(picks.review) : '';

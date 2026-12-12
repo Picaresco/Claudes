@@ -3,7 +3,7 @@ import { codexFlights } from './codex-flight.js';
 import { setCodexReady } from './sp-ignite.js';
 import { api, $ } from './dom.js';
 import { renderCodexLimits } from './limits.js';
-import { codexLine } from './families.js';
+import { codexLine, codexNoticeText, codexVersion, noteCodexNotice } from './families.js';
 import { isBusy, codexModels, onCodexModels } from './model.js';
 import { renderToolbar, renderStatusbar } from './render.js';
 import { codexWait } from './session-events.js';
@@ -15,6 +15,12 @@ export let codexInfo = null;
 
 export function renderCodex(info) {
   if (info) codexInfo = info;
+  // Codex se ha actualizado solo (o no ha podido): se dice una vez, cuando llega.
+  const said = info ? codexNoticeText(info.notice) : '';
+  if (said) {
+    noteCodexNotice(said); // el aviso de los modelos nuevos llega enseguida y lo llevará delante
+    toast(said, info.notice.kind === 'broken' ? 20000 : 10000);
+  }
   setCodexReady(codexInfo); // con Codex listo, SuperPowers va al máximo (brasas en su botón)
   const chip = $('#codex-chip');
   if (!codexInfo) { chip.hidden = true; return; }
@@ -92,8 +98,9 @@ function renderCodexStatus() {
     const limit = level === 'reached' ? ' Ha agotado su límite de uso: hasta que se renueve no puede asesorar ni dibujar (la barra inferior dice cuándo).'
       : level === 'high' ? ` Ojo: lleva el ${Math.round(limits.pct)} % de su límite${week} (la barra inferior dice cuándo se renueva).` : '';
     const picks = codexModels();
-    const names = picks && picks.review && picks.map ? ` Modelos: ${picks.review.name} para revisar y asesorar, y ${picks.map.name} para el mapa.` : '';
-    text = `Codex detectado, con tu cuenta de ChatGPT.${names}${doing ? ` Ahora mismo está ${doing}.` : ''}${limit} Pulsa para ver sus opciones.`;
+    const names = picks && picks.review && picks.map ? ` Modelos: ${picks.review.name} para revisar y asesorar, y ${picks.map.name} para el mapa, siempre con razonamiento medio (medium).` : '';
+    const version = codexVersion(codexInfo);
+    text = `Codex${version ? ` ${version}` : ''} detectado, con tu cuenta de ChatGPT. ClaudHome lo mantiene al día.${names}${doing ? ` Ahora mismo está ${doing}.` : ''}${limit} Pulsa para ver sus opciones.`;
   }
   // Debajo del nombre, el modelo: el activo para asesorar o, mientras trabaja, el que está usando.
   const line = usable ? codexLine(codexModels(), jobs) : null;

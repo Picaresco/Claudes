@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, createModels, CLAUDE_FIXED, CODEX_FIXED } = require('../src/main/models');
+const { claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, createModels, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT } = require('../src/main/models');
 
 // Lo que contesta Claude Code 2.1.337 a «initialize» (recortado a lo que se lee).
 const CLAUDE = [
@@ -296,6 +296,28 @@ test('la pregunta a Codex: su servidor, página a página; si falla, «debug mod
   assert.equal(await probeCodex({ exe: null, launcher, env: process.env, cwd: tmp }), null);
 });
 
+test('la pregunta a Codex pasa por el cerrojo: espera si se está actualizando y lo que lanza queda contado', async () => {
+  const { createGate } = require('../src/main/codex-gate');
+  const launcher = (file) => ({ command: process.execPath, prefix: [file], shell: false });
+  const old = program('codex-viejo-cerrojo', `if (process.argv.includes('debug')) { process.stdout.write(JSON.stringify({ models: [{ slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list' }] })); process.exit(0); }
+    rl.on('line', (l) => { const m = JSON.parse(l); say({ id: m.id, error: { code: -32601, message: 'no' } }); });`);
+  const gate = createGate();
+  const tracked = [];
+  const counting = { ...gate, track: (child) => { tracked.push(child.pid); return gate.track(child); } };
+  // Con un cambio de versión en marcha, no se lanza nada hasta que acaba.
+  let release;
+  const changing = gate.exclusive(() => new Promise((resolve) => { release = resolve; }));
+  const asking = probeCodex({ exe: old, launcher, env: process.env, cwd: tmp, gate: counting });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(tracked, []);
+  release();
+  await changing;
+  assert.deepEqual(codexCatalog(await asking).map((m) => m.id), ['gpt-6.2-sol']);
+  assert.equal(tracked.length, 2); // las dos preguntas (a su servidor y «debug models»), contadas
+  for (let i = 0; i < 100 && gate.busy(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(gate.busy(), 0); // y descontadas al cerrarse
+});
+
 test('los modelos de siempre son los mismos en todos los sitios donde están escritos', async () => {
   assert.equal(CODEX_FIXED.review, require('../src/main/review').MODEL);
   assert.equal(CODEX_FIXED.map, require('../src/main/workflow').CODEX_MODEL);
@@ -464,4 +486,49 @@ test('debajo de «Codex» va su modelo, en corto: el activo o el que está usand
   assert.equal(f.shortModel('gpt-7-nova'), '7-nova');
   assert.equal(f.shortModel('Codex Auto Review'), 'Codex Auto Review'); // sin «GPT-» delante, tal cual
   assert.equal(f.codexLine({ review: { id: 'gpt-7-astra' }, map: null }, [{ kind: 'map' }]).text, '7-astra'); // sin nombre, el id; sin el del mapa, el del asesor
+});
+
+test('cuando Codex se actualiza solo, se dice con palabras sencillas (y solo con versiones de verdad)', async () => {
+  const f = await families();
+  assert.equal(f.codexNoticeText({ kind: 'updated', from: '0.172.0', to: '0.177.1' }), 'Codex se ha actualizado solo a la versión 0.177.1 (antes tenías la 0.172.0).');
+  assert.match(f.codexNoticeText({ kind: 'broken', from: '0.172.0', to: '0.177.1' }), /No se ha podido actualizar Codex a la versión 0\.177\.1 y ha quedado sin instalar\. .*npm install -g @openai\/codex/);
+  for (const bad of [null, undefined, {}, 'x', { kind: 'updated', from: '0.172.0' }, { kind: 'updated', from: '<img src=x>', to: '0.177.1' }, { kind: 'otra', from: '0.172.0', to: '0.177.1' }]) assert.equal(f.codexNoticeText(bad), '');
+  assert.equal(f.codexVersion({ version: '0.177.1' }), '0.177.1');
+  for (const bad of [null, {}, { version: null }, { version: '0.178.0-alpha.3 <b>' }, { version: 7 }]) assert.equal(f.codexVersion(bad), '');
+});
+
+test('el aviso de los modelos nuevos no tapa al de «Codex se ha actualizado», que llega justo antes', async () => {
+  const f = await families();
+  const updated = 'Codex se ha actualizado solo a la versión 0.177.1 (antes tenías la 0.172.0).';
+  assert.equal(f.modelsNoticeText(['GPT-6.3-Astra en Codex, para revisar y asesorar (antes GPT-6.2-Astra)'], 1000), 'Modelos actualizados: GPT-6.3-Astra en Codex, para revisar y asesorar (antes GPT-6.2-Astra). ClaudHome ya trabaja con ellos.');
+  f.noteCodexNotice(updated, 1000);
+  // Solo hay un sitio donde decir las cosas: el segundo aviso lleva delante el primero.
+  assert.equal(f.modelsNoticeText(['GPT-6.3-Astra en Codex (antes GPT-6.2-Astra)', 'Opus 6 (nuevo)'], 1700),
+    `${updated} Modelos actualizados: GPT-6.3-Astra en Codex (antes GPT-6.2-Astra); Opus 6 (nuevo). ClaudHome ya trabaja con ellos.`);
+  // Pasado un rato ya se ha leído: no se repite.
+  assert.doesNotMatch(f.modelsNoticeText(['Opus 6 (nuevo)'], 1000 + 20000), /Codex se ha actualizado/);
+  assert.equal(f.modelsNoticeText([], 1700), ''); // sin novedades, nada que decir
+});
+
+test('con la lista de verdad del Codex 0.177.1: el más capaz para revisar, el rápido para el mapa y razonamiento medio', () => {
+  // Lo que contesta «codex debug models» en la 0.177.1 (2026-12-12), recortado a lo que se lee.
+  const levels = (...names) => names.map((effort) => ({ effort }));
+  const all = levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra');
+  const list = codexCatalog([
+    { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list', upgrade: null, supported_reasoning_levels: [...all, { effort: 'persistent' }] },
+    { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', upgrade: null, supported_reasoning_levels: all },
+    { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2-Astra', visibility: 'list', upgrade: null, supported_reasoning_levels: all },
+    { slug: 'gpt-reserve', display_name: 'GPT-Reserve', visibility: 'hide', upgrade: null, supported_reasoning_levels: all.slice(0, 5) },
+    { slug: 'gpt-6.1-terra', display_name: 'GPT-6.1 Terra', visibility: 'list', upgrade: null, supported_reasoning_levels: all },
+    { slug: 'gpt-6.1-sol', display_name: 'GPT-6.1-Sol', visibility: 'list', upgrade: null, supported_reasoning_levels: all },
+    { slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', visibility: 'list', upgrade: null, supported_reasoning_levels: all },
+    { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6-Sol', visibility: 'hide', upgrade: { model: 'gpt-6.2-sol' }, supported_reasoning_levels: all },
+  ]);
+  assert.equal(pickCodex(list, CODEX_FIXED.review), 'gpt-6.3-astra');
+  assert.equal(pickCodex(list, CODEX_FIXED.map), 'gpt-6.2-sol');
+  assert.equal(CODEX_EFFORT, 'medium');
+  assert.equal(fitEffort(list, 'gpt-6.3-astra', CODEX_EFFORT), 'medium');
+  assert.equal(fitEffort(list, 'gpt-6.2-sol', CODEX_EFFORT), 'medium');
+  // Un esfuerzo que ClaudHome no conoce («persistent») no estorba.
+  assert.deepEqual(list[0].efforts, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 });

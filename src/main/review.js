@@ -34,6 +34,7 @@ const crypto = require('crypto');
 const { EDIT_TOOLS, isCode } = require('./growth');
 const { localStamp } = require('./applog');
 const { scanText, decodeText } = require('./secrets');
+const { CODEX_EFFORT } = require('./models');
 
 // ¿Lleva algo con pinta de clave? Con todos los patrones (también los de configuración: un
 // YAML pegado en una pregunta), y un carácter nulo no puede esconder el resto del texto.
@@ -59,25 +60,9 @@ async function checkFiles(cwd, files) {
 // El más capaz de los que ofrece Codex con ChatGPT (noviembre de 2026). Es el de partida: en cada
 // arranque se mira si hay uno más nuevo de su familia (models.js) y se usa ese.
 const MODEL = 'gpt-6.2-astra';
-const EFFORT = 'xhigh'; // el máximo; cada consulta usa el que necesita (abajo)
-
-// Cuánto razona Codex en cada consulta: lo que haga falta. Más razonamiento es más fino, pero
-// tarda más y gasta más del plan de ChatGPT del usuario.
-// - Revisión del código: por lo que cambia. Seguridad, despliegue o datos → a fondo; mucho
-//   código → a fondo; un cambio pequeño → medio; lo demás → alto.
-// - Crítica de un plan: alto; un plan largo → a fondo.
-// - Segunda opinión: la profundidad que pida Claude («rapida», «normal» o «a_fondo»); si no la
-//   pide, a fondo para seguridad, planes y problemas atascados, y alto para lo demás.
-const SENSITIVE = /(auth|login|passw|contrase|secur|segur|crypt|cifr|token|secret|session|sesion|permis|oauth|jwt|(^|[\\/])\.env|docker|deploy|despliegue|infra|nginx|firewall|migrat|\.sql$)/i;
-function reviewEffort({ lines = 0, paths = [] } = {}) {
-  if (paths.some((p) => SENSITIVE.test(p))) return 'xhigh';
-  if (lines > 300) return 'xhigh';
-  if (lines <= 20) return 'medium';
-  return 'high';
-}
-const planEffort = (plan) => (String(plan || '').length > 2500 ? 'xhigh' : 'high');
-const DEPTHS = { rapida: 'medium', normal: 'high', a_fondo: 'xhigh' };
-const opinionEffort = (scope, depth) => DEPTHS[depth] || (['seguridad', 'plan', 'problema'].includes(scope) ? 'xhigh' : 'high');
+// Cuánto razona Codex: «medium» en todo (la revisión, la crítica de un plan y la segunda opinión). Lo
+// ha decidido el usuario; antes iba de «medium» a «xhigh» según lo que cambiaba o lo que pidiera Claude.
+const EFFORT = CODEX_EFFORT;
 // Lo que se le da a Codex para una segunda opinión. Claude no se queda parado mientras tanto (a los
 // 2 minutos, Claude Code la pasa a segundo plano): solo es para que una colgada no siga siempre.
 const OPINION_TIMEOUT = 20 * 60 * 1000;
@@ -96,8 +81,7 @@ const ADVISOR_ON = 'ClaudHome · Codex asesora (activado por el usuario): tienes
   + 'cambios de infraestructura, como despliegues, bases de datos o redes; '
   + 'antes de ejecutar el plan de una tarea grande fuera del modo planificación (ámbito «plan»; en modo planificación no hace falta, ClaudHome ya se lo envía al presentarlo); '
   + 'y cuando lleves dos o tres intentos sin resolver un problema (ámbito «problema»). '
-  + 'Elige la profundidad (campo «profundidad»): «rapida» para una duda concreta, «normal» para una decisión de código corriente y «a_fondo» para seguridad, arquitectura de algo grande o un problema que se resiste (si no la indicas, ClaudHome la elige por el ámbito). '
-  + 'No la uses para cosas sencillas. Tarda entre medio minuto y unos minutos (más cuanto más a fondo): dile al usuario que la pides. Con su respuesta, compárala con tu análisis y dale una sola recomendación, diciendo en qué coincidís y en qué no.';
+  + 'No la uses para cosas sencillas. Tarda entre medio minuto y unos minutos: dile al usuario que la pides. Con su respuesta, compárala con tu análisis y dale una sola recomendación, diciendo en qué coincidís y en qué no.';
 const ADVISOR_EVERY = 30; // mensajes tras los que se le vuelve a recordar en una conversación larga
 const ADVISOR_OFF = 'ClaudHome · Codex asesora desactivado por el usuario: ya no pidas segundas opiniones a Codex (la herramienta mcp__claudhome-codex__segunda_opinion se negará). Si el usuario te la pide, dile que lo active en la rueda de opciones, «Codex asesora».';
 
@@ -208,9 +192,6 @@ const FOLLOW_NOTE = 'Segunda ronda: Codex ha vuelto a revisar el cambio con lo q
 // Con SuperPowers, si Codex no puede revisar porque lo que ha escrito Claude lleva algo con pinta
 // de clave (una secret_key de mentira en una prueba, por ejemplo), se le pide que no la deje así.
 const secretNote = (files) => `ClaudHome · Codex no ha podido revisar tus cambios: ${files.join(', ')} ${files.length > 1 ? 'llevan' : 'lleva'} algo con pinta de clave escrita en el código, y ClaudHome no envía claves fuera de este equipo. Si es un valor de pruebas (por ejemplo, una secret_key de mentira), haz que no quede escrito tal cual (genéralo, p. ej. con secrets.token_hex(), o léelo de una variable de entorno) y vuelve a terminar: entonces revisará Codex. Si es una clave de verdad, sácala del código (a una variable de entorno o al .env, que no se sube) y díselo al usuario.`;
-// El esfuerzo de la segunda ronda, como mucho «high»: es un repaso, que no haga esperar.
-const LEVELS = ['low', 'medium', 'high', 'xhigh'];
-const capEffort = (effort, cap) => (cap && LEVELS.indexOf(effort) > LEVELS.indexOf(cap) ? cap : effort);
 
 function createReview({ tabs, store, usable, codex, send, log, logsDir, detailedLogs = () => true, netlog = () => null, checkSecrets = async () => ({ ok: true, files: [] }), checkLogin = async () => true, onBusy = () => {}, sandboxMissing = () => false, extraFor = () => false, model: pickModel = () => MODEL, fitEffort = (_model, effort) => effort }) {
   let enabled = store.get('codexReview', false) === true; // apagado hasta que el usuario lo encienda
@@ -323,13 +304,13 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
 
   // Una revisión en segundo plano: { turn, edits (las contadas al lanzarla), state (el último
   // que ha dado), promise, abort }.
-  function launch(tabId, tab, cwd, cap = null) {
+  function launch(tabId, tab, cwd) {
     const job = { turn: tab.turn, edits: tab.reviewEdits || 0, state: null };
     const post = (result) => { job.state = result.state; job.last = result; if (tab.turn === job.turn) send('review:result', tabId, result); };
     const own = new AbortController();
     const link = linked(own.signal);
     job.abort = () => own.abort();
-    job.promise = reviewRun(tabId, tab, job.turn, post, cwd, link.signal, cap)
+    job.promise = reviewRun(tabId, tab, job.turn, post, cwd, link.signal)
       .catch((err) => { log(`revisión de Codex: ha fallado (${(err && err.message) || err})`); post({ state: 'error', seconds: 0 }); return null; })
       .finally(() => link.done());
     return job;
@@ -361,7 +342,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   function startFollow(tabId, tab) {
     if (!reviews(tabId) || !usable() || !tab.reviewRepo) return null;
     log('revisión de Codex: segunda ronda, con lo que cambió en la pasada final');
-    tab.reviewFollow = launch(tabId, tab, tab.reviewRepo, 'high');
+    tab.reviewFollow = launch(tabId, tab, tab.reviewRepo);
     return tab.reviewFollow;
   }
 
@@ -465,7 +446,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   }
 
   // La revisión, ya decidido el repositorio: comprobación de claves, cuenta y Codex.
-  async function reviewRun(tabId, tab, turn, post, cwd, signal, cap = null) {
+  async function reviewRun(tabId, tab, turn, post, cwd, signal) {
     const input = await checkSecrets(cwd, signal);
     if (input.aborted || (signal && signal.aborted)) {
       post({ state: 'aborted', seconds: 0 });
@@ -516,7 +497,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (!reviews(tabId)) { post({ state: 'nothing' }); return null; } // apagado justo ahora
     post({ state: 'running' });
     const model = pickModel(); // el de ahora, el mismo hasta que acabe esta revisión
-    const effort = fitEffort(model, capEffort(reviewEffort(input), cap)); // y un esfuerzo que ese modelo admita
+    const effort = fitEffort(model, EFFORT); // «medium», o el más cercano que ese modelo admita
     log(`revisión de Codex: empieza en ${cwd} (${model}, razonamiento ${effort}: ${input.lines || 0} líneas en ${(input.paths || []).length} archivos)`);
     // Se anota antes de enviar nada: si la app se cierra a mitad, la salida ya consta.
     const record = netlog();
@@ -604,7 +585,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (!(await checkLogin()) || (signal && signal.aborted) || tab.turn !== turn || !enabled) return null;
     post({ state: 'plan-running' });
     const model = pickModel();
-    const effort = fitEffort(model, planEffort(plan));
+    const effort = fitEffort(model, EFFORT);
     log(`crítica del plan: empieza en ${cwd} (${model}, razonamiento ${effort})`);
     recordOut(tabId, 'plan', 'Plan de Claude y la petición del usuario', cwd, effort, model);
     onBusy(1, tabId, 'crítica de un plan', 'plan');
@@ -667,7 +648,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     }
     const scope = codex.SCOPES[args.ambito] ? args.ambito : 'otro';
     const model = pickModel();
-    const effort = fitEffort(model, opinionEffort(scope, args.profundidad));
+    const effort = fitEffort(model, EFFORT);
     log(`segunda opinión: ${tabs.label ? tabs.label(tabId) : tabId} pregunta a Codex (${scope}, razonamiento ${effort}, ${question.length} caracteres)`);
     recordOut(tabId, 'opinion', `Segunda opinión (${codex.SCOPES[scope]})`, cwd, effort, model);
     send('review:result', tabId, { state: 'opinion-running' });
@@ -685,7 +666,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (result.timedOut) {
       const minutes = OPINION_TIMEOUT / 60000;
       log(`segunda opinión: Codex ha tardado más de ${minutes} minutos y se ha parado`);
-      throw new Error(`Codex ha tardado más de ${minutes} minutos y se ha parado sin dar su opinión. Díselo al usuario. Si sigue haciendo falta, pídesela con una pregunta más concreta, menos archivos o menos profundidad.`);
+      throw new Error(`Codex ha tardado más de ${minutes} minutos y se ha parado sin dar su opinión. Díselo al usuario. Si sigue haciendo falta, pídesela con una pregunta más concreta o con menos archivos.`);
     }
     if (result.aborted) throw new Error('La segunda opinión se ha cancelado.');
     if (result.blocked) send('review:result', tabId, { state: 'blocked', op: 'opinion', seconds: result.seconds });
@@ -756,4 +737,4 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   };
 }
 
-module.exports = { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, reviewEffort, planEffort, opinionEffort, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };
+module.exports = { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, EFFORT, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };

@@ -8,6 +8,7 @@ const cp = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const { command, killTree } = require('./haiku');
+const { gate: appGate } = require('./codex-gate');
 
 // Los de siempre: con los que trabaja ClaudHome mientras no sepa otra cosa.
 const CLAUDE_FIXED = [
@@ -19,6 +20,9 @@ const CLAUDE_FIXED = [
 // review: el revisor y asesor (review.js) · map: el mapa «Workflow» (workflow.js).
 const CODEX_FIXED = { review: 'gpt-6.2-astra', map: 'gpt-6.2-sol' };
 const ROLE_TEXT = { review: 'para revisar y asesorar', map: 'para el mapa del proyecto' };
+// Con cuánto razona Codex en todo lo que le pide ClaudHome: «medium», siempre. Lo ha decidido el
+// usuario (antes iba de «low» a «xhigh» según el trabajo). Si un modelo no lo admite, el más cercano.
+const CODEX_EFFORT = 'medium';
 
 // Lo que llega de fuera acaba en argumentos (`--model`, `-c model="…"`) y en pantalla: solo pasa lo
 // que tiene forma de nombre de modelo.
@@ -151,11 +155,12 @@ function fitEffort(list, model, wanted) {
 // write)` recibe cada línea y devuelve el resultado en cuanto lo tiene (undefined: seguir leyendo).
 // Sin respuesta en `timeout` ms, si escribe más de `maxBytes` o si se cierra antes: null. Al acabar,
 // el programa se cierra (y lo que haya lanzado).
-function exchange({ file, args, env, cwd, verbatim = false, shell = false, timeout = 15000, maxBytes = 2 * 1024 * 1024, start, onLine }) {
+function exchange({ file, args, env, cwd, verbatim = false, shell = false, timeout = 15000, maxBytes = 2 * 1024 * 1024, start, onLine, onChild = () => {} }) {
   return new Promise((resolve) => {
     let child;
     try {
       child = cp.spawn(file, args, { cwd, env, windowsHide: true, windowsVerbatimArguments: verbatim, shell });
+      onChild(child); // quien lo lanza puede querer saber cuándo se cierra del todo
     } catch { resolve(null); return; }
     let done = false;
     let closed = false;
@@ -229,7 +234,9 @@ function probeClaude({ exe, env, cwd, timeout = 15000, run = exchange }) {
 
 // Lo que Codex dice que ofrece, o null: por su servidor (model/list, página a página) y, si esa
 // versión no lo tiene, con «debug models». Con el proveedor de OpenAI, como las consultas de verdad.
-async function probeCodex({ exe, launcher, env, cwd, timeout = 15000, run = exchange, version = '0.0.0', custom = () => false }) {
+// gate: el cerrojo de Codex (codex-gate.js): mientras se actualiza no se le pregunta, y lo que se
+// lanza queda contado.
+async function probeCodex({ exe, launcher, env, cwd, timeout = 15000, run = exchange, version = '0.0.0', custom = () => false, gate = appGate }) {
   if (!exe) return null;
   // Las consultas de verdad van sin la configuración del usuario (--ignore-user-config) y estas dos
   // órdenes no saben ignorarla: con un catálogo propio (model_catalog_json) dirían modelos que luego
@@ -240,8 +247,8 @@ async function probeCodex({ exe, launcher, env, cwd, timeout = 15000, run = exch
   const provider = ['-c', 'model_provider="openai"'];
   const all = [];
   const page = (write, id, cursor) => write({ id, method: 'model/list', params: { limit: 100, includeHidden: true, ...(cursor === undefined ? {} : { cursor }) } });
-  const listed = await run({
-    file: l.command, args: [...l.prefix, 'app-server', ...provider], shell: l.shell, env, cwd, timeout,
+  const listed = await gate.pass(() => run({
+    file: l.command, args: [...l.prefix, 'app-server', ...provider], shell: l.shell, env, cwd, timeout, onChild: gate.track,
     start: (write) => write({ id: 1, method: 'initialize', params: { clientInfo: { name: 'claudhome', title: 'ClaudHome', version } } }),
     onLine: (message, write) => {
       if (typeof message.id !== 'number') return undefined; // un aviso suyo
@@ -260,9 +267,9 @@ async function probeCodex({ exe, launcher, env, cwd, timeout = 15000, run = exch
       }
       return all;
     },
-  });
+  }));
   if (Array.isArray(listed) && listed.length) return listed;
-  const text = await output({ file: l.command, args: [...l.prefix, 'debug', 'models', ...provider], shell: l.shell, env, cwd, timeout });
+  const text = await gate.pass(() => output({ file: l.command, args: [...l.prefix, 'debug', 'models', ...provider], shell: l.shell, env, cwd, timeout, onChild: gate.track }));
   try {
     const parsed = JSON.parse(text);
     return parsed && Array.isArray(parsed.models) ? parsed.models : null;
@@ -272,11 +279,12 @@ async function probeCodex({ exe, launcher, env, cwd, timeout = 15000, run = exch
 // Todo lo que escribe un programa hasta que acaba bien, o null (si falla, tarda más de `timeout` o
 // escribe más de `maxBytes`). Al pasarse de tiempo se corta también lo que haya lanzado: con la
 // instalación de npm, lo que se lanza es node y Codex es su hijo.
-function output({ file, args, env, cwd, shell = false, timeout = 15000, maxBytes = 8 * 1024 * 1024 }) {
+function output({ file, args, env, cwd, shell = false, timeout = 15000, maxBytes = 8 * 1024 * 1024, onChild = () => {} }) {
   return new Promise((resolve) => {
     let child;
     try {
       child = cp.spawn(file, args, { cwd, env, windowsHide: true, shell, stdio: ['ignore', 'pipe', 'ignore'] });
+      onChild(child);
     } catch { resolve(null); return; }
     let text = '';
     let done = false;
@@ -354,7 +362,7 @@ function createModels({ store, askClaude, askCodex, profile = () => 'principal',
   const codexModel = (role) => pickCodex(codexList(), CODEX_FIXED[role] || CODEX_FIXED.review);
   const codexName = (id) => ((codexList() || []).find((m) => m.id === id) || { name: id }).name;
   // El esfuerzo que se le puede pedir a ese modelo, lo más cerca posible del que se quería.
-  const codexEffort = (model, wanted) => fitEffort(codexList(), model, wanted);
+  const codexEffort = (model, wanted = CODEX_EFFORT) => fitEffort(codexList(), model, wanted);
   const codexNow = () => Object.fromEntries(Object.keys(CODEX_FIXED).map((role) => { const id = codexModel(role); return [role, { id, name: codexName(id) }]; }));
   // claudeKnown: ¿se sabe a qué modelo lleva cada familia en las pestañas? Solo con la lista que dio
   // Claude Code para esta cuenta y si la configuración del usuario no las cambia (la pregunta se hace
@@ -424,4 +432,4 @@ function createModels({ store, askClaude, askCodex, profile = () => 'principal',
   return { refresh, publish, claude, codexModel, codexEffort, snapshot, seen };
 }
 
-module.exports = { createModels, claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED };
+module.exports = { createModels, claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT };

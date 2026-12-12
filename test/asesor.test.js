@@ -57,28 +57,18 @@ test('el mensaje de cerrar la sesión no lleva el aviso', () => {
   assert.equal(review.advisorNote('t1', 'Hola'), ADVISOR_ON);
 });
 
-test('Codex razona lo que haga falta: más a fondo en seguridad, cambios grandes, planes largos y problemas atascados', () => {
-  const { reviewEffort, planEffort, opinionEffort } = require('../src/main/review');
-  // Revisión del código, por lo que cambia.
-  assert.equal(reviewEffort({ lines: 4, paths: ['calc.js'] }), 'medium');
-  assert.equal(reviewEffort({ lines: 120, paths: ['src/tienda.js'] }), 'high');
-  assert.equal(reviewEffort({ lines: 900, paths: ['src/tienda.js'] }), 'xhigh');
-  assert.equal(reviewEffort({ lines: 3, paths: ['src/auth/login.js'] }), 'xhigh'); // seguridad, aunque sea poco
-  assert.equal(reviewEffort({ lines: 3, paths: ['.env'] }), 'xhigh');
-  assert.equal(reviewEffort({ lines: 3, paths: ['deploy/docker-compose.yml'] }), 'xhigh');
-  assert.equal(reviewEffort({ lines: 3, paths: ['db/migrations/002.sql'] }), 'xhigh');
-  assert.equal(reviewEffort({}), 'medium');
-  // Crítica de un plan: por lo largo que es.
-  assert.equal(planEffort('Paso 1. Paso 2.'), 'high');
-  assert.equal(planEffort('x'.repeat(4000)), 'xhigh');
-  // Segunda opinión: la profundidad que pida Claude; si no, por el ámbito.
-  assert.equal(opinionEffort('codigo', 'rapida'), 'medium');
-  assert.equal(opinionEffort('seguridad', 'normal'), 'high');
-  assert.equal(opinionEffort('codigo', 'a_fondo'), 'xhigh');
-  assert.equal(opinionEffort('codigo'), 'high');
-  assert.equal(opinionEffort('seguridad'), 'xhigh');
-  assert.equal(opinionEffort('problema', 'inventada'), 'xhigh');
-  assert.match(ADVISOR_ON, /«profundidad»/);
+test('Codex razona siempre en medio (medium), sea cual sea el trabajo: lo ha decidido el usuario', () => {
+  const mod = require('../src/main/review');
+  const { CODEX_EFFORT } = require('../src/main/models');
+  assert.equal(CODEX_EFFORT, 'medium');
+  assert.equal(mod.EFFORT, 'medium');
+  // Ya no hay niveles que elegir: ni por lo que cambia, ni por lo largo del plan, ni por «profundidad».
+  for (const gone of ['reviewEffort', 'planEffort', 'opinionEffort']) assert.equal(mod[gone], undefined, gone);
+  assert.doesNotMatch(ADVISOR_ON, /profundidad|a_fondo|rapida/);
+  const { OPINION_TOOL } = require('../src/main/codex');
+  assert.equal(OPINION_TOOL.inputSchema.properties.profundidad, undefined);
+  assert.doesNotMatch(JSON.stringify(OPINION_TOOL), /profundidad|a_fondo/);
+  assert.match(OPINION_TOOL.description, /con razonamiento medio/);
 });
 
 test('el aviso se repite si la conversación ya no lo tiene: tras /clear, al resumirse y cada 30 mensajes', () => {

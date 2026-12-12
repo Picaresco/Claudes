@@ -59,6 +59,28 @@ test('sabe si Codex se puede usar y solo enciende las imágenes si se puede', as
   assert.equal(back.state.state.enabled, false);
 });
 
+test('la versión de Codex se sabe, y que se ha actualizado solo se dice una sola vez', async () => {
+  const s = setup({ found: { installed: true, loggedIn: true, mode: 'chatgpt', advisor: true, version: '0.172.0' } });
+  assert.equal((await s.state.refresh()).version, '0.172.0');
+  assert.equal(s.state.info().notice, null);
+  s.sent.length = 0;
+  s.state.updated({ from: '0.172.0', to: '0.177.1' });
+  // El aviso va en un envío a la ventana, y solo en ese.
+  assert.deepEqual(s.sent.map(([channel, info]) => [channel, info.notice]), [['codex:changed', { kind: 'updated', from: '0.172.0', to: '0.177.1' }]]);
+  assert.equal(s.state.info().notice, null);
+  // Roto del todo: también se dice.
+  s.sent.length = 0;
+  s.state.updated({ broken: true, from: '0.172.0', to: '0.177.1' });
+  assert.deepEqual(s.sent[0][1].notice, { kind: 'broken', from: '0.172.0', to: '0.177.1' });
+  // Algo que no es una versión no llega a la pantalla.
+  s.sent.length = 0;
+  for (const bad of [null, {}, { from: '<b>', to: '0.177.1' }, { from: '0.172.0', to: '0.177.1 && calc' }]) s.state.updated(bad);
+  assert.equal(s.sent.length, 0);
+  // Un Codex que no es de npm: sin versión, y no pasa nada.
+  const other = setup();
+  assert.equal((await other.state.refresh()).version, null);
+});
+
 test('el uso del plan es de la cuenta: si cambia la sesión, se olvida', async () => {
   const s = setup();
   await s.state.refresh();

@@ -34,6 +34,7 @@ const { createTestReminder, detectTests } = require('./testcheck');
 const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
+const { appCodexUpdate } = require('./codex-update');
 const { registerIpc } = require('./ipc');
 const { projectHead, prepState, saveState, startGit, gitExe } = require('./optimize');
 const { guardedEnv, runGit } = require('./git');
@@ -91,6 +92,7 @@ let limits = null; // límites de uso del plan y tokens gastados en cada periodo
 let profiles = null; // con qué cuenta de Claude trabajan las sesiones (profiles.js)
 let handoff = null; // conversaciones que Claude Code tiene en su servicio de segundo plano (handoff.js)
 let models = null; // los modelos que ofrecen ahora Claude Code y Codex (models.js)
+let codexUpdate = null; // Codex al día: su última versión, instalada sola (codex-update.js)
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
@@ -394,6 +396,12 @@ if (!app.requestSingleInstanceLock()) {
         return names.some((name) => /^ANTHROPIC_DEFAULT_[A-Z0-9]+_MODEL$/.test(name));
       },
     });
+    // Codex al día (codex-update.js): al arrancar y cada 6 horas instala solo su última versión, para
+    // que salgan sus modelos nuevos. Desde el código no (las pruebas no tocan el Codex del equipo), salvo que se pida.
+    codexUpdate = appCodexUpdate({
+      app, codex, codexState, store, models: () => models, log: appLog,
+      enabled: () => (app.isPackaged ? !process.env.CLAUDES_NO_CODEX_UPDATE : process.env.CLAUDES_CODEX_UPDATE === '1'),
+    });
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
       model: () => models.codexModel('review'),
@@ -472,7 +480,7 @@ if (!app.requestSingleInstanceLock()) {
         const model = review.MODEL; // el de ahora: el mismo en lo que se anota y en lo que se pide
         if (netlog) netlog.record({ tabId, kind: 'idea', target: `${folder} (visto bueno de Codex)`, detail: `${model} · ¿merece la pena la idea «${idea.title}»?`, dest: 'OpenAI (Codex)', external: true });
         const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'visto bueno a una idea', tabId }, () => codex.askCodex({
-          cwd, model, effort: models.codexEffort(model, 'low'), timeout: 3 * 60 * 1000,
+          cwd, model, effort: models.codexEffort(model), timeout: 3 * 60 * 1000,
           prompt: [
             `Otro asistente propone esta mejora para el proyecto «${path.basename(folder)}». Mira con criterio, en el material de abajo, si el problema existe de verdad y si la mejora merece la pena ahora para quien usa el proyecto.`,
             maskSecrets(`Idea: ${idea.title}\nPor qué: ${idea.why}\nQué hacer: ${idea.todo}\nArchivos: ${idea.files.join(', ') || '(no dice)'}`),
@@ -518,7 +526,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!codexState.advisorUsable() || !(await codex.chatgptLogin())) return null;
         const improveModel = review.MODEL; // el de ahora, con un esfuerzo que admita
         const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'revisión de una mejora', tabId: null }, () => codex.askCodex({
-          cwd, prompt, model: improveModel, effort: models.codexEffort(improveModel, 'medium'), signal, timeout: 12 * 60 * 1000,
+          cwd, prompt, model: improveModel, effort: models.codexEffort(improveModel), signal, timeout: 12 * 60 * 1000,
         }));
         return result.ok ? result.text : null;
       },
@@ -962,6 +970,7 @@ if (!app.requestSingleInstanceLock()) {
     await wm.create();
     // Con la ventana ya abierta (no retrasa el arranque): ¿hay modelos nuevos de Anthropic o de OpenAI?
     models.refresh();
+    codexUpdate.start(); // ¿y una versión nueva de Codex? (y cada 6 horas, las dos cosas otra vez)
   };
   app.whenReady().then(() => boot(start, { app, dialog, logsDir }));
 
@@ -970,6 +979,7 @@ if (!app.requestSingleInstanceLock()) {
     if (profiles) profiles.cancelAll(); // no queda abierta la ventana de Claude Code de un inicio de sesión
     codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
     codexState.stop();
+    if (codexUpdate) codexUpdate.stop();
     if (optimizeChecker) optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar
     if (optimizePrep) optimizePrep.stop(); // ni la preparación de una mejora (la oferta lista se conserva)
     if (optimizeGuard) optimizeGuard.stop();

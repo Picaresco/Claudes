@@ -77,7 +77,7 @@ test('con hallazgos, devuelve a Claude lo encontrado y deja constancia', async (
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   const answer = await review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
   assert.equal(answer.decision, 'block');
-  assert.match(answer.reason, /Codex \(gpt-6\.2-astra, razonamiento medium\)/); // un cambio pequeño: razonamiento medio
+  assert.match(answer.reason, /Codex \(gpt-6\.2-astra, razonamiento medium\)/); // siempre en medio, sea grande o pequeño el cambio
   assert.equal(calls[0].cwd, dir);
   assert.equal(calls[0].model, 'gpt-6.2-astra');
   assert.equal(calls[0].effort, 'medium'); // el que se dice es el que se usa

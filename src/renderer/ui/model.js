@@ -9,7 +9,7 @@
 // Claude: va en el mismo reinicio.
 // Si Claude está trabajando, se aplica cuando termine.
 import { AT_WORK, EFFORT_LEVELS } from './constants.js';
-import { setModelList, modelName, followFamilies } from './families.js';
+import { setModelList, modelName, followFamilies, modelsNoticeText } from './families.js';
 import { api } from './dom.js';
 import { codexWait } from './session-events.js';
 import { bgTasks } from './background.js';
@@ -41,7 +41,7 @@ export function applyModels(snap) {
   if (snap.claudeKnown === true && followFamilies(S.tabs)) save();
   const news = Array.isArray(snap.news) ? snap.news.filter((text) => typeof text === 'string' && text) : [];
   if (!news.length) return;
-  toast(`Modelos actualizados: ${news.join('; ')}. ClaudHome ya trabaja con ellos.`, 12000);
+  toast(modelsNoticeText(news), 14000); // con el de «Codex se ha actualizado» delante, si acaba de salir
   api.modelsSeen();
 }
 export function wireModels() {

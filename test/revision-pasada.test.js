@@ -97,8 +97,8 @@ test('si la pasada cambia código, Codex hace una segunda ronda mientras Claude 
   assert.ok(first.reason.includes(FOLLOW_SOON)); // le avisa de que viene otra ronda
   assert.match(first.reason, /\[P1\] Await transcript reads/);
   await waitFor(() => calls.length === 2); // la segunda ya está en marcha mientras Claude corrige
-  assert.equal(calls[0].effort, 'xhigh');
-  assert.equal(calls[1].effort, 'high'); // un repaso: como mucho «high»
+  assert.equal(calls[0].effort, 'medium');
+  assert.equal(calls[1].effort, 'medium'); // las dos rondas, en medio
   // Claude termina de corregir: lo de la segunda ronda.
   assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
   const second = await review.onStop('t1', { event: 'Stop', cwd: dir });

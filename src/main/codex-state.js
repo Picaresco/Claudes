@@ -25,7 +25,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   const advisorUsable = () => usable() && state.advisor !== false;
 
   function info() {
-    const { installed, loggedIn, mode, enabled, advisor, limits } = state;
+    const { installed, loggedIn, mode, enabled, advisor, limits, version } = state;
     // Para la interfaz: qué hace, para qué proyecto y desde cuándo.
     // tabId: de qué pestaña sale la petición (el vuelo de datos hacia Codex, ui/codex-flight.js).
     const jobs = state.jobs.map((job) => ({ kind: job.kind, what: job.what, icon: job.icon, tabId: job.tabId, tab: job.name || (tabs.get(job.tabId) || {}).name || null, background: Boolean(job.background), startedAt: job.startedAt }));
@@ -33,6 +33,8 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
       installed, loggedIn, mode, enabled, jobs, busy: jobs.length,
       advising: jobs.filter((job) => job.kind === 'advise').length, drawing: jobs.filter((job) => job.kind === 'draw').length,
       advisor: advisor !== false, usable: usable(), active: enabled && usable(), limits: limits || null,
+      version: typeof version === 'string' ? version : null, // la del paquete de npm; de otra instalación no se sabe
+      notice: null, // solo en el envío de updated()
     };
   }
   const changed = () => send('codex:changed', info());
@@ -65,6 +67,13 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
     changed();
     refreshLimits();
     return info();
+  }
+  // Codex se ha actualizado solo, o ha quedado roto al intentarlo (codex-update.js): se le dice a la
+  // ventana una vez, en este envío. what: { from, to } o { broken: true, from, to }.
+  const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+  function updated(what) {
+    if (!what || !VERSION.test(what.from) || !VERSION.test(what.to)) return;
+    send('codex:changed', { ...info(), notice: { kind: what.broken ? 'broken' : 'updated', from: what.from, to: what.to } });
   }
   // Como mucho una comprobación por minuto, salvo que se pida expresamente.
   const status = (force) => (force || Date.now() - state.checkedAt > 60000 ? refresh() : info());
@@ -166,7 +175,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   return {
     get state() { return state; },
     usable, advisorUsable, info, refresh, status, refreshLimits, limitsSoon, start, stop,
-    setEnabled, restore, adviseBusy, during, drawImage, tools,
+    setEnabled, restore, adviseBusy, during, drawImage, tools, updated,
   };
 }
 

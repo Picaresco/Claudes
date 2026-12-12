@@ -96,7 +96,7 @@ test('la crítica del plan no se hace sin «Codex asesora», con claves en el pl
 test('la segunda opinión responde con el análisis de Codex y le pide a Claude que lo contraste', async (t) => {
   const { review, calls, sent, records, busy, dir } = started(t);
   const text = await review.secondOpinion('t1', { pregunta: '¿Separo esto en dos servicios?', ambito: 'codigo', archivos: ['src/app.js'] });
-  assert.match(text, /Segunda opinión de Codex \(gpt-6\.2-astra, razonamiento high, 12 s\)/); // de código, sin profundidad pedida: alto
+  assert.match(text, /Segunda opinión de Codex \(gpt-6\.2-astra, razonamiento medium, 12 s\)/); // siempre en medio
   assert.match(text, /falta el paso de las pruebas/);
   assert.match(text, /no la sigas a ciegas/);
   assert.equal(calls[0].ask.cwd, dir);
@@ -404,18 +404,18 @@ test('con un modelo de Codex más nuevo, la revisión, la crítica del plan y la
 test('si el modelo de ahora no admite el esfuerzo que tocaba, se pide uno que admita y es el que se dice', async (t) => {
   const dir = gitRepo(t);
   const asked = [];
-  const fitEffort = (model, effort) => { asked.push([model, effort]); return effort === 'low' ? 'low' : 'medium'; };
+  const fitEffort = (model, effort) => { asked.push([model, effort]); return 'low'; }; // este modelo solo sabe razonar en bajo
   const { review, tabs, records, calls } = makeReview(t, { model: () => 'gpt-7-luna', fitEffort });
   tabs.ensure('t1').folder = dir;
   const text = await review.secondOpinion('t1', { pregunta: '¿Es seguro guardar así la sesión?', ambito: 'seguridad' });
-  assert.deepEqual(asked[0], ['gpt-7-luna', 'xhigh']); // de seguridad: se quería el máximo
-  assert.equal(calls[0].ask.effort, 'medium');
-  assert.match(text, /Codex \(gpt-7-luna, razonamiento medium, /);
-  assert.match(records[0].detail, /^gpt-7-luna · medium · /);
+  assert.deepEqual(asked[0], ['gpt-7-luna', 'medium']); // se quería medio, como siempre
+  assert.equal(calls[0].ask.effort, 'low');
+  assert.match(text, /Codex \(gpt-7-luna, razonamiento low, /);
+  assert.match(records[0].detail, /^gpt-7-luna · low · /);
   review.turnStarted('t1', 'Cambia a');
   review.toolUsed('t1', 'Edit');
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   const answer = await review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
-  assert.equal(calls.at(-1).effort, 'medium');
-  assert.match(answer.reason, /Codex \(gpt-7-luna, razonamiento medium\)/);
+  assert.equal(calls.at(-1).effort, 'low');
+  assert.match(answer.reason, /Codex \(gpt-7-luna, razonamiento low\)/);
 });
