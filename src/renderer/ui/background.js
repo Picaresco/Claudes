@@ -1,10 +1,12 @@
 // ── En segundo plano: el chip de la cabecera y el Ctrl+B por ti ──
-// La lógica está en ui/background-tasks.js. Aquí se pinta el chip «En segundo plano · <orden> · 1:47»
+// La lógica está en ui/background-tasks.js. Aquí se pinta el chip «En segundo plano · 2 · 4 min»
 // (dos puntos que giran y se pasan los colores) en la barra de la sesión activa y en las cabeceras de
-// la vista dividida, y se conecta el Ctrl+B automático con las terminales.
+// la vista dividida; al pulsar el de la barra sale la lista de lo que sigue, con su tiempo. También se
+// conecta el Ctrl+B automático con las terminales.
 import { $, api, el } from './dom.js';
 import { views, S, toast } from './state.js';
-import { createBackgroundTasks, createAutoBackground, wrapUpNote } from './background-tasks.js';
+import { createBackgroundTasks, createAutoBackground, wrapUpNote, chipSummary } from './background-tasks.js';
+import { focusTerminal } from './views.js';
 
 export const bgTasks = createBackgroundTasks();
 // Lo que se añade al resumen de cierre de esa pestaña (vacío si no sigue nada en segundo plano).
@@ -47,51 +49,95 @@ export const autoBackground = createAutoBackground({
   after: (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); },
 });
 
-const time = (ms) => {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
-};
-
-// El chip, para la barra (entero) o para una cabecera de la vista dividida (compact: sin la orden).
-function fillChip(chip, tabId, compact) {
-  const list = bgTasks.list(tabId);
-  chip.hidden = list.length === 0;
-  if (!list.length) return;
-  const now = Date.now();
-  const first = list[0];
+// El chip, para la barra o para una cabecera de la vista dividida (allí sin el título). Corto:
+// cuántas tareas y los minutos de la más antigua; las órdenes, al pasar el ratón y, en la barra, al
+// pulsarlo (la lista de debajo).
+function fillChip(chip, tabId, toolbar) {
+  const summary = chipSummary(bgTasks.list(tabId), Date.now());
+  chip.hidden = !summary;
+  if (!summary) return null;
   if (!chip.firstChild) {
     const dots = el('span', 'bg-dots');
     dots.setAttribute('aria-hidden', 'true');
     dots.append(el('i'), el('i'));
-    chip.append(dots, el('span', 'bg-title', 'En segundo plano'), el('span', 'bg-what mono'), el('span', 'bg-more'), el('span', 'bg-time mono'));
+    chip.append(dots, el('span', 'bg-title', 'En segundo plano'), el('span', 'bg-count'), el('span', 'bg-time mono'));
   }
-  chip.querySelector('.bg-what').textContent = compact ? '' : first.label;
-  chip.querySelector('.bg-what').hidden = compact;
-  chip.querySelector('.bg-more').textContent = list.length > 1 ? `+${list.length - 1}` : '';
-  chip.querySelector('.bg-more').hidden = list.length < 2;
-  chip.querySelector('.bg-time').textContent = time(now - first.since);
-  chip.title = `Sigue trabajando en segundo plano (Claude te avisa al terminar):\n${list.map((t) => `• ${t.label} · ${time(now - t.since)}`).join('\n')}`;
+  chip.querySelector('.bg-count').textContent = summary.count;
+  chip.querySelector('.bg-time').textContent = summary.time;
+  chip.title = toolbar ? `${summary.head}: pulsa para ver cuáles y cuánto llevan` : summary.tip;
+  return summary;
+}
+
+// La lista de la barra: cada orden con su tiempo, de la más antigua a la más nueva.
+// Si siguen las mismas, solo cambian los tiempos: así no se pierde dónde estabas ni lo que seleccionabas.
+function fillMenu(menu, summary) {
+  const key = JSON.stringify(summary.rows.map((r) => r.label));
+  const times = menu.querySelectorAll('.bg-row-time');
+  if (menu.dataset.key === key && times.length === summary.rows.length) {
+    summary.rows.forEach((row, i) => { if (times[i].textContent !== row.time) times[i].textContent = row.time; });
+    return;
+  }
+  menu.dataset.key = key;
+  menu.replaceChildren(el('div', 'bg-menu-head', `${summary.head} · Claude te avisa al terminar`));
+  const list = el('ul', 'bg-menu-list');
+  for (const row of summary.rows) {
+    const item = el('li', 'bg-row');
+    const what = el('span', 'bg-row-what mono', row.label);
+    what.title = row.label;
+    item.append(what, el('span', 'bg-row-time mono', row.time));
+    list.append(item);
+  }
+  menu.append(list);
+}
+
+function closeBgMenu() {
+  const menu = $('#bg-menu');
+  if (!menu || menu.hidden) return false;
+  menu.hidden = true;
+  $('#tb-bg').setAttribute('aria-expanded', 'false');
+  return true;
 }
 
 let ticker = null;
 export function paintBackground() {
   const chip = $('#tb-bg');
-  if (chip) fillChip(chip, S.activeId, false);
+  const summary = chip ? fillChip(chip, S.activeId, true) : null;
+  const menu = $('#bg-menu');
+  if (menu && !menu.hidden) { if (summary) fillMenu(menu, summary); else closeBgMenu(); }
   for (const head of document.querySelectorAll('.pane-head')) {
     const mini = head.querySelector('.bg-chip');
-    if (mini && mini.dataset.tab) fillChip(mini, mini.dataset.tab, true);
+    if (mini && mini.dataset.tab) fillChip(mini, mini.dataset.tab, false);
   }
-  if (bgTasks.any() && !ticker) ticker = setInterval(paintBackground, 1000);
+  if (bgTasks.any() && !ticker) ticker = setInterval(paintBackground, 5000);
   if (!bgTasks.any() && ticker) { clearInterval(ticker); ticker = null; }
+}
+
+// Pulsar el chip de la barra abre o cierra la lista; se cierra también al pulsar fuera o con Esc.
+export function wireBackground() {
+  $('#tb-bg').addEventListener('click', () => {
+    if (closeBgMenu()) { focusTerminal(); return; } // lo que escribas vuelve a la terminal
+    const summary = chipSummary(bgTasks.list(S.activeId), Date.now());
+    if (!summary) return;
+    const menu = $('#bg-menu');
+    fillMenu(menu, summary);
+    menu.hidden = false;
+    // Que no se salga por la derecha con la ventana estrecha: se corre a la izquierda lo que sobre.
+    menu.style.left = '0px';
+    const over = menu.getBoundingClientRect().right - (window.innerWidth - 8);
+    if (over > 0) menu.style.left = `${-Math.ceil(over)}px`;
+    $('#tb-bg').setAttribute('aria-expanded', 'true');
+  });
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.bg-wrap')) closeBgMenu(); }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && closeBgMenu()) { focusTerminal(); e.preventDefault(); e.stopPropagation(); }
+  }, true);
 }
 
 // El chip pequeño de una cabecera de la vista dividida (render.js lo pone con las demás piezas).
 export function headChip(tabId) {
   const chip = el('span', 'bg-chip bg-mini');
   chip.dataset.tab = tabId;
-  fillChip(chip, tabId, true);
+  fillChip(chip, tabId, false);
   return chip;
 }
 

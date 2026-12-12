@@ -142,7 +142,7 @@ export function renderToolbar() {
   $('#tb-name').textContent = tab.name;
   $('#tb-path').textContent = tab.cwd;
   $('#tb-path').title = tab.cwd;
-  paintBackground(); // «En segundo plano · <orden> · 1:47», si sigue algo trabajando
+  paintBackground(); // «En segundo plano · 2 · 4 min», si sigue algo trabajando
   $('#btn-terminal').setAttribute('aria-pressed', String(Boolean(tab.extraOpen)));
   renderPowerButton();
   const logCount = logEntriesOf(tab).length;

@@ -437,14 +437,30 @@ h1, p { margin: 0; }
 #tb-path { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 .tb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 /* En segundo plano (ui/background.js): dos puntos que giran y se pasan los colores (lila de lo que
-   corre en segundo plano, naranja de Claude, verde agua de Codex). La ruta se recorta antes. */
-.bg-chip { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 150px; padding: 4px 11px 4px 8px; border-radius: 999px; background: rgba(154, 167, 255, 0.12); border: 1px solid rgba(154, 167, 255, 0.38); font-size: 12px; white-space: nowrap; cursor: default; }
+   corre en segundo plano, naranja de Claude, verde agua de Codex), cuántas tareas y los minutos. */
+.bg-chip { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 4px 11px 4px 8px; border-radius: 999px; background: rgba(154, 167, 255, 0.12); border: 1px solid rgba(154, 167, 255, 0.38); font-size: 12px; white-space: nowrap; cursor: default; }
 .bg-chip[hidden] { display: none; }
+.bg-wrap { position: relative; display: flex; flex: 0 1 auto; }
+.bg-wrap:has(> .bg-chip[hidden]) { display: none; }
+#tb-bg { cursor: pointer; }
+#tb-bg:hover, #tb-bg[aria-expanded="true"] { background: rgba(154, 167, 255, 0.2); }
+/* La lista al pulsarlo: cada orden (recortada; entera al pasar el ratón) con su tiempo. */
+.bg-menu { top: calc(100% + 6px); width: min(560px, 80vw); border-radius: 10px; gap: 2px; }
+.bg-menu-head { padding: 4px 10px 6px; font-size: 12px; color: var(--dim); }
+.bg-menu-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.bg-row { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 6px 10px; border-radius: 6px; }
+.bg-row:hover { background: var(--bg1); }
+.bg-row-what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; user-select: text; }
+.bg-row-time { flex: none; color: #C9D0FF; font-size: 12px; font-variant-numeric: tabular-nums; }
 #tb-path { flex: 0 100 auto; min-width: 60px; }
-.bg-title { font-weight: 600; color: #C9D0FF; }
-.bg-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
-.bg-what[hidden], .bg-more[hidden] { display: none; }
-.bg-more { color: #C9D0FF; font-weight: 600; }
+/* Con poco sitio, «imágenes con Codex» también se recorta (antes de pisar los botones de la derecha). */
+#tb-codex { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: #C9D0FF; }
+.bg-count, .bg-time { flex: none; }
+/* Con poco sitio se recorta la ruta y después «En segundo plano»; el número y los minutos, nunca. */
+#tb-bg { display: inline-grid; grid-auto-flow: column; grid-template-columns: auto minmax(0, max-content) auto auto; flex: 0 1 auto; }
+#tb-bg[hidden] { display: none; }
+.bg-count { min-width: 18px; padding: 0 5px; border-radius: 999px; background: rgba(154, 167, 255, 0.28); color: #E4E8FF; font-weight: 700; font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .bg-time { color: #C9D0FF; font-variant-numeric: tabular-nums; }
 .bg-dots { position: relative; width: 16px; height: 16px; flex: none; animation: bg-orbit 1.6s linear infinite; }
 .bg-dots i { position: absolute; left: 34%; top: 0; width: 32%; height: 32%; border-radius: 50%; animation: bg-col-a 3.2s linear infinite, bg-beat 1.6s ease-in-out infinite; }
@@ -453,8 +469,8 @@ h1, p { margin: 0; }
 @keyframes bg-col-a { 0%, 100% { background: var(--wf-back); } 33% { background: var(--claude); } 66% { background: var(--codex); } }
 @keyframes bg-col-b { 0%, 100% { background: var(--claude); } 33% { background: var(--codex); } 66% { background: var(--wf-back); } }
 @keyframes bg-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.6); } }
-/* En la cabecera de cada lado de la vista dividida: los puntos y el tiempo. */
-.bg-mini { min-width: 0; padding: 2px 8px 2px 6px; gap: 6px; font-size: 11px; }
+/* En la cabecera de cada lado de la vista dividida: los puntos, cuántas y los minutos. */
+.bg-mini { padding: 2px 8px 2px 6px; gap: 6px; font-size: 11px; }
 .bg-mini .bg-title { display: none; }
 @media (prefers-reduced-motion: reduce) { .bg-dots, .bg-dots i, .bg-dots i + i { animation: none; } .bg-dots i { background: var(--wf-back); } .bg-dots i + i { background: var(--claude); } }
 .btn {

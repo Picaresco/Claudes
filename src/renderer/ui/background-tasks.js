@@ -2,7 +2,7 @@
 // Se prueba en test/segundo-plano.test.js; ui/background.js lo conecta con las pestañas.
 //
 // 1. Las tareas en segundo plano de cada pestaña, para el chip de la cabecera («En segundo plano ·
-//    <orden> · 1:47»). Empiezan con el PostToolUse que trae su número (backgroundStart, hooks.js) y
+//    2 · 4 min»). Empiezan con el PostToolUse que trae su número (backgroundStart, hooks.js) y
 //    acaban con el aviso de que han terminado (finishedTasks), con TaskStop (stoppedTask) o al pararse
 //    Claude si ya no están en su lista (backgroundList). Una lista que no ha llegado no quita nada.
 // 2. Con una orden larga en marcha, lo que escribes espera a que termine, salvo que pulses Ctrl+B. Si
@@ -51,6 +51,29 @@ export function createBackgroundTasks(now = () => Date.now()) {
   const any = () => tabs.size > 0;
   const forget = (tabId) => tabs.delete(tabId);
   return { hook, list, count, any, forget };
+}
+
+// Lo que dice el chip, corto: cuántas tareas y los minutos que lleva la más antigua. Las órdenes, que
+// pueden ser larguísimas, en la lista que sale al pulsarlo (head y rows, cada una con su tiempo) y en
+// el texto al pasar el ratón (tip). null si no hay ninguna.
+const minutes = (ms) => {
+  const m = Math.floor(Math.max(0, ms) / 60000);
+  if (m < 1) return '<1 min';
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+};
+export function chipSummary(list, now) {
+  if (!list || !list.length) return null;
+  const since = Math.min(...list.map((t) => t.since));
+  const long = (t) => { const m = minutes(now - t.since); return m === '<1 min' ? 'menos de 1 min' : m; };
+  const head = `${list.length === 1 ? '1 tarea' : `${list.length} tareas`} en segundo plano`;
+  const sorted = [...list].sort((a, b) => a.since - b.since);
+  return {
+    count: String(list.length),
+    time: minutes(now - since),
+    head,
+    rows: sorted.map((t) => ({ label: t.label, time: minutes(now - t.since) })),
+    tip: `${head} (Claude te avisa al terminar):\n${sorted.map((t) => `• ${t.label} · ${long(t)}`).join('\n')}`,
+  };
 }
 
 // Al cerrar con «Guardar estado y cerrar» (lo único que corta lo que sigue en segundo plano): lo que se

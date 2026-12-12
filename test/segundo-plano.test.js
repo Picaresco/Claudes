@@ -242,3 +242,28 @@ test('Ctrl+B por ti: si el aviso tarda en pintarse se espera un poco; si la orde
   ended.s.paint(HINT);
   assert.equal(ended.s.asked.length, 0);
 });
+
+// Pedido el 2026-12-12: el chip ocupaba media cabecera con la orden entera. Ahora solo dice cuántas
+// hay y los minutos que lleva la más antigua; las órdenes quedan en el texto al pasar el ratón.
+test('el chip, corto: cuántas tareas y los minutos que lleva la más antigua', async () => {
+  const { chipSummary } = await load();
+  const now = 10_000_000;
+  const one = [{ id: 'a', label: 'hub/.venv/Scripts/python.exe pruebas/consola_e2e.py > /c/Users/x', since: now - 260_000 }];
+  assert.deepEqual(
+    { count: chipSummary(one, now).count, time: chipSummary(one, now).time },
+    { count: '1', time: '4 min' },
+  );
+  const two = [...one, { id: 'b', label: 'npm test', since: now - 30_000 }];
+  const s = chipSummary(two, now);
+  assert.equal(s.count, '2');
+  assert.equal(s.time, '4 min'); // la más antigua
+  assert.match(s.tip, /2 tareas/);
+  assert.match(s.tip, /consola_e2e\.py/); // la orden sigue a mano, con el ratón
+  assert.match(s.tip, /npm test · menos de 1 min/);
+  // Al pulsar el chip: la lista entera, cada una con su tiempo, de la más antigua a la más nueva.
+  assert.deepEqual(s.rows, [{ label: one[0].label, time: '4 min' }, { label: 'npm test', time: '<1 min' }]);
+  assert.equal(s.head, '2 tareas en segundo plano');
+  assert.equal(chipSummary([{ id: 'c', label: 'x', since: now - 20_000 }], now).time, '<1 min');
+  assert.equal(chipSummary([{ id: 'd', label: 'x', since: now - 3_900_000 }], now).time, '1 h 05 min');
+  assert.equal(chipSummary([], now), null);
+});

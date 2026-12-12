@@ -5,6 +5,7 @@ import { wireSuperpowers, setSuperpowers } from './ui/superpowers.js';
 import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
+import { wireBackground } from './ui/background.js';
 import { wireAccounts } from './ui/accounts.js';
 import { savedMark } from './ui/account-switch.js';
 import { wireInstructions } from './ui/instructions.js';
@@ -214,6 +215,7 @@ async function init() {
   wireSuperpowers();
   wireIdeas();
   wireZoom();
+  wireBackground(); // al pulsar «En segundo plano», la lista con lo que sigue y su tiempo
   wireAccounts();
   wireInstructions().catch((err) => api.log(`instrucciones: ${err.message}`));
   wireSystem();
