@@ -116,7 +116,6 @@
     <!-- Lo que sigue en segundo plano (ui/background.js): cuántas y los minutos; al pulsarlo, la lista. -->
     <div class="bg-wrap">
       <button id="tb-bg" class="bg-chip" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="bg-menu" hidden></button>
-      <div id="bg-menu" class="popover bg-menu" role="group" aria-label="En segundo plano" hidden></div>
     </div>
     <span id="tb-codex" class="badge" title="Esta sesión puede pedir imágenes a Codex con la herramienta «generar_imagen»" hidden>imágenes con Codex</span>
   </div>
@@ -296,6 +295,8 @@
   </div>
 </footer>
 
+<!-- La lista de lo que sigue en segundo plano (ui/background.js): sale debajo del chip pulsado. -->
+<div id="bg-menu" class="popover bg-menu" role="group" aria-label="En segundo plano" hidden></div>
 <div id="toast" role="status" hidden></div>
 <div id="preview" class="preview" aria-hidden="true" hidden></div>
 <div id="sys-card" class="sys-card" aria-hidden="true" hidden>

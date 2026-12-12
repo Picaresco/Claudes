@@ -54,8 +54,8 @@ export function createBackgroundTasks(now = () => Date.now()) {
 }
 
 // Lo que dice el chip, corto: cuántas tareas y los minutos que lleva la más antigua. Las órdenes, que
-// pueden ser larguísimas, en la lista que sale al pulsarlo (head y rows, cada una con su tiempo) y en
-// el texto al pasar el ratón (tip). null si no hay ninguna.
+// pueden ser larguísimas, en la lista que sale al pulsarlo (head y rows, cada una con su tiempo). null
+// si no hay ninguna.
 const minutes = (ms) => {
   const m = Math.floor(Math.max(0, ms) / 60000);
   if (m < 1) return '<1 min';
@@ -64,7 +64,6 @@ const minutes = (ms) => {
 export function chipSummary(list, now) {
   if (!list || !list.length) return null;
   const since = Math.min(...list.map((t) => t.since));
-  const long = (t) => { const m = minutes(now - t.since); return m === '<1 min' ? 'menos de 1 min' : m; };
   const head = `${list.length === 1 ? '1 tarea' : `${list.length} tareas`} en segundo plano`;
   const sorted = [...list].sort((a, b) => a.since - b.since);
   return {
@@ -72,8 +71,14 @@ export function chipSummary(list, now) {
     time: minutes(now - since),
     head,
     rows: sorted.map((t) => ({ label: t.label, time: minutes(now - t.since) })),
-    tip: `${head} (Claude te avisa al terminar):\n${sorted.map((t) => `• ${t.label} · ${long(t)}`).join('\n')}`,
   };
+}
+
+// Dónde va la lista: debajo del chip pulsado (el de la barra o el de un lado de la vista dividida),
+// corrida a la izquierda lo que haga falta para no salirse de la ventana (8 px de margen).
+export function placeMenu(chip, width, viewport) {
+  const left = Math.max(8, Math.min(Math.round(chip.left), Math.floor(viewport - 8 - width)));
+  return { left, top: Math.round(chip.bottom) + 6 };
 }
 
 // Al cerrar con «Guardar estado y cerrar» (lo único que corta lo que sigue en segundo plano): lo que se

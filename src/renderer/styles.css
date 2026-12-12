@@ -443,9 +443,11 @@ h1, p { margin: 0; }
 .bg-wrap { position: relative; display: flex; flex: 0 1 auto; }
 .bg-wrap:has(> .bg-chip[hidden]) { display: none; }
 #tb-bg { cursor: pointer; }
-#tb-bg:hover, #tb-bg[aria-expanded="true"] { background: rgba(154, 167, 255, 0.2); }
-/* La lista al pulsarlo: cada orden (recortada; entera al pasar el ratón) con su tiempo. */
-.bg-menu { top: calc(100% + 6px); width: min(560px, 80vw); border-radius: 10px; gap: 2px; }
+#tb-bg:hover, #tb-bg[aria-expanded="true"], .bg-mini:hover, .bg-mini[aria-expanded="true"] { background: rgba(154, 167, 255, 0.2); }
+.bg-mini { cursor: pointer; }
+/* La lista al pulsar un chip (el de la barra o el de un lado de la vista dividida): cada orden
+   (recortada; entera al pasar el ratón) con su tiempo, debajo del chip pulsado. */
+.bg-menu { position: fixed; z-index: 39; /* bajo los avisos (#toast, 40) */ width: min(560px, calc(100vw - 16px)); border-radius: 10px; gap: 2px; }
 .bg-menu-head { padding: 4px 10px 6px; font-size: 12px; color: var(--dim); }
 .bg-menu-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
 .bg-row { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 6px 10px; border-radius: 6px; }
@@ -507,6 +509,7 @@ h1, p { margin: 0; }
   border-top: 2px solid transparent;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
+  overflow: hidden; /* con un lado estrecho, lo que no cabe se corta aquí y no invade el otro */
 }
 #workspace.split .pane.focused .pane-head { background: var(--bg2); border-top-color: var(--txt); }
 .ph-name { font-weight: 600; white-space: nowrap; }

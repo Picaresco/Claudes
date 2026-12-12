@@ -257,13 +257,19 @@ test('el chip, corto: cuántas tareas y los minutos que lleva la más antigua', 
   const s = chipSummary(two, now);
   assert.equal(s.count, '2');
   assert.equal(s.time, '4 min'); // la más antigua
-  assert.match(s.tip, /2 tareas/);
-  assert.match(s.tip, /consola_e2e\.py/); // la orden sigue a mano, con el ratón
-  assert.match(s.tip, /npm test · menos de 1 min/);
   // Al pulsar el chip: la lista entera, cada una con su tiempo, de la más antigua a la más nueva.
   assert.deepEqual(s.rows, [{ label: one[0].label, time: '4 min' }, { label: 'npm test', time: '<1 min' }]);
   assert.equal(s.head, '2 tareas en segundo plano');
   assert.equal(chipSummary([{ id: 'c', label: 'x', since: now - 20_000 }], now).time, '<1 min');
   assert.equal(chipSummary([{ id: 'd', label: 'x', since: now - 3_900_000 }], now).time, '1 h 05 min');
   assert.equal(chipSummary([], now), null);
+});
+
+// Pedido el 2026-12-12: el chip pequeño de cada lado de la vista dividida también abre la lista. Se
+// coloca debajo del chip pulsado y nunca se sale de la ventana.
+test('la lista sale debajo del chip pulsado y dentro de la ventana', async () => {
+  const { placeMenu } = await load();
+  assert.deepEqual(placeMenu({ left: 100, bottom: 40 }, 560, 1440), { left: 100, top: 46 });
+  assert.deepEqual(placeMenu({ left: 900, bottom: 140 }, 560, 1024), { left: 456, top: 146 }); // se corre a la izquierda
+  assert.deepEqual(placeMenu({ left: 300, bottom: 40 }, 900, 700), { left: 8, top: 46 }); // más ancha que la ventana
 });

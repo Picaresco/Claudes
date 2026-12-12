@@ -330,8 +330,13 @@ test('si un turno no atiende la interrupción, los de las otras pestañas termin
   const { server, launched } = make(t, { gate });
   const other = server.ask({ cwd: tmp, prompt: 'medio de otra pestaña', timeout: 10000 });
   const stop = new AbortController();
-  const deaf = server.ask({ cwd: tmp, prompt: 'sordo', timeout: 10000, signal: stop.signal, interruptGraceMs: 200 });
-  await pause(100);
+  // Se cancela cuando el turno ya va a empezar (con el equipo cargado, 100 ms podían no bastar y la
+  // cancelación llegaba antes del turno: no había nada que retirar).
+  let started;
+  const turnStarts = new Promise((resolve) => { started = resolve; });
+  const deaf = server.ask({ cwd: tmp, prompt: 'sordo', timeout: 10000, signal: stop.signal, interruptGraceMs: 200, beforeTurn: () => started() });
+  await turnStarts;
+  await pause(50);
   stop.abort();
   assert.equal((await deaf).aborted, true);
   assert.equal((await other).ok, true); // no se ha cortado

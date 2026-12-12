@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.54.3 — 2026-12-12
+- Con la vista dividida, el chip pequeño de «En segundo plano» de cada lado también abre al pulsarlo la lista de lo que sigue en esa pestaña, cada acción con sus minutos, aunque ese lado no sea el activo. Antes solo se veía al pasar el ratón.
+- Con la vista dividida y un lado estrecho, lo que no cabe en su cabecera (el estado de la sesión, por ejemplo) ya no se mete en la cabecera del otro lado.
+
 ## 0.54.2 — 2026-12-12
 - El aviso «En segundo plano» de la cabecera es mucho más corto: dice cuántas acciones siguen trabajando y los minutos que lleva la más antigua, en vez de la orden entera. Al pulsarlo sale la lista de todas, cada una con sus minutos; se cierra al pulsar fuera, con Esc o pulsándolo otra vez. Con la ventana estrecha ya no se mete debajo de los botones de la derecha.
 

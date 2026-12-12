@@ -1,11 +1,11 @@
 // ── En segundo plano: el chip de la cabecera y el Ctrl+B por ti ──
 // La lógica está en ui/background-tasks.js. Aquí se pinta el chip «En segundo plano · 2 · 4 min»
 // (dos puntos que giran y se pasan los colores) en la barra de la sesión activa y en las cabeceras de
-// la vista dividida; al pulsar el de la barra sale la lista de lo que sigue, con su tiempo. También se
+// la vista dividida; al pulsar cualquiera sale la lista de lo que sigue, con su tiempo. También se
 // conecta el Ctrl+B automático con las terminales.
 import { $, api, el } from './dom.js';
 import { views, S, toast } from './state.js';
-import { createBackgroundTasks, createAutoBackground, wrapUpNote, chipSummary } from './background-tasks.js';
+import { createBackgroundTasks, createAutoBackground, wrapUpNote, chipSummary, placeMenu } from './background-tasks.js';
 import { focusTerminal } from './views.js';
 
 export const bgTasks = createBackgroundTasks();
@@ -50,9 +50,8 @@ export const autoBackground = createAutoBackground({
 });
 
 // El chip, para la barra o para una cabecera de la vista dividida (allí sin el título). Corto:
-// cuántas tareas y los minutos de la más antigua; las órdenes, al pasar el ratón y, en la barra, al
-// pulsarlo (la lista de debajo).
-function fillChip(chip, tabId, toolbar) {
+// cuántas tareas y los minutos de la más antigua; al pulsarlo, la lista con las órdenes.
+function fillChip(chip, tabId) {
   const summary = chipSummary(bgTasks.list(tabId), Date.now());
   chip.hidden = !summary;
   if (!summary) return null;
@@ -64,11 +63,11 @@ function fillChip(chip, tabId, toolbar) {
   }
   chip.querySelector('.bg-count').textContent = summary.count;
   chip.querySelector('.bg-time').textContent = summary.time;
-  chip.title = toolbar ? `${summary.head}: pulsa para ver cuáles y cuánto llevan` : summary.tip;
+  chip.title = `${summary.head}: pulsa para ver cuáles y cuánto llevan`;
   return summary;
 }
 
-// La lista de la barra: cada orden con su tiempo, de la más antigua a la más nueva.
+// La lista: cada orden con su tiempo, de la más antigua a la más nueva.
 // Si siguen las mismas, solo cambian los tiempos: así no se pierde dónde estabas ni lo que seleccionabas.
 function fillMenu(menu, summary) {
   const key = JSON.stringify(summary.rows.map((r) => r.label));
@@ -90,54 +89,99 @@ function fillMenu(menu, summary) {
   menu.append(list);
 }
 
+// Una sola lista para todos los chips: la de la barra (la pestaña activa) o la de un lado de la vista
+// dividida (su pestaña). open = { tabId, mini } mientras se ve.
+let open = null;
+const chipFor = (o) => (o.mini ? document.querySelector(`.pane-head .bg-mini[data-tab="${CSS.escape(o.tabId)}"]`) : $('#tb-bg'));
+
 function closeBgMenu() {
   const menu = $('#bg-menu');
-  if (!menu || menu.hidden) return false;
+  if (!open || !menu) return false;
+  const chip = chipFor(open);
+  if (chip) chip.setAttribute('aria-expanded', 'false');
+  open = null;
   menu.hidden = true;
-  $('#tb-bg').setAttribute('aria-expanded', 'false');
   return true;
+}
+
+function openBgMenu(chip, tabId, mini) {
+  const summary = chipSummary(bgTasks.list(tabId), Date.now());
+  if (!summary) return;
+  const menu = $('#bg-menu');
+  fillMenu(menu, summary);
+  menu.hidden = false;
+  const place = placeMenu(chip.getBoundingClientRect(), menu.getBoundingClientRect().width, window.innerWidth);
+  menu.style.left = `${place.left}px`;
+  menu.style.top = `${place.top}px`;
+  open = { tabId, mini };
+  chip.setAttribute('aria-expanded', 'true');
+}
+
+// Pulsar un chip abre su lista; pulsar el mismo otra vez la cierra (y lo que escribas vuelve a la
+// terminal). Pulsar el otro chip cambia a la suya.
+function toggleBgMenu(chip, tabId, mini) {
+  const same = open && open.tabId === tabId && open.mini === mini;
+  closeBgMenu();
+  if (same) { focusTerminal(); return; }
+  openBgMenu(chip, tabId, mini);
 }
 
 let ticker = null;
 export function paintBackground() {
   const chip = $('#tb-bg');
-  const summary = chip ? fillChip(chip, S.activeId, true) : null;
-  const menu = $('#bg-menu');
-  if (menu && !menu.hidden) { if (summary) fillMenu(menu, summary); else closeBgMenu(); }
+  if (chip) fillChip(chip, S.activeId);
   for (const head of document.querySelectorAll('.pane-head')) {
     const mini = head.querySelector('.bg-chip');
-    if (mini && mini.dataset.tab) fillChip(mini, mini.dataset.tab, false);
+    if (mini && mini.dataset.tab) fillChip(mini, mini.dataset.tab);
+  }
+  // La lista abierta sigue al día; se cierra si su chip ya no está (otra pestaña, sin tareas).
+  if (open) {
+    const anchor = chipFor(open);
+    const summary = chipSummary(bgTasks.list(open.tabId), Date.now());
+    const gone = !anchor || anchor.hidden || !summary || (!open.mini && open.tabId !== S.activeId);
+    if (gone) closeBgMenu();
+    else { anchor.setAttribute('aria-expanded', 'true'); fillMenu($('#bg-menu'), summary); }
   }
   if (bgTasks.any() && !ticker) ticker = setInterval(paintBackground, 5000);
   if (!bgTasks.any() && ticker) { clearInterval(ticker); ticker = null; }
 }
 
-// Pulsar el chip de la barra abre o cierra la lista; se cierra también al pulsar fuera o con Esc.
+// Se cierra también al pulsar fuera, con Esc o al cambiar el tamaño de la ventana.
 export function wireBackground() {
-  $('#tb-bg').addEventListener('click', () => {
-    if (closeBgMenu()) { focusTerminal(); return; } // lo que escribas vuelve a la terminal
-    const summary = chipSummary(bgTasks.list(S.activeId), Date.now());
-    if (!summary) return;
-    const menu = $('#bg-menu');
-    fillMenu(menu, summary);
-    menu.hidden = false;
-    // Que no se salga por la derecha con la ventana estrecha: se corre a la izquierda lo que sobre.
-    menu.style.left = '0px';
-    const over = menu.getBoundingClientRect().right - (window.innerWidth - 8);
-    if (over > 0) menu.style.left = `${-Math.ceil(over)}px`;
-    $('#tb-bg').setAttribute('aria-expanded', 'true');
+  $('#tb-bg').addEventListener('click', () => toggleBgMenu($('#tb-bg'), S.activeId, false));
+  // El de un lado de la vista dividida se abre al apretar el ratón: si ese lado no era el activo, al
+  // pulsar se rehace su cabecera y el clic ya no llegaría al chip. Con el teclado (Intro o espacio),
+  // con el clic, que no trae pulsación (detail 0).
+  const miniOf = (e) => e.target instanceof Element && e.target.closest('.pane-head .bg-mini');
+  document.addEventListener('mousedown', (e) => {
+    const mini = miniOf(e);
+    if (mini && mini.dataset.tab) {
+      if (e.button !== 0) return;
+      e.preventDefault(); // el teclado no se queda en el chip: sigue en la terminal
+      toggleBgMenu(mini, mini.dataset.tab, true);
+      return;
+    }
+    if (!(e.target instanceof Element && e.target.closest('#tb-bg, #bg-menu'))) closeBgMenu();
+  }, true);
+  document.addEventListener('click', (e) => {
+    const mini = miniOf(e);
+    if (mini && mini.dataset.tab && e.detail === 0) toggleBgMenu(mini, mini.dataset.tab, true);
   });
-  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.bg-wrap')) closeBgMenu(); }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && closeBgMenu()) { focusTerminal(); e.preventDefault(); e.stopPropagation(); }
   }, true);
+  window.addEventListener('resize', () => closeBgMenu());
 }
 
 // El chip pequeño de una cabecera de la vista dividida (render.js lo pone con las demás piezas).
 export function headChip(tabId) {
-  const chip = el('span', 'bg-chip bg-mini');
+  const chip = el('button', 'bg-chip bg-mini');
+  chip.type = 'button';
   chip.dataset.tab = tabId;
-  fillChip(chip, tabId, false);
+  chip.setAttribute('aria-haspopup', 'true');
+  chip.setAttribute('aria-controls', 'bg-menu');
+  chip.setAttribute('aria-expanded', String(Boolean(open && open.mini && open.tabId === tabId)));
+  fillChip(chip, tabId);
   return chip;
 }
 
