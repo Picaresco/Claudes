@@ -119,7 +119,10 @@ test('una consulta: conversación efímera, en solo lectura, sin pedir permisos,
   const turn = sent('turn/start')[0].params;
   assert.equal(turn.effort, 'medium');
   assert.deepEqual(turn.input, [{ type: 'text', text: '¿Qué opinas?', text_elements: [] }]);
-  assert.equal(sent('thread/unsubscribe').length, 1); // al acabar, la conversación se suelta
+  // Al acabar, la conversación se suelta. Se manda sin esperar respuesta: en un equipo cargado, el
+  // Codex simulado puede tardar en apuntarlo (falló así en GitHub el 2026-12-12).
+  for (let i = 0; i < 40 && !sent('thread/unsubscribe').length; i += 1) await pause(50);
+  assert.equal(sent('thread/unsubscribe').length, 1);
   assert.equal(launched.length, 1);
 });
 
@@ -159,8 +162,11 @@ test('cancelar o pasarse de tiempo interrumpe el turno, sin tocar los de los dem
   const { server, launched } = make(t);
   const other = server.ask({ cwd: tmp, prompt: 'otra pestaña', timeout: 10000 });
   const stop = new AbortController();
-  const asking = server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal });
-  await pause(150);
+  let started;
+  const turnStarts = new Promise((resolve) => { started = resolve; });
+  const asking = server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal, beforeTurn: () => started() });
+  await turnStarts; // con el equipo cargado, una pausa fija podía cancelar antes de que hubiera turno
+  await pause(50);
   stop.abort();
   const cancelled = await asking;
   assert.deepEqual([cancelled.ok, cancelled.aborted], [false, true]);
