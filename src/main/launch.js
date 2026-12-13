@@ -7,6 +7,7 @@ const sessions = require('./sessions');
 const { readRule } = require('./context');
 const { isGitRepo } = require('./review');
 const { savedTasks, PLAN_NOTE } = require('./plan');
+const { BACKGROUND_NOTE } = require('./hooks');
 const { powerEffort, powerEnv } = require('./superpowers');
 const { isFolder } = require('./open-file');
 const { CAPTURE_TOOL, tabDir } = require('./capture');
@@ -101,7 +102,7 @@ function createLauncher(deps) {
     // (delante, cómo llevar el plan).
     let ctx = { promptFile: null, allow: [] };
     try {
-      ctx = await contexts.prepare(o.id, o.name, o.context, planOn ? PLAN_NOTE : '', { session: chosen.sessionId, resumed: chosen.resumed });
+      ctx = await contexts.prepare(o.id, o.name, o.context, [planOn ? PLAN_NOTE : '', BACKGROUND_NOTE].filter(Boolean).join('\n\n'), { session: chosen.sessionId, resumed: chosen.resumed });
     } catch (err) {
       appLog(`contexto de ${tabLabel(o.id)}: no se pudo preparar (${err.message})`);
     }

@@ -334,8 +334,28 @@ function backgroundTask(eventName, payload) {
 const BG_LABEL_MAX = 80;
 const CODEX_LABELS = { segunda_opinion: 'Codex · segunda opinión', generar_imagen: 'Codex · imagen', entender_medio: 'Codex · audio o vídeo' };
 const bgLabel = (text) => redact(String(text || '').split(/\r?\n/).find((line) => line.trim()) || '').trim().slice(0, BG_LABEL_MAX);
+// Qué hace, en palabras de Claude: la descripción que escribe con la orden (BACKGROUND_NOTE le pide
+// una frase de hasta 30 palabras). En una línea, sin claves y con tope; si es la orden (comparadas
+// enteras, antes de recortar ninguna), no se repite.
+const BG_WHAT_MAX = 260;
+const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+const bgWhat = (text, command) => {
+  if (!oneLine(text) || oneLine(text) === oneLine(command)) return null;
+  return redact(oneLine(text)).slice(0, BG_WHAT_MAX).trim() || null;
+};
+const withWhat = (task, description, command) => {
+  const what = command ? bgWhat(description, command) : null;
+  return what ? { ...task, what } : task;
+};
+// Lo que ClaudHome pide a Claude al abrir cada sesión (va con el contexto del proyecto, launch.js):
+// así la lista «En segundo plano» dice qué hace cada orden, no la orden.
+const BACKGROUND_NOTE = [
+  '# Órdenes en segundo plano (ClaudHome)',
+  'ClaudHome enseña al usuario, que no es experto, una lista con lo que sigue trabajando en segundo plano, usando la descripción (description) de cada orden.',
+  'Cuando lances una orden que pueda tardar (pruebas, compilaciones, servidores, descargas, guiones largos), en segundo plano o no, escribe en su description una frase en español, de 30 palabras como mucho, que diga qué hace y para qué, en palabras sencillas y sin rutas ni opciones técnicas.',
+].join('\n');
 // Al pasar a segundo plano una orden del hilo principal (Ctrl+B, run_in_background o su límite de
-// tiempo) o una llamada a Codex: { id, label }.
+// tiempo) o una llamada a Codex: { id, label, what? }.
 function backgroundStart(eventName, payload) {
   if (eventName !== 'PostToolUse' || typeof payload.agent_id === 'string') return null;
   const response = payload.tool_response;
@@ -345,7 +365,7 @@ function backgroundStart(eventName, payload) {
   const input = payload.tool_input && typeof payload.tool_input === 'object' ? payload.tool_input : {};
   const codex = CODEX_CALL.exec(payload.tool_name || '');
   const label = codex ? CODEX_LABELS[codex[1]] : bgLabel(input.command || input.description || payload.tool_name);
-  return { id, label: label || 'Una tarea' };
+  return codex ? { id, label } : withWhat({ id, label: label || 'Una tarea' }, input.description, input.command);
 }
 // Al pararse, lo que sigue en marcha: [{ id, label }]. null si no se sabe (el campo no ha llegado,
 // p. ej. en un aviso demasiado grande): entonces no se quita nada de lo que se sabía.
@@ -354,7 +374,7 @@ function backgroundList(eventName, payload) {
   return workingTasks(payload)
     .filter((t) => typeof t.id === 'string' && (t.status === undefined || t.status === 'running'))
     .slice(0, 50)
-    .map((t) => ({ id: t.id.slice(0, 100), label: bgLabel(t.command || t.description || t.type) || 'Una tarea' }));
+    .map((t) => withWhat({ id: t.id.slice(0, 100), label: bgLabel(t.command || t.description || t.type) || 'Una tarea' }, t.description, t.command));
 }
 
 // Valor de una clave de un JSON que puede venir cortado (de los avisos grandes solo
@@ -753,4 +773,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks, BACKGROUND_NOTE };

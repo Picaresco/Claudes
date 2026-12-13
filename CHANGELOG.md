@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.55.1 — 2026-12-13
+- Al pulsar «En segundo plano», cada acción dice qué hace en una frase sencilla (por ejemplo, «Pasa las pruebas del proyecto cada vez que cambia un archivo»), en vez de la orden técnica, que queda al pasar el ratón. ClaudHome le pide a Claude que, en las órdenes que puedan tardar, escriba esa frase en español y en 30 palabras como mucho. Vale para las pestañas que se abran o se vuelvan a abrir.
+
 ## 0.55.0 — 2026-12-13
 - Modo día: el botón del sol y la luna, en la barra de arriba junto a la rueda de opciones, pasa la app a fondo blanco con letra oscura, para cuando hay mucha luz y no se lee bien. Al pulsarlo otra vez vuelve el modo noche de siempre. Cambia todo al momento (también las terminales) y se recuerda al volver a abrir ClaudHome.
 - En modo día, las pestañas que se abren o se vuelven a abrir ponen a Claude Code con sus colores claros, sin tocar tu configuración. Las que ya estaban abiertas mantienen los suyos hasta que se vuelven a abrir; mientras tanto su texto gris se oscurece lo justo para leerse sobre blanco.

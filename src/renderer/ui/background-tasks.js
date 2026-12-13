@@ -19,8 +19,11 @@ const HINT = /ctrl\+b to run in background/i;
 // ¿Sale el aviso de Claude Code en estas filas (las de la pantalla viva, unidas las partidas)?
 export const hintVisible = (lines) => (lines || []).some((line) => HINT.test(line));
 
+// Qué hace cada una, si Claude lo ha dicho (hooks.js: la descripción de la orden).
+const withWhat = (task, what) => (typeof what === 'string' && what ? { ...task, what } : task);
+
 export function createBackgroundTasks(now = () => Date.now()) {
-  const tabs = new Map(); // pestaña → Map(id → { label, since })
+  const tabs = new Map(); // pestaña → Map(id → { label, what?, since })
   const begun = new Map(); // toolUseId → cuándo empezó (el tiempo cuenta desde ahí, no desde Ctrl+B)
 
   // → true si ha cambiado algo.
@@ -33,13 +36,17 @@ export function createBackgroundTasks(now = () => Date.now()) {
     const mine = tabs.get(tabId) || new Map();
     const before = [...mine.keys()].join('|');
     const start = ev.backgroundStart;
-    if (start && typeof start.id === 'string' && !mine.has(start.id)) mine.set(start.id, { label: String(start.label || 'Una tarea'), since: begun.get(ev.toolUseId) || now() });
+    if (start && typeof start.id === 'string' && !mine.has(start.id)) mine.set(start.id, withWhat({ label: String(start.label || 'Una tarea'), since: begun.get(ev.toolUseId) || now() }, start.what));
     if (ev.event === 'PostToolUse' || ev.event === 'PostToolUseFailure') begun.delete(ev.toolUseId);
     for (const id of [...(ev.finishedTasks || []), ev.stoppedTask]) if (id) mine.delete(id);
     if (ev.event === 'Stop' && Array.isArray(ev.backgroundList)) {
       const running = new Set(ev.backgroundList.map((t) => t && t.id).filter(Boolean));
       for (const id of [...mine.keys()]) if (!running.has(id)) mine.delete(id);
-      for (const t of ev.backgroundList) if (t && t.id && !mine.has(t.id)) mine.set(t.id, { label: String(t.label || 'Una tarea'), since: now() });
+      for (const t of ev.backgroundList) {
+        if (!t || !t.id) continue;
+        if (!mine.has(t.id)) mine.set(t.id, withWhat({ label: String(t.label || 'Una tarea'), since: now() }, t.what));
+        else if (t.what && !mine.get(t.id).what) mine.set(t.id, withWhat(mine.get(t.id), t.what)); // la lista trae la descripción
+      }
     }
     if (mine.size) tabs.set(tabId, mine); else tabs.delete(tabId);
     return [...mine.keys()].join('|') !== before;
@@ -70,7 +77,8 @@ export function chipSummary(list, now) {
     count: String(list.length),
     time: minutes(now - since),
     head,
-    rows: sorted.map((t) => ({ label: t.label, time: minutes(now - t.since) })),
+    // Cada una con lo que hace; si Claude no lo ha dicho, su orden. La orden, para el ratón.
+    rows: sorted.map((t) => (t.what ? { label: t.what, time: minutes(now - t.since), command: t.label } : { label: t.label, time: minutes(now - t.since) })),
   };
 }
 

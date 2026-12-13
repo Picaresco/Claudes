@@ -456,6 +456,8 @@ h1, p { margin: 0; }
 .bg-row { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 6px 10px; border-radius: 6px; }
 .bg-row:hover { background: var(--bg1); }
 .bg-row-what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; user-select: text; }
+/* Lo que hace, en una frase (hasta 30 palabras): puede ocupar dos o tres renglones. */
+.bg-row-what:not(.mono) { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; color: var(--txt); }
 .bg-row-time { flex: none; color: #C9D0FF; font-size: 12px; font-variant-numeric: tabular-nums; }
 #tb-path { flex: 0 100 auto; min-width: 60px; }
 /* Con poco sitio, «imágenes con Codex» también se recorta (antes de pisar los botones de la derecha). */

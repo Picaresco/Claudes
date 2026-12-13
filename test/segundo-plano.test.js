@@ -29,7 +29,7 @@ test('la vigilancia de artefactos de Claude Code no cuenta como trabajo en segun
   assert.deepEqual(backgroundList('Stop', { background_tasks: [{ id: 'm2', status: 'running', command: 'live updates for artifact 718d9b0d' }] }), []);
   // Una orden de verdad descrita parecido sí cuenta: lo que manda es la orden.
   const order = { id: 'b2', type: 'shell', status: 'running', description: 'live updates for artifacts', command: 'node servir.js' };
-  assert.deepEqual(backgroundList('Stop', { background_tasks: [order] }), [{ id: 'b2', label: 'node servir.js' }]);
+  assert.deepEqual(backgroundList('Stop', { background_tasks: [order] }), [{ id: 'b2', label: 'node servir.js', what: 'live updates for artifacts' }]);
   // Y otra tarea sin orden (un agente) también.
   assert.deepEqual(backgroundList('Stop', { background_tasks: [{ id: 'a1', type: 'local_agent', description: 'Revisar los artifacts' }] }), [{ id: 'a1', label: 'Revisar los artifacts' }]);
 });
@@ -41,6 +41,18 @@ test('de los hooks: la tarea que pasa a segundo plano y la lista al pararse, sin
   const secret = post('Bash', { command: 'curl -H "Authorization: Bearer abcdefghijklmnop123" https://x' }, { backgroundTaskId: 'b2' });
   assert.ok(!secret.label.includes('abcdefghijklmnop123'), secret.label);
   assert.equal(post('Bash', { command: 'x'.repeat(300) }, { backgroundTaskId: 'b3' }).label.length, 80);
+  // Pedido el 2026-12-13: en la lista, qué hace cada una (la descripción que escribe Claude), no la
+  // orden. Sin claves, en una sola línea y con un tope; si es igual que la orden, no se repite.
+  const told = post('Bash', { command: 'npm test -- --watch', description: 'Pasa las pruebas del proyecto cada vez que cambia un archivo,\npara ver enseguida si algo se rompe. Token: Bearer abcdefghijklmnop123' }, { backgroundTaskId: 'b6' });
+  assert.equal(told.label, 'npm test -- --watch');
+  assert.ok(told.what.startsWith('Pasa las pruebas del proyecto cada vez que cambia un archivo, para ver'), told.what);
+  assert.ok(!told.what.includes('abcdefghijklmnop123'), told.what);
+  assert.ok(post('Bash', { command: 'x', description: 'y'.repeat(600) }, { backgroundTaskId: 'b7' }).what.length <= 260);
+  assert.equal(post('Bash', { command: 'ls', description: 'ls' }, { backgroundTaskId: 'b8' }).what, undefined);
+  // Aunque la orden sea larga o de varias líneas: se compara entera, no lo recortado.
+  const long = `python -m pytest pruebas/${'x'.repeat(120)}.py\n  --maxfail 1`;
+  assert.equal(post('Bash', { command: long, description: long.replace('\n', ' ') }, { backgroundTaskId: 'b10' }).what, undefined);
+  assert.equal(post('Bash', { description: 'Solo descripción' }, { backgroundTaskId: 'b9' }).what, undefined); // ya va en label
   // Codex, con su nombre.
   const codex = post('mcp__claudhome-codex__segunda_opinion', {}, [{ type: 'text', text: 'MCP tool "claudhome-codex/segunda_opinion" is still running after 120s. It was moved to the background as task k7. Keep working.' }]);
   assert.deepEqual(codex, { id: 'k7', label: 'Codex · segunda opinión' });
@@ -54,7 +66,7 @@ test('de los hooks: la tarea que pasa a segundo plano y la lista al pararse, sin
     { id: 'b2', type: 'shell', status: 'completed', command: 'ya acabó' },
     { id: 'a1', type: 'local_agent', description: 'Revisar el código' },
   ] });
-  assert.deepEqual(list, [{ id: 'b1', label: 'python descargar_bots.py' }, { id: 'a1', label: 'Revisar el código' }]);
+  assert.deepEqual(list, [{ id: 'b1', label: 'python descargar_bots.py', what: 'Descarga' }, { id: 'a1', label: 'Revisar el código' }]);
   assert.equal(backgroundList('Stop', {}), null);
   assert.deepEqual(backgroundList('Stop', { background_tasks: [] }), []);
   assert.equal(backgroundList('PostToolUse', { background_tasks: [] }), null);
@@ -259,6 +271,9 @@ test('el chip, corto: cuántas tareas y los minutos que lleva la más antigua', 
   assert.equal(s.time, '4 min'); // la más antigua
   // Al pulsar el chip: la lista entera, cada una con su tiempo, de la más antigua a la más nueva.
   assert.deepEqual(s.rows, [{ label: one[0].label, time: '4 min' }, { label: 'npm test', time: '<1 min' }]);
+  // Con lo que hace (la descripción de Claude), eso va delante y la orden queda para el ratón.
+  const said = chipSummary([{ id: 'w', label: 'npm test -- --watch', what: 'Pasa las pruebas cada vez que cambia algo', since: now - 61_000 }], now);
+  assert.deepEqual(said.rows, [{ label: 'Pasa las pruebas cada vez que cambia algo', time: '1 min', command: 'npm test -- --watch' }]);
   assert.equal(s.head, '2 tareas en segundo plano');
   assert.equal(chipSummary([{ id: 'c', label: 'x', since: now - 20_000 }], now).time, '<1 min');
   assert.equal(chipSummary([{ id: 'd', label: 'x', since: now - 3_900_000 }], now).time, '1 h 05 min');
@@ -272,4 +287,20 @@ test('la lista sale debajo del chip pulsado y dentro de la ventana', async () =>
   assert.deepEqual(placeMenu({ left: 100, bottom: 40 }, 560, 1440), { left: 100, top: 46 });
   assert.deepEqual(placeMenu({ left: 900, bottom: 140 }, 560, 1024), { left: 456, top: 146 }); // se corre a la izquierda
   assert.deepEqual(placeMenu({ left: 300, bottom: 40 }, 900, 700), { left: 8, top: 46 }); // más ancha que la ventana
+});
+
+test('cada tarea guarda qué hace, también si solo lo trae la lista al pararse', async () => {
+  const { createBackgroundTasks } = await load();
+  const bg = createBackgroundTasks(() => 1000);
+  bg.hook('t', { event: 'PostToolUse', toolUseId: 'u1', backgroundStart: { id: 'b1', label: 'npm test', what: 'Pasa las pruebas' } });
+  bg.hook('t', { event: 'PostToolUse', toolUseId: 'u2', backgroundStart: { id: 'b2', label: 'python x.py' } });
+  bg.hook('t', { event: 'Stop', backgroundList: [{ id: 'b1', label: 'npm test' }, { id: 'b2', label: 'python x.py', what: 'Descarga los datos' }, { id: 'b3', label: 'otra', what: 'Una nueva' }] });
+  assert.deepEqual(bg.list('t').map((x) => [x.id, x.what]), [['b1', 'Pasa las pruebas'], ['b2', 'Descarga los datos'], ['b3', 'Una nueva']]);
+});
+
+test('ClaudHome pide a Claude que la descripción de las órdenes largas diga qué hacen, en 30 palabras', () => {
+  const { BACKGROUND_NOTE } = require('../src/main/hooks');
+  assert.match(BACKGROUND_NOTE, /description/);
+  assert.match(BACKGROUND_NOTE, /30 palabras/);
+  assert.match(BACKGROUND_NOTE, /qué hace y para qué/);
 });

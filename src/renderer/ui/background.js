@@ -70,7 +70,7 @@ function fillChip(chip, tabId) {
 // La lista: cada orden con su tiempo, de la más antigua a la más nueva.
 // Si siguen las mismas, solo cambian los tiempos: así no se pierde dónde estabas ni lo que seleccionabas.
 function fillMenu(menu, summary) {
-  const key = JSON.stringify(summary.rows.map((r) => r.label));
+  const key = JSON.stringify(summary.rows.map((r) => [r.label, r.command || ''])); // con la orden: su texto al pasar el ratón
   const times = menu.querySelectorAll('.bg-row-time');
   if (menu.dataset.key === key && times.length === summary.rows.length) {
     summary.rows.forEach((row, i) => { if (times[i].textContent !== row.time) times[i].textContent = row.time; });
@@ -81,8 +81,9 @@ function fillMenu(menu, summary) {
   const list = el('ul', 'bg-menu-list');
   for (const row of summary.rows) {
     const item = el('li', 'bg-row');
-    const what = el('span', 'bg-row-what mono', row.label);
-    what.title = row.label;
+    // Qué hace (en palabras de Claude) o, si no lo ha dicho, la orden; la orden, al pasar el ratón.
+    const what = el('span', row.command ? 'bg-row-what' : 'bg-row-what mono', row.label);
+    what.title = row.command ? `Orden: ${row.command}` : row.label;
     item.append(what, el('span', 'bg-row-time mono', row.time));
     list.append(item);
   }
