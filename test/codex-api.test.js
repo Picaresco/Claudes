@@ -186,8 +186,13 @@ test('cancelar o pasarse de tiempo interrumpe el turno, sin tocar los de los dem
 test('si Codex no atiende la interrupción, se cierra y se abre otro para lo siguiente', async (t) => {
   const { server, launched } = make(t);
   const stop = new AbortController();
-  const asking = server.ask({ cwd: tmp, prompt: 'sordo', timeout: 10000, signal: stop.signal, interruptGraceMs: 300 });
-  await pause(150);
+  // Se cancela cuando el turno ya va a empezar: una pausa fija podía cancelar antes de que hubiera
+  // turno, y entonces no hay nada que retirar (falló así en GitHub el 2026-12-13).
+  let started;
+  const turnStarts = new Promise((resolve) => { started = resolve; });
+  const asking = server.ask({ cwd: tmp, prompt: 'sordo', timeout: 10000, signal: stop.signal, interruptGraceMs: 300, beforeTurn: () => started() });
+  await turnStarts;
+  await pause(50);
   stop.abort();
   assert.equal((await asking).aborted, true);
   assert.equal((await server.ask({ cwd: tmp, prompt: 'otra', timeout: 10000 })).ok, true);
@@ -245,8 +250,11 @@ test('el proceso cuenta para el cerrojo, se cierra si no trabaja y deja paso a u
   // Una actualización que espera pide que se cierre en cuanto no tenga trabajo.
   const long = make(t, { gate, idleMs: 60000 });
   const stop = new AbortController();
-  const asking = long.server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal });
-  await pause(150);
+  let started;
+  const turnStarts = new Promise((resolve) => { started = resolve; });
+  const asking = long.server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal, beforeTurn: () => started() });
+  await turnStarts; // con el turno ya en marcha (una pausa fija podía no bastar en un equipo cargado)
+  await pause(50);
   gate.drain();
   assert.equal(gate.busy(), 1); // con un turno en marcha, no se corta
   stop.abort();
@@ -320,8 +328,11 @@ test('con otra cuenta, lo nuevo va a otro Codex aunque el anterior siga trabajan
   const gate = createGate();
   const { server, launched } = make(t, { gate, stamp: () => stamp });
   const stop = new AbortController();
-  const slow = server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal });
-  await pause(150);
+  let started;
+  const turnStarts = new Promise((resolve) => { started = resolve; });
+  const slow = server.ask({ cwd: tmp, prompt: 'lento', timeout: 10000, signal: stop.signal, beforeTurn: () => started() });
+  await turnStarts; // el de la cuenta anterior, ya trabajando
+  await pause(50);
   stamp = 2;
   assert.equal((await server.ask({ cwd: tmp, prompt: 'b', timeout: 10000 })).ok, true);
   assert.equal(launched.length, 2);
