@@ -15,6 +15,9 @@ import { layoutMap, wrap, chipSize, unmark, CHIP_MAX } from './workflow-layout.j
 
 // fondo: trabaja en segundo plano; credencial: pide una sesión, un token o una clave (no es un
 // aviso); regla: bloquea o prohíbe.
+// En modo día (ui/theme.js), los mismos colores oscurecidos para verse sobre el fondo claro.
+const DAY_TONE = { '#6AA5F8': '#1E66D0', '#F2B866': '#9A5B00', '#9AA7FF': '#4F5BD5', '#5FC8D6': '#0E7C8A', '#F26B6B': '#C62828', '#D69BF2': '#8E3FB5', '#A9AFB9': '#646C77', '#7FD4A0': '#1D7A44' };
+const tone = (color) => (document.documentElement.dataset.theme === 'day' && DAY_TONE[color]) || color;
 const COL = { datos: '#6AA5F8', bucle: '#F2B866', fondo: '#9AA7FF', credencial: '#5FC8D6', regla: '#F26B6B' };
 const KEY = '🔑';
 const isKey = (text) => String(text).trim().startsWith(KEY);
@@ -94,11 +97,12 @@ function fitTexts() {
 function draw(map) {
   L = layoutMap(map);
   focused = null;
-  const marker = (k) => `<marker id="wf-a-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="${COL[k]}"/></marker>`;
+  const marker = (k) => `<marker id="wf-a-${k}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="${tone(COL[k])}"/></marker>`;
   const defs = `<defs>${SYMBOLS}${Object.keys(COL).map(marker).join('')}</defs>`;
   const band = L.band ? `<line class="wf-edge" x1="0" y1="${L.band - 10}" x2="${L.W}" y2="${L.band - 10}"/><text class="wf-band" x="20" y="${L.band - 22}">internet</text><text class="wf-band" x="20" y="${L.band + 10}">tu equipo</text>` : '';
   const blocks = L.blocks.map((b) => {
-    const [stroke, fill] = BLOCK[b.tipo] || BLOCK.nucleo;
+    const [bright, fill] = BLOCK[b.tipo] || BLOCK.nucleo;
+    const stroke = tone(bright);
     // El resumen, grande: es lo que se lee en la vista general (las piezas aparecen al acercarse).
     // Título y resumen, al tamaño que quepa en el bloque (un bloque estrecho, letra más pequeña).
     const tfs = Math.max(18, Math.min(34, Math.floor((b.w - 36) / (Math.max(1, [...b.nombre].length) * 0.58))));
@@ -145,7 +149,7 @@ function draw(map) {
     }).join('');
     const files = c.archivos.length ? `<text class="wf-cf" data-w="${inner}" x="${c.x + 14}" y="${c.y + c.h - 9}">${esc(c.archivos.slice(0, 3).join(' · '))}</text>` : '';
     // Un punto por clase que tenga (violeta, turquesa, rojo, lila, ámbar), en la esquina.
-    const dots = Object.keys(MARK).filter((k) => marksAll.some((m) => m.k === k)).map((k) => MARK[k].dot);
+    const dots = Object.keys(MARK).filter((k) => marksAll.some((m) => m.k === k)).map((k) => tone(MARK[k].dot));
     const marks = dots.map((fill, i) => `<circle cx="${c.x + c.w - 14 - i * 14}" cy="${c.y + 16}" r="5" fill="${fill}"/>`).join('');
     // Al entrar en el bloque, cada pieza sale de su centro y se separa hasta su sitio, una tras otra.
     const blk = L.blocks.find((b) => b.id === c.bloque);

@@ -5,7 +5,8 @@ import { imageLabelCounts, learnImageLabels } from './preview.js';
 import { info, voiceOn, fontSizeFor, sleep, toast } from './state.js';
 import { setZoom } from './views.js';
 
-export function makeTerminal(zoom, theme) {
+// look: { theme, minimumContrastRatio } del modo (ui/theme.js).
+export function makeTerminal(zoom, look) {
   const term = new Terminal({
     fontFamily: "'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace",
     fontSize: fontSizeFor(zoom),
@@ -13,7 +14,7 @@ export function makeTerminal(zoom, theme) {
     cursorBlink: true,
     scrollback: 8000,
     allowProposedApi: true,
-    theme,
+    ...look,
     windowsPty: info.windowsBuild ? { backend: 'conpty', buildNumber: info.windowsBuild } : undefined,
     linkHandler: { activate: (_event, uri) => { if (/^https?:\/\//i.test(uri)) api.openPath(uri); } },
   });

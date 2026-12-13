@@ -2,6 +2,7 @@
 // trabajando y las ayudas de desarrollo (consola de la interfaz y capturas).
 const fs = require('fs');
 const path = require('path');
+const { CHROME, modeOf } = require('./theme');
 
 const CLOSE_BUTTONS = ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'];
 const WAIT_BUTTONS = ['Cerrar ya', 'Seguir esperando'];
@@ -21,6 +22,16 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCr
   let crashes = []; // cuándo se ha caído la interfaz
   let crashed = false; // se ha recargado tras caerse: la interfaz lo cuenta al volver
   let saving = false; // la interfaz está guardando el estado de las sesiones para cerrar
+
+  const chrome = () => CHROME[modeOf(store.get('appTheme', 'night'))];
+
+  // Al cambiar de modo: el fondo de la ventana y la franja de sus botones (lo demás, la interfaz).
+  function setTheme() {
+    if (!win || win.isDestroyed()) return;
+    const c = chrome();
+    win.setBackgroundColor(c.background);
+    try { win.setTitleBarOverlay({ color: c.background, symbolColor: c.symbol, height: 50 }); } catch { /* sin franja */ }
+  }
 
   function initialBounds() {
     const saved = store.get('window', null);
@@ -84,9 +95,9 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCr
       show: false,
       title: 'ClaudHome',
       icon: path.join(__dirname, '..', '..', 'build', 'icon.ico'),
-      backgroundColor: '#0C0E11',
+      backgroundColor: chrome().background,
       titleBarStyle: 'hidden',
-      titleBarOverlay: { color: '#0C0E11', symbolColor: '#A9AFB9', height: 50 },
+      titleBarOverlay: { color: chrome().background, symbolColor: chrome().symbol, height: 50 },
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'preload.js'),
         contextIsolation: true,
@@ -209,6 +220,7 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCr
     create,
     show,
     send,
+    setTheme,
     // Cierra por el camino normal: si hay sesiones trabajando, pregunta antes.
     close() { if (win) win.close(); },
     // Cierra sin preguntar: el usuario ya lo ha decidido.

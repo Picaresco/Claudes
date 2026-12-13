@@ -8,8 +8,17 @@ const on = (channel) => (fn) => {
   return () => ipcRenderer.removeListener(channel, handler);
 };
 
+/* global document */
+// El modo (día o noche) se pide al proceso principal al abrir la interfaz, también si se recarga tras
+// una caída (ipc.js): se pone antes de que se pinte nada, para que no destelle el otro.
+const startTheme = ipcRenderer.sendSync('theme:now') === 'day' ? 'day' : 'night';
+if (document.documentElement) document.documentElement.dataset.theme = startTheme;
+else document.addEventListener('readystatechange', () => { document.documentElement.dataset.theme = startTheme; }, { once: true });
+
 contextBridge.exposeInMainWorld('api', {
   info: () => ipcRenderer.invoke('app:info'),
+  startTheme: () => startTheme,
+  themeSet: (mode) => ipcRenderer.invoke('theme:set', mode === 'day' ? 'day' : 'night'),
 
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (state) => ipcRenderer.send('state:save', state),

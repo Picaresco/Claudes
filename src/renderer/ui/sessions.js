@@ -1,7 +1,8 @@
 // La vista de cada pestaña y sus procesos: la sesión de Claude y la terminal extra.
 import { freshFor } from './account-switch.js';
 import { loadIdea } from './ideas.js';
-import { AT_WORK, SVG, THEME, THEME_EXTRA } from './constants.js';
+import { AT_WORK, SVG } from './constants.js';
+import { termLook } from './theme.js';
 import { buildContextPanel, syncContextPanel, wireDropChoice } from './context.js';
 import { api, el } from './dom.js';
 import { restart, afterStart, afterRefusal, keyAfterExit, wrapText } from './lifecycle.js';
@@ -26,7 +27,7 @@ export function createView(tab, mode) {
   const wrap = el('div', 'term-wrap');
   view.host = el('div', 'term-host');
   wrap.append(view.host);
-  view.term = makeTerminal(tab.zoom, THEME);
+  view.term = makeTerminal(tab.zoom, termLook(false));
   view.fit = new FitAddon.FitAddon();
   view.term.loadAddon(view.fit);
   view.extraEl = buildExtraPanel(view);
@@ -113,7 +114,7 @@ function buildExtraPanel(view) {
 export function ensureExtra(view) {
   if (view.extra) return view.extra;
   const ptyId = `${view.tab.id}:sh`;
-  const term = makeTerminal(view.tab.zoom, THEME_EXTRA);
+  const term = makeTerminal(view.tab.zoom, termLook(true));
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   const extra = { term, fit, ptyId, opened: false, started: false, exited: false };

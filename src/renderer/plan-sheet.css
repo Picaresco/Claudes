@@ -231,3 +231,15 @@
   .plan-more:hover, .plan-more:focus-visible, .plan-more:hover svg { transform: none; }
   .plan-more.hint::after { animation: none; }
 }
+
+/* ── Modo día (ui/theme.js): lo mismo sobre fondo claro ── */
+:root[data-theme="day"] .plan-more, :root[data-theme="day"] #ps-to-det[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+:root[data-theme="day"] .plan-more:focus-visible { outline-color: var(--focus); }
+:root[data-theme="day"] #dlg-plan { --edit: #7B3FC4; background: linear-gradient(180deg, #F2F4F7, var(--bg1) 120px); box-shadow: 0 30px 80px rgba(20, 28, 40, 0.3); }
+:root[data-theme="day"] #dlg-plan::backdrop { background: rgba(30, 36, 46, 0.35); }
+:root[data-theme="day"] #ps-to-det { color: #1E4FA0; }
+:root[data-theme="day"] #ps-to-det:hover { color: var(--txt); }
+:root[data-theme="day"] .ps-row:hover { background: var(--bg2); }
+:root[data-theme="day"] .ps-card { background: linear-gradient(180deg, #FFFFFF, #F3F5F8); box-shadow: 0 18px 40px rgba(20, 28, 40, 0.18); }
+:root[data-theme="day"] .ps-tag { color: #1E4FA0; }
+:root[data-theme="day"] .ps-nav { background: var(--bg2); color: var(--txt); }

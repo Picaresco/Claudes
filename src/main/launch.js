@@ -114,7 +114,7 @@ function createLauncher(deps) {
     }
     // La primera pestaña espera a saber la versión de Claude Code (como mucho 3 s): si no, arrancaría sin el hook.
     await Promise.race([checkClaudeVersion(), new Promise((resolve) => { setTimeout(resolve, 3000); })]);
-    const args = [...chosen.args, '--settings', hookServer.settingsFile(o.id, sessionSettings(o.id, allow))];
+    const args = [...chosen.args, '--settings', hookServer.settingsFile(o.id, sessionSettings(o.id, allow, true))];
     tab.interruptHook = Boolean(hookServer.interruptHook); // con él, interrupted.js no mira (ya llega el aviso)
     // El modelo y el esfuerzo elegidos para esta pestaña (barra inferior): solo para esta sesión.
     if (typeof o.model === 'string' && /^[\w.[\]-]{2,60}$/.test(o.model)) args.push('--model', o.model);

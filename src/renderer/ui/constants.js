@@ -92,3 +92,16 @@ export const THEME = {
   brightBlue: '#8DBBFA', brightMagenta: '#F0A9CE', brightCyan: '#7FDBE8', brightWhite: '#FFFFFF',
 };
 export const THEME_EXTRA = { ...THEME, background: '#0C0E11', cursorAccent: '#0C0E11' };
+// Modo día (ui/theme.js): fondo blanco y los colores básicos oscurecidos para leerse sobre él.
+export const THEME_DAY = {
+  background: '#FFFFFF',
+  foreground: '#15181D',
+  cursor: '#15181D',
+  cursorAccent: '#FFFFFF',
+  selectionBackground: 'rgba(30, 102, 208, 0.22)',
+  black: '#15181D', red: '#C62828', green: '#1D7A44', yellow: '#8A5A00',
+  blue: '#1E66D0', magenta: '#A3306F', cyan: '#0E7C8A', white: '#5B636E',
+  brightBlack: '#646C77', brightRed: '#D23B3B', brightGreen: '#22884C', brightYellow: '#9A6500',
+  brightBlue: '#2B6CCB', brightMagenta: '#B2407E', brightCyan: '#138A99', brightWhite: '#3F4650',
+};
+export const THEME_EXTRA_DAY = { ...THEME_DAY, background: '#F6F7F9', cursorAccent: '#F6F7F9' };

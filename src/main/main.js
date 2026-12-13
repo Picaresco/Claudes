@@ -71,7 +71,8 @@ const { createHandoff } = require('./handoff');
 const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
 const { createStyle } = require('./style');
-const { userSettings, usageFrom, modelFrom } = require('./claude-config');
+const { userSettings, usageFrom, modelFrom, configDir } = require('./claude-config');
+const { createThemes, ownTheme, modeOf } = require('./theme');
 const { createModels, probeClaude, probeCodex } = require('./models');
 
 // Permite probar la app con una carpeta de datos aparte, sin tocar la real.
@@ -238,9 +239,17 @@ const codexState = createCodexState({
 });
 // ── Ajustes de cada sesión ─────────────────────────────────────────
 
+// Modo día o noche (botón del sol y la luna): el tema de Claude Code con que se abre cada sesión
+// (theme.js). Se queda con él hasta que se vuelve a abrir.
+const themes = createThemes({
+  mode: () => modeOf(store && store.get('appTheme', 'night')),
+  own: () => ownTheme({ configDir: configDir(), home: require('os').homedir(), custom: Boolean(process.env.CLAUDE_CONFIG_DIR) }),
+});
+
 // Ajustes de Claude Code que Claudes añade a la sesión de una pestaña. `allow` son
-// las reglas para leer sin preguntar los documentos del contexto del proyecto.
-function sessionSettings(tabId, allow = []) {
+// las reglas para leer sin preguntar los documentos del contexto del proyecto. `launching`: la
+// sesión se está abriendo (elige su tema); si no, se rehacen los de una ya abierta (conserva el suyo).
+function sessionSettings(tabId, allow = [], launching = false) {
   const mine = userSettings();
   // Dictado activado y los plugins integrados que toquen (style.js).
   // (El dictado arranca en modo «mantener»: el botón del micrófono decide si le llega la tecla; ipc.js.)
@@ -252,6 +261,8 @@ function sessionSettings(tabId, allow = []) {
   // Línea de estado que solo le pasa a la app el uso del contexto (no muestra nada).
   // Si el usuario tiene la suya, se respeta y la pestaña se queda sin indicador.
   if (!mine.statusLine) settings.statusLine = { type: 'command', command: hookServer.statusLineCommand(tabId), padding: 0 };
+  const theme = launching ? themes.forLaunch(tabId) : themes.forTab(tabId);
+  if (theme) settings.theme = theme;
   return settings;
 }
 

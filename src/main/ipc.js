@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const { saveDefaultModel } = require('./claude-config');
+const { modeOf } = require('./theme');
 const { repoUrl } = require('./project-card');
 const { openAction, revealTarget, isFolder } = require('./open-file');
 const { trackTitle } = require('./interrupted');
@@ -188,6 +189,17 @@ function registerIpc({
     store.set('voiceDictation', voiceEnabled);
     appLog(`micrófono para dictar ${voiceEnabled ? 'activado' : 'desactivado'}`);
     return { enabled: voiceEnabled };
+  });
+
+  // Modo día o noche (botón del sol y la luna). Se guarda al momento (la sesión que se abra justo
+  // después ya sale con su tema) y cambia el fondo de la ventana; lo demás lo pinta la interfaz.
+  ipcMain.on('theme:now', (e) => { e.returnValue = modeOf(store.get('appTheme', 'night')); });
+  ipcMain.handle('theme:set', (_e, mode) => {
+    const next = modeOf(mode);
+    store.set('appTheme', next);
+    wm.setTheme();
+    appLog(`modo ${next === 'day' ? 'día' : 'noche'}`);
+    return { mode: next };
   });
 
   // Actualización desde GitHub.

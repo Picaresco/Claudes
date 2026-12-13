@@ -174,7 +174,7 @@ h1, p { margin: 0; }
 @keyframes dot-attn { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .dot-attn { animation: none; } }
 /* Llenado de la conversación: barrita al pie de la pestaña y medidor en la barra inferior. */
-.tab-usage { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 2px; overflow: hidden; border-radius: 1px; background: rgba(255, 255, 255, 0.08); pointer-events: none; }
+.tab-usage { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 2px; overflow: hidden; border-radius: 1px; background: rgba(var(--hi), 0.08); pointer-events: none; }
 .tab-usage i, .sb-meter i { display: block; height: 100%; border-radius: inherit; background: var(--ok); }
 .tab-usage[data-level="mid"] i, .sb-usage[data-level="mid"] .sb-meter i { background: var(--warn); }
 .tab-usage[data-level="high"] i, .sb-usage[data-level="high"] .sb-meter i { background: var(--attn); }
@@ -231,7 +231,7 @@ h1, p { margin: 0; }
 
 .plus-wrap { position: relative; display: flex; align-items: flex-end; flex: none; -webkit-app-region: no-drag; }
 .icon-btn { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px; color: var(--dim); }
-.icon-btn:hover { color: var(--txt); background: rgba(255, 255, 255, 0.06); }
+.icon-btn:hover { color: var(--txt); background: rgba(var(--hi), 0.06); }
 #btn-plus[aria-expanded="true"] { border-radius: 8px 8px 0 0; background: var(--bg2); color: var(--txt); }
 
 .popover {
@@ -301,6 +301,9 @@ h1, p { margin: 0; }
 /* Rueda de opciones: un panel con cada interruptor en su fila (nombre, qué hace e interruptor). */
 .gear-wrap { position: relative; display: flex; align-self: center; margin-right: 6px; -webkit-app-region: no-drag; }
 .gear-btn { position: relative; width: 40px; height: 40px; }
+/* Botón del modo día o noche: enseña el icono del modo al que se pasa. */
+.theme-btn .theme-moon, .theme-btn[data-mode="day"] .theme-sun { display: none; }
+.theme-btn[data-mode="day"] .theme-moon { display: block; }
 #btn-settings[aria-expanded="true"] { border-radius: 8px 8px 0 0; background: var(--bg2); color: var(--txt); }
 /* Codex, junto a la rueda: verde si está detectado, gris si no está instalado, ámbar si le
    falta la sesión. Mientras trabaja, un icono animado por cada cosa que hace: revisar el
@@ -308,7 +311,7 @@ h1, p { margin: 0; }
    (un bocadillo; un escudo si es de seguridad), generar una imagen (un pincel pintando) o hacer
    el mapa del Workflow (tres piezas unidas que se van encendiendo). */
 .codex-status { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 8px; border-radius: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; color: #7A818C; }
-.codex-status:hover { background: rgba(255, 255, 255, 0.06); }
+.codex-status:hover { background: rgba(var(--hi), 0.06); }
 .codex-status[data-state="ready"] { color: var(--ok); }
 .codex-status[data-state="partial"] { color: var(--warn); }
 .cx-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -764,7 +767,7 @@ body.dragging #workspace * { pointer-events: none; }
 .sb-model { display: flex; align-items: center; gap: 0; padding: 1px 8px; white-space: pre; color: var(--txt); font-size: 12px; font-weight: 500; }
 .mm-seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 3px; background: var(--bg0); border: 1px solid var(--line); border-radius: 9px; }
 .mm-effort { padding: 6px 0; border-radius: 6px; font-size: 12px; color: var(--dim); text-align: center; }
-.mm-effort:hover { color: var(--txt); background: rgba(255, 255, 255, 0.05); }
+.mm-effort:hover { color: var(--txt); background: rgba(var(--hi), 0.05); }
 .mm-effort[aria-checked="true"] { background: var(--focus); color: var(--bg0); font-weight: 600; }
 .mm-check { display: flex; gap: 8px; align-items: flex-start; margin: 10px 2px 0; font-size: 12px; color: var(--dim); cursor: pointer; }
 .mm-check input { margin: 2px 0 0; accent-color: var(--focus); }
@@ -782,7 +785,7 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-state[data-tone="alert"] { color: var(--alert); border-color: var(--alert); }
 .tc-state[data-tone="warn"] { color: var(--warn); border-color: var(--warn); }
 .tc-share { display: grid; place-items: center; flex: none; align-self: flex-start; width: 30px; height: 30px; margin: -4px -2px 0 0; border-radius: 8px; color: var(--txt); }
-.tc-share:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--focus); }
+.tc-share:hover:not(:disabled) { background: rgba(var(--hi), 0.08); color: var(--focus); }
 .tc-share:disabled { color: var(--mute); opacity: 0.5; cursor: default; }
 .tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
 .tc-stat { padding: 8px 14px; background: var(--bg2); }
@@ -825,7 +828,7 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-apply-text { flex: 1 1 auto; font-size: 12px; color: var(--dim); }
 .tc-acts { padding: 6px; }
 .tc-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--txt); text-align: left; }
-.tc-row:hover:not(:disabled) { background: rgba(255, 255, 255, 0.06); }
+.tc-row:hover:not(:disabled) { background: rgba(var(--hi), 0.06); }
 .tc-row:disabled { color: var(--mute); cursor: default; }
 .tc-row svg { flex: none; color: var(--dim); }
 .tc-row kbd { margin-left: auto; font: 11px 'IBM Plex Mono', Consolas, monospace; color: var(--mute); }
@@ -946,7 +949,7 @@ body.dragging #workspace * { pointer-events: none; }
 .acct-ring-num small { font-size: 9px; font-weight: 400; color: var(--mute); }
 .acct-drop { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; color: var(--mute); opacity: 0; transition: opacity 0.15s; }
 .acct-card:hover .acct-drop, .acct-drop:focus-visible, .acct-off .acct-drop { opacity: 1; } /* sin sesión, la × siempre a la vista */
-.acct-drop:hover { color: var(--txt); background: rgba(255, 255, 255, 0.08); }
+.acct-drop:hover { color: var(--txt); background: rgba(var(--hi), 0.08); }
 .acct-active .acct-drop { display: none; }
 /* Repetida: la × siempre a la vista, también si es la que está en uso (se pasa a la otra tarjeta). */
 .acct-dup .acct-drop, .acct-active.acct-dup .acct-drop { display: flex; opacity: 1; color: var(--warn); }
@@ -967,11 +970,11 @@ body.dragging #workspace * { pointer-events: none; }
 }
 .zoom-menu { top: auto; bottom: calc(100% + 8px); left: auto; right: 0; flex-direction: row; align-items: center; gap: 6px; width: auto; padding: 6px; border-radius: 10px; }
 .zoom-step { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--line2); border-radius: 8px; font-size: 17px; line-height: 1; color: var(--txt); }
-.zoom-step:hover:not(:disabled) { border-color: var(--mute); background: rgba(255, 255, 255, 0.06); }
+.zoom-step:hover:not(:disabled) { border-color: var(--mute); background: rgba(var(--hi), 0.06); }
 .zoom-step:disabled, .zoom-reset:disabled { opacity: 0.4; cursor: default; }
 .zoom-value { min-width: 52px; text-align: center; font-size: 13px; font-weight: 600; color: var(--txt); font-variant-numeric: tabular-nums; }
 .zoom-reset { height: 32px; margin-left: 4px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--dim); white-space: nowrap; }
-.zoom-reset:hover:not(:disabled) { color: var(--txt); background: rgba(255, 255, 255, 0.06); }
+.zoom-reset:hover:not(:disabled) { color: var(--txt); background: rgba(var(--hi), 0.06); }
 
 #toast {
   position: fixed;
@@ -1153,7 +1156,7 @@ body.dragging #workspace * { pointer-events: none; }
 .ctx-switch[aria-checked="true"] { background: var(--c); }
 .ctx-switch[aria-checked="true"]::after { left: 17px; background: var(--ink); }
 .ctx-remove { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; color: var(--mute); }
-.ctx-remove:hover { background: rgba(255, 255, 255, 0.08); color: var(--txt); }
+.ctx-remove:hover { background: rgba(var(--hi), 0.08); color: var(--txt); }
 /* Añadir: con la carpeta en grande si no hay nada; si no, al pie de la lista y siempre a la vista. */
 .ctx-add { position: sticky; bottom: -14px; z-index: 1; flex: none; margin: auto -18px -14px; padding: 8px 18px 14px; background: var(--bg0); }
 .ctx-ask { display: none; }
@@ -1493,7 +1496,7 @@ dialog .btn-primary { background: var(--txt); }
 .log-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; user-select: text; }
 .log-table th { position: sticky; top: 0; z-index: 1; padding: 8px 10px; background: var(--bg2); border-bottom: 1px solid var(--line2); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-align: left; text-transform: uppercase; color: var(--dim); }
 .log-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-table tr:hover td { background: rgba(255, 255, 255, 0.03); }
+.log-table tr:hover td { background: rgba(var(--hi), 0.03); }
 .log-table .c-time { width: 104px; font-family: var(--mono); color: var(--dim); }
 .log-table .c-tab { width: 150px; }
 .log-table .c-kind { width: 160px; }
@@ -1797,3 +1800,78 @@ dialog.wz { width: 780px; overflow: hidden; }
   .wz-avatar { width: 44px; height: 44px; font-size: 18px; }
 }
 
+/* ── Modo día (botón del sol y la luna; ui/theme.js) ─────────────────
+   Para usar la app con mucha luz: fondo claro y letra oscura. Solo se sobrescriben las variables y
+   los colores pensados para el fondo oscuro; el modo noche (lo de arriba) no cambia. Contraste del
+   texto sobre blanco: --txt 17:1, --dim 8:1, --mute 4,9:1 (WCAG AA pide 4,5:1). */
+:root { --hi: 255, 255, 255; } /* capas claras que marcan «encima» o «pasando el ratón» */
+:root[data-theme="day"] {
+  color-scheme: light;
+  --hi: 20, 28, 40;
+  --bg0: #ECEEF1;
+  --bg1: #FFFFFF;
+  --bg2: #F6F7F9;
+  --line: #D6DAE0;
+  --line2: #BAC1CB;
+  --txt: #15181D;
+  --dim: #464D57;
+  --mute: #646C77;
+  --attn: #C2410C;
+  --alert: #C62828;
+  --focus: #1F6FD6;
+  --ok: #1D7A44;
+  --warn: #9A5B00;
+  --accent: #1E66D0;
+  --claude: #B9532C;
+  --codex: #137A5A;
+  --cpu: #2B6CCB;
+  --memory: #A3367A;
+  --wf-key: #0E7C8A;
+  --wf-back: #4F5BD5;
+  --wf-sens: #8E3FB5;
+  --wf-canvas: #FAFBFC;
+}
+:where(:root[data-theme="day"]) .codex-status { color: var(--mute); } /* solo el gris de base: sus estados mandan */
+:root[data-theme="day"] .instr-note, :root[data-theme="day"] .ctx-general-toggle { color: #2F4A73; }
+:root[data-theme="day"] .ctx-general-text { color: #4A5A72; }
+:root[data-theme="day"] .bg-title, :root[data-theme="day"] .bg-time, :root[data-theme="day"] .bg-row-time { color: #3D47A8; }
+:root[data-theme="day"] .bg-count { color: #2B3285; }
+:root[data-theme="day"] .acct-plan { color: var(--txt); background: #E6E9EE; }
+:root[data-theme="day"] .acct-note[data-kind="ok"] { color: #1E6B3E; }
+:root[data-theme="day"] .log-table tr.external .c-dest, :root[data-theme="day"] .log-table tr[data-kind="mcp"] .log-kind { color: #8A5A00; }
+:root[data-theme="day"] .log-table tr[data-kind="busqueda"] .log-kind { color: #A3306F; }
+:root[data-theme="day"] .log-table tr[data-kind="comando"] .log-kind, :root[data-theme="day"] .idea-gain { color: #1D7A44; }
+:root[data-theme="day"] .sp-pop-gitgo { color: #0F5E45; }
+:root[data-theme="day"] .idea-kicker { color: #9B2F8F; }
+:root[data-theme="day"] .idea-kind-visual, :root[data-theme="day"] .idea-kind-funcional { color: #1E5FB8; }
+:root[data-theme="day"] .wz-done-plan, :root[data-theme="day"] .wz-text p { color: var(--dim); }
+:root[data-theme="day"] .wz-tip { color: #6E5420; }
+/* Los colores de aviso se oscurecen de día para leerse como texto; donde son relleno con letra
+   oscura (carpeta y hojas del contexto, botones de color), se quedan con los vivos de siempre o la
+   letra pasa a blanca. */
+:root[data-theme="day"] :is(.ctx, .ctx-btn) { --p: #F2B866; }
+:root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="Word"] { --c: #6AA5F8; }
+:root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="texto"] { --c: #7FD4A0; }
+:root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="carpeta"] { --c: #F2B866; }
+:root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="perdido"] { --c: #FF8A65; }
+:root[data-theme="day"] .ctx-btn [data-type="nota"] { --c: #FFFFFF; }
+:root[data-theme="day"] :is(.tc-preset.on, .idea-spark.opt-icon, .idea-go.opt-go, .idea-spark.git-icon, .idea-go.git-go, .ctx-btn .ctx-btn-lost, .wz-dot.done .wz-num, .wz-private, .wz-foot .btn-primary) { color: #fff; }
+:root[data-theme="day"] .tc-preset.on small { color: rgba(255, 255, 255, 0.85); }
+:root[data-theme="day"] .ctx-btn:not([data-state="on"])[aria-pressed="false"] .ctx-btn-front { background: var(--bg2); box-shadow: inset 0 0 0 1px var(--line2); }
+:root[data-theme="day"] .drop-choice { background: rgba(236, 238, 241, 0.85); }
+:root[data-theme="day"] dialog::backdrop { background: rgba(30, 36, 46, 0.35); }
+:root[data-theme="day"] :is(.wf-crumb, .wf-hint, .wf-status) { background: rgba(255, 255, 255, 0.92); }
+:root[data-theme="day"] .idea-shot { background: var(--bg2); }
+/* Mapa del Workflow de día: los textos claros de sus etiquetas, en oscuro. */
+:root[data-theme="day"] .wf-stage { background: radial-gradient(circle at 1px 1px, #D5DAE1 1px, transparent 1.5px) 0 0 / 22px 22px, var(--wf-canvas); }
+:root[data-theme="day"] .wf-ext > rect { fill: #F1F3F6; }
+:root[data-theme="day"] .wf-ar.k-fondo .wf-flow { stroke: #8E97F0; }
+:root[data-theme="day"] .wf-ar.k-datos .wf-flow { stroke: #6E9FE6; }
+:root[data-theme="day"] .wf-ar.k-bucle .wf-flow { stroke: #D9A04A; }
+:root[data-theme="day"] .wf-chip.k-datos text { fill: #1E66D0 !important; }
+:root[data-theme="day"] .wf-chip.k-regla text { fill: #C62828 !important; }
+:root[data-theme="day"] .wf-chip.k-credencial text { fill: #0E7C8A !important; }
+:root[data-theme="day"] .wf-chip.k-fondo text { fill: #4F5BD5 !important; }
+:root[data-theme="day"] .wf-start text { fill: #1D7A44 !important; }
+:root[data-theme="day"] .wf-sens text { fill: #8E3FB5 !important; }
+:root[data-theme="day"] .idea-title { color: var(--txt); }
