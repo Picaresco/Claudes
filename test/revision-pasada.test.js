@@ -1,12 +1,15 @@
-// La revisión de Codex junto a la pasada final de SuperPowers (src/main/review.js): las dos rondas,
-// la clave que ha escrito Claude y lo que pasa si se interrumpe.
+// La revisión de Codex junto a la pasada final de SuperPowers (src/main/review.js): solo con Claude
+// parado (lo que se comprueba antes de enviar es lo que ve Codex), las dos rondas, la clave que ha
+// escrito Claude y lo que pasa si se interrumpe.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON } = require('../src/main/review');
+const { FOLLOW_NOTE } = require('../src/main/review');
 const { waitFor } = require('./helpers');
 const { SAMPLE, makeReview, gitRepo } = require('./revision-helpers');
+
+const MAIN = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
 
 test('tras el recordatorio de pruebas, Codex revisa en el Stop siguiente', (t) => {
   const { review, tabs } = makeReview(t);
@@ -17,171 +20,111 @@ test('tras el recordatorio de pruebas, Codex revisa en el Stop siguiente', (t) =
   assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
 });
 
-test('con SuperPowers, Codex revisa a la vez que la pasada final y lo encontrado llega al terminarla', async (t) => {
+test('con SuperPowers, Codex no revisa mientras Claude hace la pasada: revisa al terminarla, con todo lo que cambió', async (t) => {
   const dir = gitRepo(t);
-  let finish;
-  const { review, tabs, calls, logs } = makeReview(t, { reviewChanges: () => new Promise((resolve) => { finish = resolve; }) });
-  tabs.ensure('t1').folder = dir;
-  review.turnStarted('t1', 'Cambia a');
-  review.toolUsed('t1', 'Edit');
-  assert.equal(review.startEarly('t1'), true); // primer Stop: se le pide la pasada y Codex empieza
-  assert.equal(review.startEarly('t1'), false); // una sola vez
-  await waitFor(() => calls.length === 1);
-  assert.ok(logs.some((l) => /a la vez que la pasada final/.test(l)));
-  // Claude acaba la pasada (segundo Stop) antes que Codex: se espera a lo que diga.
-  tabs.get('t1').superAsked = true;
-  assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
-  const pending = review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
-  finish({ ok: true, code: 0, text: SAMPLE, log: '', seconds: 30, aborted: false });
-  const answer = await pending;
-  assert.equal(answer.decision, 'block');
-  assert.ok(answer.reason.startsWith(EARLY_NOTE));
-  assert.match(answer.reason, /\[P1\] Await transcript reads/);
-  assert.equal(calls.length, 1); // no se revisa dos veces
-  assert.equal(await review.onStop('t1', { event: 'Stop', cwd: dir }), null);
-});
-
-test('la revisión lanzada con la pasada no empieza sin motivo y se para si cambia el turno o se interrumpe', async (t) => {
-  const dir = gitRepo(t);
-  const signals = [];
+  const checked = [];
   const { review, tabs, calls } = makeReview(t, {
-    reviewChanges: (opts) => new Promise((resolve) => {
-      signals.push(opts.signal);
-      opts.signal.addEventListener('abort', () => resolve({ ok: false, aborted: true, code: 1, seconds: 1, text: '', log: '' }));
-    }),
+    enabled: false, extraFor: () => true,
+    checkSecrets: async (cwd) => { checked.push(cwd); return { ok: true, files: [] }; },
   });
   tabs.ensure('t1').folder = dir;
-  review.turnStarted('t1', 'Explícame a');
-  assert.equal(review.startEarly('t1'), false); // sin editar nada, no
-  review.toolUsed('t1', 'Edit');
-  assert.equal(review.startEarly('t1'), true);
-  await waitFor(() => calls.length === 1);
-  review.turnStarted('t1', 'Otra cosa'); // el usuario sigue: la de antes se para
-  assert.equal(signals[0].aborted, true);
-  // Interrumpido mientras se espera lo que diga Codex: se para y Claude termina sin más.
-  review.toolUsed('t1', 'Edit');
-  review.startEarly('t1');
-  await waitFor(() => calls.length === 2);
+  review.turnStarted('t1', 'Cambia a');
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  // Primer Stop: ClaudHome le pide la pasada final. Mientras la hace, nada sale hacia Codex.
+  assert.equal(review.startEarly, undefined);
+  assert.doesNotMatch(MAIN, /startEarly|startFollow/);
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir); // la pasada cambia código
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(checked.length, 0);
+  assert.equal(calls.length, 0);
+  // Segundo Stop: Claude ha terminado la pasada y está parado; ahora se comprueba y revisa.
   tabs.get('t1').superAsked = true;
-  review.willReview('t1', { event: 'Stop', stopHookActive: true });
-  const stop = new AbortController();
-  const pending = review.onStop('t1', { event: 'Stop', cwd: dir }, stop.signal);
-  stop.abort();
-  assert.equal(await pending, null);
-  assert.equal(signals[1].aborted, true);
-  // Con la revisión apagada, tampoco.
-  const off = makeReview(t, { enabled: false });
-  off.tabs.ensure('t1').folder = dir;
-  off.review.turnStarted('t1', 'Cambia a');
-  off.review.toolUsed('t1', 'Edit');
-  assert.equal(off.review.startEarly('t1'), false);
+  assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
+  const answer = await review.onStop('t1', { event: 'Stop', cwd: dir }, new AbortController().signal);
+  assert.equal(checked.length, 1);
+  assert.equal(calls.length, 1);
+  assert.equal(answer.decision, 'block');
+  assert.match(answer.reason, /\[P1\] Await transcript reads/);
+  assert.ok(!answer.reason.startsWith(FOLLOW_NOTE)); // es la primera ronda
 });
 
-test('si la pasada cambia código, Codex hace una segunda ronda mientras Claude corrige lo de la primera', async (t) => {
+test('con SuperPowers, si Codex encuentra algo, revisa otra vez cuando Claude termina de corregir; dos rondas como mucho', async (t) => {
   const dir = gitRepo(t);
-  const big = { lines: 400, paths: ['a.js'] }; // un cambio grande: la primera ronda va en xhigh
   const replies = [SAMPLE, 'Findings:\n- [P2] Falta validar el valor nuevo — a.js:3\n  Detalle.\n'];
   const { review, tabs, calls } = makeReview(t, {
-    checkSecrets: async () => ({ ok: true, files: [], ...big }),
+    enabled: false, extraFor: () => true,
     reviewChanges: async () => ({ ok: true, code: 0, text: replies[calls.length - 1], log: '', seconds: 20, aborted: false }),
   });
   tabs.ensure('t1').folder = dir;
   review.turnStarted('t1', 'Añade los filtros');
-  review.toolUsed('t1', 'Edit');
-  assert.equal(review.startEarly('t1'), true); // primer Stop: la pasada y la primera ronda a la vez
-  review.toolUsed('t1', 'Edit', 'a.js'); // la pasada final cambia código
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   tabs.get('t1').superAsked = true;
   assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
   const first = await review.onStop('t1', { event: 'Stop', cwd: dir });
-  assert.ok(first.reason.startsWith(EARLY_NOTE));
-  assert.ok(first.reason.includes(FOLLOW_SOON)); // le avisa de que viene otra ronda
   assert.match(first.reason, /\[P1\] Await transcript reads/);
-  await waitFor(() => calls.length === 2); // la segunda ya está en marcha mientras Claude corrige
-  assert.equal(calls[0].effort, 'medium');
-  assert.equal(calls[1].effort, 'medium'); // las dos rondas, en medio
-  // Claude termina de corregir: lo de la segunda ronda.
+  assert.doesNotMatch(first.reason, /no volverá a revisar/); // se le dice que habrá otra ronda si cambia algo
+  assert.match(first.reason, /Codex lo revisará otra vez cuando termines/);
+  // Claude corrige: mientras trabaja, Codex no mira nada.
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(calls.length, 1);
+  // Termina de corregir (el Stop viene tras el aviso de ClaudHome): la segunda ronda.
   assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
   const second = await review.onStop('t1', { event: 'Stop', cwd: dir });
+  assert.equal(calls.length, 2);
   assert.ok(second.reason.startsWith(FOLLOW_NOTE));
   assert.match(second.reason, /Falta validar el valor nuevo/);
+  assert.match(second.reason, /Codex no volverá a revisar en este turno/);
+  assert.equal(calls[1].effort, 'medium');
   // Y ahí se acaba: no hay una tercera.
-  review.toolUsed('t1', 'Edit', 'a.js');
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
   assert.equal(calls.length, 2);
 });
 
-test('sin hallazgos en la primera ronda pero con cambios en la pasada, se revisa lo último antes de terminar; sin cambios, no', async (t) => {
+test('no hay segunda ronda si Claude no cambia nada tras la primera, ni sin SuperPowers', async (t) => {
   const dir = gitRepo(t);
-  const clean = 'The change looks correct.\n';
-  const replies = [clean, 'Findings:\n- [P1] Rompe la búsqueda vacía — a.js:1\n  Detalle.\n'];
-  const { review, tabs, calls } = makeReview(t, { reviewChanges: async () => ({ ok: true, code: 0, text: replies[calls.length - 1], log: '', seconds: 5, aborted: false }) });
-  tabs.ensure('t1').folder = dir;
-  review.turnStarted('t1', 'Cambia a');
-  review.toolUsed('t1', 'Edit');
-  review.startEarly('t1');
-  review.toolUsed('t1', 'Edit', 'a.js'); // la pasada cambia código
-  tabs.get('t1').superAsked = true;
-  review.willReview('t1', { event: 'Stop', stopHookActive: true });
-  const answer = await review.onStop('t1', { event: 'Stop', cwd: dir });
-  assert.equal(calls.length, 2);
-  assert.ok(answer.reason.startsWith(FOLLOW_NOTE));
-  assert.match(answer.reason, /Rompe la búsqueda vacía/);
-  // Sin cambios en la pasada: una sola ronda, como siempre.
-  const other = makeReview(t, { result: { ok: true, code: 0, text: SAMPLE, log: '', seconds: 5, aborted: false } });
-  other.tabs.ensure('t1').folder = dir;
-  other.review.turnStarted('t1', 'Cambia a');
-  other.review.toolUsed('t1', 'Edit');
-  other.review.startEarly('t1');
-  other.tabs.get('t1').superAsked = true;
-  other.review.willReview('t1', { event: 'Stop', stopHookActive: true });
-  const only = await other.review.onStop('t1', { event: 'Stop', cwd: dir });
-  assert.ok(!only.reason.includes(FOLLOW_SOON));
-  assert.equal(other.review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
-  assert.equal(other.calls.length, 1);
-});
-
-test('si la revisión de la pasada acaba antes que Claude, al pararse se repite cómo acabó (no se queda en «revisando»)', async (t) => {
-  const dir = gitRepo(t);
-  const cases = [
-    [{ result: { ok: true, code: 0, text: 'The change looks correct.\n', log: '', seconds: 5, aborted: false } }, 'clean'],
-    [{ checkSecrets: async () => ({ ok: true, files: ['test_x.py'] }) }, 'secret'],
-  ];
-  for (const [opts, state] of cases) {
-    const { review, tabs, sent } = makeReview(t, opts);
-    tabs.ensure('t1').folder = dir;
-    review.turnStarted('t1', 'Cambia a');
-    review.toolUsed('t1', 'Edit');
-    review.startEarly('t1');
-    await waitFor(() => sent.some(([, , r]) => r.state === state)); // acaba mientras Claude hace la pasada
-    const before = sent.length;
-    tabs.get('t1').superAsked = true;
-    assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true); // la pestaña pasa a «revisando»
-    assert.equal(await review.onStop('t1', { event: 'Stop', cwd: dir }), null);
-    assert.equal(sent.length, before + 1, state);
-    assert.equal(sent[sent.length - 1][2].state, state); // y se le vuelve a decir cómo acabó
-  }
-});
-
-test('tampoco se queda en «revisando» si la pasada toca otro repositorio o se apaga SuperPowers justo antes de empezar', async (t) => {
-  // La primera ronda acaba sin hallazgos y la pasada cambia código de otro repositorio: no hay segunda.
-  const dir = gitRepo(t);
-  const other = gitRepo(t);
-  const a = makeReview(t, { result: { ok: true, code: 0, text: 'The change looks correct.\n', log: '', seconds: 5, aborted: false } });
+  // Con SuperPowers, Codex encuentra algo y Claude decide no tocar nada (con su motivo).
+  const a = makeReview(t, { enabled: false, extraFor: () => true });
   a.tabs.ensure('t1').folder = dir;
   a.review.turnStarted('t1', 'Cambia a');
   a.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
-  a.review.startEarly('t1');
-  await waitFor(() => a.sent.some(([, , r]) => r.state === 'clean'));
-  a.review.toolUsed('t1', 'Edit', path.join(other, 'a.js'), dir);
   a.tabs.get('t1').superAsked = true;
-  assert.equal(a.review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
-  const before = a.sent.length;
-  assert.equal(await a.review.onStop('t1', { event: 'Stop', cwd: dir }), null);
-  // No se repite que está todo bien: lo último no lo ha visto Codex.
-  assert.deepEqual(a.sent.slice(before).map(([, , r]) => r.state), ['skipped']);
-  assert.match(a.sent.at(-1)[2].reason, /no ha revisado lo que Claude ha cambiado después/);
+  a.review.willReview('t1', { event: 'Stop', stopHookActive: true });
+  assert.equal((await a.review.onStop('t1', { event: 'Stop', cwd: dir })).decision, 'block');
+  assert.equal(a.review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
+  // Sin hallazgos en la primera: tampoco, aunque luego cambie algo.
+  const b = makeReview(t, { enabled: false, extraFor: () => true, result: { ok: true, code: 0, text: 'The change looks correct.\n', log: '', seconds: 5, aborted: false } });
+  b.tabs.ensure('t1').folder = dir;
+  b.review.turnStarted('t1', 'Cambia a');
+  b.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  b.tabs.get('t1').superAsked = true;
+  b.review.willReview('t1', { event: 'Stop', stopHookActive: true });
+  assert.equal(await b.review.onStop('t1', { event: 'Stop', cwd: dir }), null);
+  b.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  assert.equal(b.review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
+  // Con «Codex asesora» y sin SuperPowers: una ronda, como siempre.
+  const c = makeReview(t);
+  c.tabs.ensure('t1').folder = dir;
+  c.review.turnStarted('t1', 'Cambia a');
+  c.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  c.review.willReview('t1', { event: 'Stop' });
+  const only = await c.review.onStop('t1', { event: 'Stop', cwd: dir });
+  assert.equal(only.decision, 'block');
+  assert.match(only.reason, /Codex no volverá a revisar en este turno/);
+  c.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  assert.equal(c.review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
+  assert.equal(c.calls.length, 1);
+  // Un turno nuevo empieza sin rondas pendientes.
+  a.review.turnStarted('t1', 'Otra cosa');
+  a.tabs.get('t1').superAsked = false; // (superpowers.js lo pone a cero en cada turno)
+  a.review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  assert.equal(a.review.willReview('t1', { event: 'Stop', stopHookActive: true }), false); // tras otro aviso que no es de ClaudHome
+  assert.equal(a.review.willReview('t1', { event: 'Stop' }), true);
+});
 
-  // Se apaga SuperPowers (que es quien la pedía) mientras se comprueba la cuenta, justo antes de lanzar Codex.
+test('si se apaga SuperPowers justo antes de lanzar Codex, no se envía nada', async (t) => {
+  const dir = gitRepo(t);
   let powers = true;
   const b = makeReview(t, { enabled: false, extraFor: () => powers, checkLogin: async () => { powers = false; return true; } });
   b.tabs.ensure('t1').folder = dir;
@@ -203,7 +146,6 @@ test('con SuperPowers, si Codex no revisa por una clave que ha escrito Claude, s
   tabs.ensure('t1').folder = dir;
   review.turnStarted('t1', 'Añade pruebas');
   review.toolUsed('t1', 'Write', path.join(dir, 'test_x.py'));
-  review.startEarly('t1');
   tabs.get('t1').superAsked = true;
   review.willReview('t1', { event: 'Stop', stopHookActive: true });
   const ask = await review.onStop('t1', { event: 'Stop', cwd: dir });
@@ -252,7 +194,7 @@ test('la petición de quitar la clave solo se hace una vez, con SuperPowers y si
   assert.equal(await c.review.onStop('t1', { event: 'Stop', cwd: dir }), null);
 });
 
-test('al parar a Claude, la revisión que iba a la vez se para y lo que llegue tarde no cambia nada', async (t) => {
+test('al parar a Claude mientras Codex revisa, lo que llegue tarde no cambia nada', async (t) => {
   const dir = gitRepo(t);
   let answer;
   let signal;
@@ -262,23 +204,79 @@ test('al parar a Claude, la revisión que iba a la vez se para y lo que llegue t
   tabs.ensure('t1').folder = dir;
   review.turnStarted('t1', 'Cambia a');
   review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
-  assert.equal(review.startEarly('t1'), true);
+  assert.equal(review.willReview('t1', { event: 'Stop' }), true);
+  const pending = review.onStop('t1', { event: 'Stop', cwd: dir });
   await waitFor(() => Boolean(answer));
   review.interrupted('t1');
   review.interrupted('otra'); // una pestaña que no existe
-  assert.equal(signal.aborted, true);
+  assert.equal(signal.aborted, true); // Codex se para
   const before = sent.length;
   answer({ ok: true, code: 0, text: SAMPLE, log: '', seconds: 9, aborted: false }); // ya había acabado
-  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(await pending, null);
   assert.equal(sent.length, before);
   assert.equal(review.willReview('t1', { event: 'Stop' }), false);
   // El siguiente mensaje empieza como siempre.
   review.turnStarted('t1', 'Otra vez');
   review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   // Tanto con el hook Interrupt como con el apaño de interrupted.js, al parar se avisa a la revisión.
-  assert.match(main, /const userStopped = \(tabId[^)]*\) => \{[\s\S]{0,200}review\.interrupted\(tabId\);/);
-  assert.match(main, /stopped: \(tabId\) => userStopped\(tabId\)/);
-  assert.match(main, /event\.event === 'Interrupt'\) \{\s*if \(!event\.fromAgent\) userStopped\(/); // un agente parado no para el turno
+  assert.match(MAIN, /const userStopped = \(tabId[^)]*\) => \{[\s\S]{0,200}review\.interrupted\(tabId\);/);
+  assert.match(MAIN, /stopped: \(tabId\) => userStopped\(tabId\)/);
+  assert.match(MAIN, /event\.event === 'Interrupt'\) \{\s*if \(!event\.fromAgent\) userStopped\(/); // un agente parado no para el turno
+});
+
+test('una clave que Claude tiene que quitar no gasta ni reinicia las rondas: dos revisiones de Codex como mucho', async (t) => {
+  const dir = gitRepo(t);
+  let flagged = false;
+  const { review, tabs, calls, sent } = makeReview(t, {
+    enabled: false, extraFor: () => true,
+    checkSecrets: async () => (flagged ? { ok: true, files: ['test_x.py'] } : { ok: true, files: [], lines: 4, paths: ['a.js'] }),
+  });
+  tabs.ensure('t1').folder = dir;
+  review.turnStarted('t1', 'Cambia a');
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  tabs.get('t1').superAsked = true;
+  review.willReview('t1', { event: 'Stop', stopHookActive: true });
+  assert.equal((await review.onStop('t1', { event: 'Stop', cwd: dir })).decision, 'block'); // primera ronda
+  // Al corregir, Claude deja escrita una clave de mentira: no se envía y se le pide quitarla.
+  flagged = true;
+  review.toolUsed('t1', 'Write', path.join(dir, 'test_x.py'), dir);
+  assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
+  const ask = await review.onStop('t1', { event: 'Stop', cwd: dir });
+  assert.match(ask.reason, /lleva algo con pinta de clave/);
+  // A la interfaz y al panel no les llega como final («secret»): Claude sigue.
+  assert.deepEqual(sent.slice(-1).map(([, , r]) => r.state), ['secret-ask']);
+  assert.ok(!sent.some(([, , r]) => r.state === 'secret'));
+  // La quita: esa es la segunda ronda (no una primera nueva) y es la última.
+  flagged = false;
+  review.toolUsed('t1', 'Edit', path.join(dir, 'test_x.py'), dir);
+  assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), true);
+  const second = await review.onStop('t1', { event: 'Stop', cwd: dir });
+  assert.ok(second.reason.startsWith(FOLLOW_NOTE));
+  review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
+  assert.equal(review.willReview('t1', { event: 'Stop', stopHookActive: true }), false);
+  assert.equal(calls.length, 2);
+});
+
+test('la petición de quitar una clave no da la tarea por terminada en la interfaz, el panel ni las estadísticas', (t) => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'session-events.js'), 'utf8');
+  assert.match(ui, /if \(r\.state === 'secret-ask'\) \{ setStatus\(view, 'working'\); return; \}/);
+  assert.match(MAIN, /const REVIEW_FINAL = new Set\(\[(?![^\]]*secret-ask)[^\]]*\]\)/);
+  const { createNarrator } = require('../src/main/narrator');
+  const { tempDir } = require('./helpers');
+  const dir = tempDir(t);
+  const narrator = createNarrator({ tabs: new Map([['t1', { name: 'Prueba', folder: dir }]]), gather: 30, gap: 0, findClaude: () => 'claude.exe', workDir: () => dir, send: () => {}, run: async () => ({ code: 1, stdout: '' }) });
+  t.after(() => narrator.stop());
+  const ev = (event, extra = {}) => narrator.event('t1', { event, cwd: dir, ...extra, narr: { input: {}, ...(extra.narr || {}) } });
+  ev('UserPromptSubmit', { request: 'Cambia a' });
+  ev('PreToolUse', { toolName: 'Edit', toolUseId: 'e1', narr: { input: { file_path: 'a.js' } } });
+  ev('Stop', { reviewing: true, superPass: { tests: 'ok', captures: 'skip', captured: 0, lacking: [], visual: [], codex: true, seconds: 3 }, narr: { last: 'Hecho.' } });
+  narrator.review('t1', { state: 'secret-ask', files: ['test_x.py'] });
+  assert.equal(narrator.get('t1').tasks.at(-1).state, 'running');
+  const card = () => narrator.get('t1').entries.find((e) => e.kind === 'pass');
+  assert.equal(card().pass.codex, 'running'); // Codex aún no ha dicho nada
+  ev('Stop', { reviewing: true, narr: { last: 'Ya no queda escrita.' } });
+  narrator.review('t1', { state: 'clean', seconds: 5 });
+  assert.equal(narrator.get('t1').tasks.at(-1).state, 'done');
+  assert.equal(card().pass.codex, 'clean');
 });

@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.55.2 — 2026-12-14
+- SuperPowers: Codex revisa el código cuando Claude ha terminado la pasada final, no a la vez. Así Claude ya no puede cambiar lo que ClaudHome acaba de comprobar antes de enviarlo a OpenAI (que no lleve claves ni contraseñas) mientras Codex lo lee. Cada tarea tarda un poco más (lo que tarde Codex). Si Codex encuentra algo y Claude corrige el código, revisa otra vez al terminar, como antes: dos veces como mucho.
+- Si antes de revisar se le pide a Claude que no deje escrita una clave, la pestaña ya no se da por terminada mientras la quita, y eso no cuenta como una de las dos revisiones.
+- Con eso, la pestaña ya no se da por terminada (ni se reinicia para aplicar un cambio pendiente, como encender o apagar SuperPowers) mientras Claude sigue con la pasada, y la tarjeta de la pasada ya no se queda en «Codex revisa».
+- Si apagas «Actividad» justo al acabar una tarea, a Haiku ya no le llega su respuesta para contrastarla.
+- Un archivo que Claude escribe fuera del proyecto (una vista previa en su carpeta temporal) ya no pide la pasada final ni capturas. Y si una orden cambia más de 50 archivos, todos cuentan para la revisión y las pruebas, no solo los 50 primeros.
+
 ## 0.55.1 — 2026-12-13
 - Al pulsar «En segundo plano», cada acción dice qué hace en una frase sencilla (por ejemplo, «Pasa las pruebas del proyecto cada vez que cambia un archivo»), en vez de la orden técnica, que queda al pasar el ratón. ClaudHome le pide a Claude que, en las órdenes que puedan tardar, escriba esa frase en español y en 30 palabras como mucho. Vale para las pestañas que se abran o se vuelvan a abrir.
 

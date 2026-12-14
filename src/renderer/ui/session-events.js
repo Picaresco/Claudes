@@ -201,6 +201,8 @@ export function onReviewResult(tabId, r) {
   if (!view || !r || view.closing) return;
   const name = `«${view.tab.name}»`;
   if (r.state === 'running') { setStatus(view, 'reviewing'); return; }
+  // Se le pide a Claude que no deje escrita una clave antes de que revise Codex: sigue trabajando.
+  if (r.state === 'secret-ask') { setStatus(view, 'working'); return; }
   if (r.state === 'found') {
     // Claude sigue trabajando con lo que ha encontrado Codex.
     view.testsFailing = null; // se volverá a mirar cuando se pare

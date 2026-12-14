@@ -722,6 +722,7 @@ function createNarrator({
   function runClaims(tabId, st, entry, last, tries) {
     if (states.get(tabId) !== st || st.passEntry !== entry) return; // pestaña cerrada u otra tarea
     const stale = () => { entry.pass.claims = 'waiting'; entry.text = passText(entry.pass); changed(tabId); };
+    if (!isOn) { claimsOff(tabId, st); return; } // «Actividad» apagada mientras esperaba: a Haiku no le llega nada
     if (st.busy) { stale(); return; } // ha seguido trabajando: al terminar
     if (asking >= MAX_ASKS || st.asking) {
       if (tries < 30) st.claimsTimer = setTimeout(() => runClaims(tabId, st, entry, last, tries + 1), 700);
@@ -737,9 +738,11 @@ function createNarrator({
     };
     asking += 1;
     st.asking = true;
+    const mine = epoch;
     deepClaims({ last: String(last || ''), facts, exe: findClaude(), ask: (cmd, input) => exec(cmd, input, entry.account) }).then((result) => {
       asking -= 1;
       st.asking = false;
+      if (mine !== epoch) return; // «Actividad» se ha apagado mientras tanto: lo que diga ya no vale
       if (states.get(tabId) !== st) return; // la pestaña se ha cerrado
       schedule(tabId, st); // lo que Haiku tuviera pendiente de contar
       if (st.passEntry !== entry) return;
@@ -750,6 +753,18 @@ function createNarrator({
       log(`Actividad: contraste de lo que dice en «${(tabs.get(tabId) || {}).name || tabId}»: ${result.state}${result.items.length ? ` (${result.items.length})` : ''}`);
       changed(tabId);
     });
+  }
+
+  // «Actividad» apagada: el contraste pendiente de la pasada no se hace (ni se espera).
+  function claimsOff(tabId, st) {
+    clearTimeout(st.claimsTimer);
+    const entry = st.passEntry;
+    if (entry && ['running', 'waiting'].includes(entry.pass.claims)) {
+      entry.pass.claims = 'off';
+      entry.pass.claimItems = [];
+      entry.text = passText(entry.pass);
+      changed(tabId);
+    }
   }
 
   // Fin de la tarea: el «Ha terminado», con la respuesta final para que Haiku la resuma.
@@ -781,10 +796,17 @@ function createNarrator({
     if (result.state === 'blocked' && result.op !== 'review') return;
     // La tarjeta de la pasada final, con lo que ha dicho Codex.
     const pass = st.passEntry && st.passEntry.pass;
-    if (pass && pass.codex === 'running') {
+    if (pass && pass.codex === 'running' && result.state !== 'secret-ask') { // (eso no es lo que dice Codex)
       pass.codex = result.state === 'found' ? 'found' : result.state === 'clean' ? 'clean' : result.state === 'nothing' ? 'nothing' : 'none';
       if (result.state === 'found') pass.found = Number(result.count) || 0;
       st.passEntry.text = passText(pass);
+    }
+    if (result.state === 'secret-ask') { // Claude sigue: quita la clave y vuelve a terminar
+      st.reviewing = null;
+      addStep(tabId, st, { kind: 'codex', show: 'Antes de que revise Codex, le pide que no deje escrita una clave', info: 'ClaudHome no envía a Codex lo que lleva algo con pinta de clave: le pide a Claude que no la deje escrita tal cual y vuelva a terminar' });
+      setNow(st, 'think', 'Pensando…');
+      changed(tabId);
+      return;
     }
     if (result.state === 'found') {
       st.reviewing = null;
@@ -818,7 +840,7 @@ function createNarrator({
     if (!isOn) {
       epoch += 1;
       runner.stop();
-      for (const [tabId, st] of states) { settle(st); changed(tabId); }
+      for (const [tabId, st] of states) { settle(st); claimsOff(tabId, st); changed(tabId); }
     }
     log(`Actividad: ${isOn ? 'activada (Haiku cuenta lo que pasa)' : 'desactivada (sin Haiku)'}`);
     return isOn;

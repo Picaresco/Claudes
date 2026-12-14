@@ -160,15 +160,15 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   // código y lo que se ve: una orden también deja registros, cachés o datos, que no son un cambio
   // del proyecto. files: rutas dentro de la carpeta de la pestaña. diffs: en el mismo orden, las
   // líneas que añade y quita cada una ({ add, del }), si la foto las sabe. Devuelve los que cuentan
-  // ([{ file, diff }], 50 como mucho, contados después de quitar lo demás), para que quien avise a la
-  // revisión de Codex, al recordatorio de pruebas y al panel les pase esos mismos.
+  // ([{ file, diff }], todos los que cuentan, después de quitar lo demás), para que quien avise a la
+  // revisión de Codex, al recordatorio de pruebas y al panel les pase esos mismos (el panel enseña 50).
   function shellChanged(tabId, files, diffs = []) {
     const tab = tabs.get(tabId);
     if (!tab || !tab.folder || !Array.isArray(files)) return [];
     const sizes = Array.isArray(diffs) ? diffs : [];
     const mine = [];
     files.forEach((file, i) => {
-      if (mine.length < 50 && typeof file === 'string' && (LOGIC.test(file) || VISUAL.test(file))) mine.push({ file, diff: sizes[i] && typeof sizes[i] === 'object' ? sizes[i] : null });
+      if (typeof file === 'string' && (LOGIC.test(file) || VISUAL.test(file))) mine.push({ file, diff: sizes[i] && typeof sizes[i] === 'object' ? sizes[i] : null });
     });
     for (const { file, diff } of mine) touched(tabId, tab, file, tab.folder, linesOf(diff));
     if (mine.length) log(`SuperPowers: una orden ha cambiado ${mine.length === 1 ? mine[0].file : `${mine.length} archivos`} en ${tabId}`);
@@ -176,12 +176,13 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
   }
 
   function touched(tabId, tab, file, cwd, lines = 0) {
-    tab.spEdited = true;
-    // Tras pedirle la pasada, cuenta como corrección lo que cambia en el proyecto: no un guion de
-    // comprobación que deja en su carpeta temporal. (Sin saber qué archivo es, se cuenta.)
+    // Lo de fuera del proyecto (un guion o una vista previa que Claude deja en su carpeta temporal)
+    // no pide pasada ni capturas, ni cuenta como corrección. (Sin saber qué archivo es, se cuenta.)
     const where = typeof file === 'string' && file && tab.folder ? path.relative(tab.folder, path.resolve(cwd || tab.folder, file)) : null;
     const outside = where !== null && (!where || where === '..' || where.startsWith(`..${path.sep}`) || path.isAbsolute(where)); // («..config.js» es del proyecto)
-    if (tab.superAsked && !outside) {
+    if (outside) return;
+    tab.spEdited = true;
+    if (tab.superAsked) {
       tab.spAfter = (tab.spAfter || 0) + 1;
       // Qué ha tocado: pruebas, código (o no se sabe) o lo demás (documentos, datos). Para no llamar
       // «corregir» a añadir una prueba o retocar el README (power-stats.js).
@@ -190,16 +191,12 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
       else if (!name || LOGIC.test(name) || VISUAL.test(name)) tab.spAfterCode = (tab.spAfterCode || 0) + 1;
     }
     if (!on(tabId)) return;
-    // El tamaño del cambio: solo lo del proyecto (no los guiones que Claude deja en su carpeta temporal).
-    if (typeof file === 'string' && file) {
-      const full = path.resolve(cwd || tab.folder || '', file);
-      const rel = tab.folder ? path.relative(tab.folder, full) : '';
-      if (tab.folder && rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        if (!(tab.spFiles || []).includes(rel)) tab.spFiles = [...(tab.spFiles || []), rel].slice(0, 50);
-        tab.spEdits = (tab.spEdits || 0) + 1;
-        tab.spLines = (tab.spLines || 0) + lines;
-        if (LOGIC.test(file)) tab.spLogic = true;
-      }
+    // El tamaño del cambio: lo de un archivo del proyecto (lo de fuera ya no llega aquí).
+    if (where) {
+      if (!(tab.spFiles || []).includes(where)) tab.spFiles = [...(tab.spFiles || []), where].slice(0, 50);
+      tab.spEdits = (tab.spEdits || 0) + 1;
+      tab.spLines = (tab.spLines || 0) + lines;
+      if (LOGIC.test(file)) tab.spLogic = true;
     }
     if (typeof file === 'string' && VISUAL.test(file)) {
       const name = path.basename(file);

@@ -253,7 +253,7 @@ test('el tope de 50 archivos se cuenta después de quitar lo que no es código',
   const data = Array.from({ length: 60 }, (_, i) => `datos/fila-${i}.json`);
   assert.deepEqual(sp.shellChanged('t1', [...data, 'src/cargar.js']).map((x) => x.file), ['src/cargar.js']);
   const many = Array.from({ length: 70 }, (_, i) => `src/m${i}.js`);
-  assert.equal(sp.shellChanged('t1', many).length, 50);
+  assert.equal(sp.shellChanged('t1', many).length, 70); // todos: a la revisión y a las pruebas
 });
 
 test('los tipos de código son los mismos que en el resto de la app', () => {
@@ -300,7 +300,6 @@ test('lo que se ve cambiado tras una orden se revisa, pero no se da por escrito 
   own.tabs.ensure('t1').folder = dir;
   own.review.turnStarted('t1', 'Configura el acceso');
   own.review.toolUsed('t1', 'Write', path.join(dir, 'config.js'));
-  own.review.startEarly('t1');
   own.tabs.get('t1').superAsked = true;
   own.review.willReview('t1', { event: 'Stop', stopHookActive: true });
   assert.equal((await own.review.onStop('t1', { event: 'Stop', cwd: dir })).decision, 'block');
@@ -312,7 +311,6 @@ test('lo que se ve cambiado tras una orden se revisa, pero no se da por escrito 
   seen.review.turnStarted('t1', 'Pasa el formateador');
   seen.review.toolUsed('t1', 'Edit', 'config.js', dir, { inferred: true });
   assert.equal(seen.tabs.get('t1').edited, true); // cuenta como un cambio que revisar
-  assert.equal(seen.review.startEarly('t1'), true);
   seen.tabs.get('t1').superAsked = true;
   seen.review.willReview('t1', { event: 'Stop', stopHookActive: true });
   const answer = await seen.review.onStop('t1', { event: 'Stop', cwd: dir });

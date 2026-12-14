@@ -155,6 +155,11 @@ function verdict(parsed, text) {
   return { state: clear ? 'clean' : 'unclear', count: 0, priorities: [] };
 }
 
+// Cómo acaba lo que se le dice a Claude: sin más rondas, o (con SuperPowers, en la primera) con otra
+// si corrige algo.
+const LAST_ROUND = 'Codex no volverá a revisar en este turno.';
+const NEXT_ROUND = 'Si corriges código, Codex lo revisará otra vez cuando termines (una sola vez más).';
+
 // Lo que se le dice a Claude cuando Codex encuentra algo.
 function reasonFor(parsed, text, effort = EFFORT, model = MODEL) {
   const findings = parsed.findings.length
@@ -170,7 +175,7 @@ function reasonFor(parsed, text, effort = EFFORT, model = MODEL) {
     'Evalúa cada uno con criterio propio: corrige los que sean fallos reales, empezando por los más graves; si alguno no aplica o no compensa, no lo cambies.',
     'Codex revisa todos los cambios sin confirmar del proyecto, no solo los tuyos: si un hallazgo trata de algo que no has cambiado tú en esta sesión, no lo toques y coméntaselo al usuario.',
     'Si corriges algo y el proyecto tiene pruebas, vuelve a pasarlas antes de terminar.',
-    'Al terminar, cuéntale al usuario en pocas frases qué has corregido y qué has descartado y por qué. Codex no volverá a revisar en este turno.',
+    `Al terminar, cuéntale al usuario en pocas frases qué has corregido y qué has descartado y por qué. ${LAST_ROUND}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -186,10 +191,10 @@ function reasonFor(parsed, text, effort = EFFORT, model = MODEL) {
 // sandboxMissing(): a Codex le falta configurar su zona protegida de Windows;
 // extraFor(tabId): esa pestaña tiene SuperPowers, que incluye la revisión final de Codex aunque
 // «Codex asesora» esté apagado (solo la revisión del final: ni el plan ni la segunda opinión).
-// Lo que se le dice a Claude cuando la revisión se hizo a la vez que su pasada final.
-const EARLY_NOTE = 'Codex ha revisado tus cambios tal como estaban al pedirte la pasada final, mientras la hacías: si algo de lo que dice ya lo has corregido en la pasada, sáltatelo.';
-const FOLLOW_SOON = 'Como en la pasada cambiaste código, Codex ya está revisando el cambio otra vez, con eso incluido, mientras corriges esto: lo que encuentre te llegará al terminar.';
-const FOLLOW_NOTE = 'Segunda ronda: Codex ha vuelto a revisar el cambio con lo que hiciste en la pasada final. Lo que ya hayas corregido o decidido no cambiar (con motivo), sáltatelo.';
+// Con SuperPowers, si la primera revisión encuentra algo y Claude lo corrige, Codex revisa otra vez
+// al terminar (dos rondas como mucho). Siempre con Claude parado: lo que se comprueba antes de
+// enviarlo (que no lleve claves) es lo que ve Codex, sin que Claude lo cambie mientras tanto.
+const FOLLOW_NOTE = 'Segunda ronda: Codex ha vuelto a revisar el cambio con lo que corregiste tras la primera. Lo que ya hayas corregido o decidido no cambiar (con motivo), sáltatelo.';
 // Con SuperPowers, si Codex no puede revisar porque lo que ha escrito Claude lleva algo con pinta
 // de clave (una secret_key de mentira en una prueba, por ejemplo), se le pide que no la deje así.
 const secretNote = (files) => `ClaudHome · Codex no ha podido revisar tus cambios: ${files.join(', ')} ${files.length > 1 ? 'llevan' : 'lleva'} algo con pinta de clave escrita en el código, y ClaudHome no envía claves fuera de este equipo. Si es un valor de pruebas (por ejemplo, una secret_key de mentira), haz que no quede escrito tal cual (genéralo, p. ej. con secrets.token_hex(), o léelo de una variable de entorno) y vuelve a terminar: entonces revisará Codex. Si es una clave de verdad, sácala del código (a una variable de entorno o al .env, que no se sube) y díselo al usuario.`;
@@ -205,7 +210,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     const onAbort = () => controller.abort();
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
     running.add(controller);
-    return { signal: controller.signal, done: () => { running.delete(controller); if (signal) signal.removeEventListener('abort', onAbort); } };
+    return { signal: controller.signal, abort: () => controller.abort(), done: () => { running.delete(controller); if (signal) signal.removeEventListener('abort', onAbort); } };
   }
 
   // Empieza un turno: todavía no ha editado nada ni se ha revisado. Se revisará solo si el
@@ -221,29 +226,30 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     tab.reviewPending = false;
     tab.reviewArmed = reviews(tabId);
     tab.reviewSkip = typeof prompt === 'string' && prompt.startsWith(WRAPUP_START.slice(0, 30));
-    dropReviews(tab);
+    tab.reviewAgain = false; // la segunda ronda de SuperPowers (onStop)
+    tab.reviewRounds = 0; // las veces que ha revisado Codex en este turno
+    stopReview(tab);
     tab.reviewEdits = 0;
     tab.reviewFiles = new Set(); // lo que ha cambiado Claude en este turno
     tab.secretAsked = false;
   }
 
-  // Las revisiones en segundo plano de un turno ya pasado no siguen.
-  function dropReviews(tab) {
-    for (const key of ['reviewEarly', 'reviewFollow']) {
-      if (tab[key]) tab[key].abort();
-      tab[key] = null;
-    }
+  // La revisión de un turno ya pasado no sigue.
+  function stopReview(tab) {
+    if (tab.reviewStop) tab.reviewStop();
+    tab.reviewStop = null;
   }
 
-  // El usuario ha parado a Claude: lo que Codex revisara a la vez se para, y si llega tarde no
-  // cambia el estado de la pestaña (a Claude ya no le llegaría).
+  // El usuario ha parado a Claude: la revisión en marcha se para, y si llega tarde no cambia el
+  // estado de la pestaña (a Claude ya no le llegaría).
   function interrupted(tabId) {
     const tab = tabs.get(tabId);
     if (!tab) return;
     tab.turn = (tab.turn || 0) + 1;
     tab.reviewArmed = false; // hasta el siguiente mensaje
     tab.reviewPending = false;
-    dropReviews(tab);
+    tab.reviewAgain = false;
+    stopReview(tab);
   }
 
   // Claude ha usado una herramienta: ¿ha editado código, y de qué repositorio? Si no se
@@ -256,7 +262,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   function toolUsed(tabId, toolName, file = null, cwd = null, { inferred = false } = {}) {
     if (!EDIT_TOOLS.has(toolName)) return;
     const tab = tabs.ensure(tabId);
-    if (!reviews(tabId) || !tab.reviewArmed || tab.reviewed || tab.reviewSkip) return; // este turno no se revisa
+    if (!reviews(tabId) || !tab.reviewArmed || (tab.reviewed && !tab.reviewAgain) || tab.reviewSkip) return; // este turno no se revisa (más)
     const known = typeof file === 'string' && file;
     if (known && !isCode(file)) return; // documentos, datos, notas…: no piden revisión
     const base = cwd || tab.folder;
@@ -282,84 +288,31 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   function willReview(tabId, event) {
     const tab = tabs.get(tabId);
     // Tras otro aviso del Stop (stopHookActive), solo si ese aviso era de ClaudHome: el de las
-    // pruebas, la pasada final de SuperPowers o el contraste de lo que dice (claims.js).
-    const follow = Boolean(tab && tab.reviewFollow && tab.reviewFollow.turn === tab.turn && reviews(tabId));
-    const go = follow || Boolean(reviews(tabId) && tab && tab.reviewArmed && tab.edited
-      && !tab.reviewSkip && !tab.reviewed && (!(event && event.stopHookActive) || tab.testsAsked || tab.superAsked || tab.claimAsked) && usable());
+    // pruebas, la pasada final de SuperPowers, el contraste de lo que dice (claims.js) o la primera
+    // ronda de Codex (la segunda, si Claude ha corregido algo después).
+    const again = Boolean(tab && tab.reviewAgain && extraFor(tabId));
+    const go = Boolean(reviews(tabId) && tab && tab.reviewArmed && tab.edited
+      && !tab.reviewSkip && (!tab.reviewed || again) && (!(event && event.stopHookActive) || again || tab.testsAsked || tab.superAsked || tab.claimAsked) && usable());
     if (tab) tab.reviewPending = go;
     return go;
-  }
-
-  // Con SuperPowers, la revisión empieza a la vez que la pasada final, no después: se lanza al
-  // pedirle la pasada (primer Stop) y lo que encuentre se le da a Claude cuando la termine
-  // (siguiente Stop). Así Claude no espera a Codex con las manos quietas. Devuelve si se lanza.
-  function startEarly(tabId) {
-    const tab = tabs.get(tabId);
-    if (!tab || tab.reviewEarly || !reviews(tabId) || !tab.reviewArmed || !tab.edited || tab.reviewSkip || tab.reviewed || !usable()) return false;
-    const cwd = tab.reviewRepo;
-    if (!cwd) return false; // sin git o de varios repositorios: lo dirá onStop, como siempre
-    tab.reviewEarly = launch(tabId, tab, cwd);
-    log('revisión de Codex: empieza a la vez que la pasada final');
-    return true;
-  }
-
-  // Una revisión en segundo plano: { turn, edits (las contadas al lanzarla), state (el último
-  // que ha dado), promise, abort }.
-  function launch(tabId, tab, cwd) {
-    const job = { turn: tab.turn, edits: tab.reviewEdits || 0, state: null };
-    const post = (result) => { job.state = result.state; job.last = result; if (tab.turn === job.turn) send('review:result', tabId, result); };
-    const own = new AbortController();
-    const link = linked(own.signal);
-    job.abort = () => own.abort();
-    job.promise = reviewRun(tabId, tab, job.turn, post, cwd, link.signal)
-      .catch((err) => { log(`revisión de Codex: ha fallado (${(err && err.message) || err})`); post({ state: 'error', seconds: 0 }); return null; })
-      .finally(() => link.done());
-    return job;
-  }
-
-  // Si la revisión acabó antes de que Claude terminara (sin hallazgos, con claves, con un fallo…),
-  // la interfaz ya lo supo; al pararse Claude la pestaña vuelve a «revisando», así que se le
-  // repite cómo acabó para que no se quede ahí.
-  function repost(tabId, tab, job) {
-    if (job.last && job.last.state !== 'running' && tab.turn === job.turn) send('review:result', tabId, job.last);
   }
 
   // Codex no ha revisado porque lo que se le enviaría lleva algo con pinta de clave: si todo eso lo
   // ha escrito Claude en este turno, con SuperPowers se le pide que no lo deje escrito tal cual y
   // que vuelva a terminar; entonces revisa Codex. Una vez por turno. Devuelve la respuesta o null.
-  function secretAsk(tabId, tab, last) {
-    if (!last || last.state !== 'secret' || last.unchecked || tab.secretAsked || !extraFor(tabId)) return null;
+  function asksSecret(tabId, tab, last) {
+    if (!last || last.state !== 'secret' || last.unchecked || tab.secretAsked || !extraFor(tabId)) return false;
     const files = last.files || [];
     const mine = [...(tab.reviewFiles || [])];
-    const own = files.length > 0 && files.every((f) => mine.some((m) => m.endsWith(path.normalize(f).toLowerCase())));
-    if (!own) return null;
+    return files.length > 0 && files.every((f) => mine.some((m) => m.endsWith(path.normalize(f).toLowerCase())));
+  }
+  function secretAsk(tabId, tab, last) {
+    if (!asksSecret(tabId, tab, last)) return null;
+    const files = last.files || [];
     tab.secretAsked = true;
     tab.reviewed = false; // en cuanto lo cambie, la revisión se hace
     log(`revisión de Codex: se le pide a Claude que no deje escrita la clave de ${files.join(', ')}`);
     return { decision: 'block', reason: secretNote(files) };
-  }
-
-  // Segunda ronda: el cambio otra vez, con lo que Claude hizo en la pasada final.
-  function startFollow(tabId, tab) {
-    if (!reviews(tabId) || !usable() || !tab.reviewRepo) return null;
-    log('revisión de Codex: segunda ronda, con lo que cambió en la pasada final');
-    tab.reviewFollow = launch(tabId, tab, tab.reviewRepo);
-    return tab.reviewFollow;
-  }
-
-  // Lo que encontró la revisión lanzada con la pasada; si se interrumpe el turno, se para.
-  function awaitEarly(early, signal) {
-    return new Promise((resolve) => {
-      const onAbort = () => { early.abort(); resolve(null); };
-      if (signal) {
-        if (signal.aborted) { onAbort(); return; }
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
-      early.promise.then((result) => {
-        if (signal) signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      });
-    });
   }
 
   // Guarda la salida completa de una revisión (solo con la depuración activada).
@@ -378,53 +331,22 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     const tab = tabs.get(tabId);
     if (!tab || !tab.reviewPending) return null;
     tab.reviewPending = false;
-    // La segunda ronda, lanzada al darle la primera: lo que encuentre, al terminar de corregir.
-    const follow = tab.reviewFollow;
-    if (follow && follow.turn === tab.turn) {
-      tab.reviewFollow = null;
-      const result = await awaitEarly(follow, signal);
-      if (result && result.reason) return { ...result, reason: `${FOLLOW_NOTE}\n\n${result.reason}` };
-      repost(tabId, tab, follow);
-      return result;
-    }
-    tab.reviewed = true; // la primera ronda, una vez por turno
+    // ¿Ya ha revisado Codex en este turno? (Una comprobación que no deja enviar nada, como la clave
+    // que se le pide quitar, no cuenta como ronda.)
+    const second = (tab.reviewRounds || 0) >= 1;
+    tab.reviewAgain = false;
+    tab.reviewed = true; // una vez por turno (con SuperPowers, dos si la primera encontró algo)
     tab.edited = false;
-    // Ya empezó con la pasada final: se espera (si no ha acabado) y se le da lo que encontró.
-    const early = tab.reviewEarly;
-    if (early && early.turn === tab.turn) {
-      tab.reviewEarly = null;
-      const changed = (tab.reviewEdits || 0) > early.edits; // ¿la pasada cambió código?
-      const result = await awaitEarly(early, signal);
-      if (signal && signal.aborted) return null;
-      if (result && result.reason) {
-        // Mientras corrige esto, Codex mira el cambio otra vez con lo de la pasada.
-        const again = changed && startFollow(tabId, tab);
-        return { ...result, reason: `${EARLY_NOTE}${again ? ` ${FOLLOW_SOON}` : ''}\n\n${result.reason}` };
-      }
-      // Sin hallazgos, pero la pasada cambió código: lo último se revisa ahora (como antes).
-      if (changed && early.state === 'clean') {
-        const again = startFollow(tabId, tab);
-        if (!again) { // p. ej., la pasada ha tocado otro repositorio: lo último no lo ha visto Codex
-          if (tab.turn === early.turn) {
-            send('review:result', tabId, reviews(tabId)
-              ? { state: 'skipped', reason: 'Codex revisó los cambios y no encontró problemas, pero no ha revisado lo que Claude ha cambiado después, en la pasada final.' }
-              : { state: 'nothing' });
-          }
-          return null;
-        }
-        tab.reviewFollow = null;
-        const second = await awaitEarly(again, signal);
-        return second && second.reason ? { ...second, reason: `${FOLLOW_NOTE}\n\n${second.reason}` } : second;
-      }
-      const ask = secretAsk(tabId, tab, early.last);
-      if (ask) return ask;
-      repost(tabId, tab, early);
-      return result;
-    }
     // Lo que llegue cuando el usuario ya ha empezado otro turno no cambia su estado.
     const turn = tab.turn;
     let last = null;
-    const post = (result) => { last = result; if (tab.turn === turn) send('review:result', tabId, result); };
+    const post = (result) => {
+      last = result;
+      if (tab.turn !== turn) return;
+      // Si se le va a pedir a Claude que quite la clave, no es el final: Claude sigue (secretAsk).
+      if (result.state === 'secret' && asksSecret(tabId, tab, result)) send('review:result', tabId, { state: 'secret-ask', files: (result.files || []).slice(0, 5) });
+      else send('review:result', tabId, result);
+    };
     // Se revisa el repositorio de lo que ha editado Claude, no la carpeta en la que acabe.
     const cwd = tab.reviewRepo;
     if (cwd === null) {
@@ -439,10 +361,22 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     }
     // Lo que se va a enviar no puede llevar claves (y tiene que poder comprobarse).
     const link = linked(signal);
+    const stop = link.abort;
+    tab.reviewStop = stop; // si se interrumpe el turno, se para
     let answer;
     try {
       answer = await reviewRun(tabId, tab, turn, post, cwd, link.signal);
-    } finally { link.done(); }
+    } finally {
+      link.done();
+      if (tab.reviewStop === stop) tab.reviewStop = null;
+    }
+    if (answer && answer.decision === 'block' && tab.turn === turn) {
+      if (second) return { ...answer, reason: `${FOLLOW_NOTE}\n\n${answer.reason}` };
+      // Con SuperPowers, lo que corrija se revisa otra vez al terminar (si cambia algo).
+      if (!extraFor(tabId)) return answer;
+      tab.reviewAgain = true;
+      return { ...answer, reason: answer.reason.replace(LAST_ROUND, NEXT_ROUND) };
+    }
     return answer || secretAsk(tabId, tab, last);
   }
 
@@ -505,6 +439,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (record) {
       record.record({ tabId, kind: 'revision', target: `Cambios sin confirmar de ${cwd}`, detail: `${model} · ${effort}`, dest: 'OpenAI (Codex)', external: true });
     }
+    tab.reviewRounds = (tab.reviewRounds || 0) + 1; // una ronda de verdad: sale hacia Codex
     onBusy(1, tabId, 'revisión del código', 'review');
     let result;
     try {
@@ -723,7 +658,6 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     interrupted,
     toolUsed,
     willReview,
-    startEarly,
     onStop,
     onPlan,
     secondOpinion,
@@ -738,4 +672,4 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   };
 }
 
-module.exports = { createReview, EARLY_NOTE, FOLLOW_NOTE, FOLLOW_SOON, isGitRepo, repoRoot, reasonFor, verdict, EFFORT, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };
+module.exports = { createReview, FOLLOW_NOTE, isGitRepo, repoRoot, reasonFor, verdict, EFFORT, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };

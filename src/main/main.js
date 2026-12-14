@@ -669,8 +669,8 @@ if (!app.requestSingleInstanceLock()) {
       // Al cerrarla con «Guardar estado y cerrar», no se le pide nada más: solo el resumen.
       if (event.event === 'Stop' && !isClosing(tabId)) {
         event.superAsk = superpowers.willAsk(tabId);
-        // Codex revisa mientras Claude hace la pasada final (lo que encuentre, al terminarla).
-        if (event.superAsk) review.startEarly(tabId);
+        // Codex revisa después de la pasada final, con Claude parado: lo que se comprueba antes de
+        // enviarlo es lo que ve (review.js).
         // Tras la pasada final (que ya pide las pruebas), no se le vuelve a pedir pasarlas… salvo que
         // después haya cambiado código o pruebas: eso último no lo ha comprobado nadie, y se le recuerda
         // una vez. Que fallen se le dice siempre, como sin SuperPowers.
