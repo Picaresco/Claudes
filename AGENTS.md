@@ -16,9 +16,10 @@ cada decisión). Esta guía es lo mínimo para orientarse y no romper nada.
 | Puente | `src/preload/preload.js` | `contextBridge` expone `window.api` |
 | Interfaz | `src/renderer/` | Módulos nativos (`<script type="module">`), sin empaquetador. Estado compartido en `ui/state.js` |
 
-- **La primera línea de cada archivo dice para qué sirve.** Para ver el mapa al día:
-  `head -n 3 src/main/*.js src/renderer/ui/*.js`. La lista del README («Dónde está cada cosa»)
-  puede ir atrasada; manda la cabecera.
+- **La primera línea de cada archivo dice para qué sirve** (`head -n 3 src/main/*.js
+  src/renderer/ui/*.js`). El README tiene la lista de las piezas de `src/main` («Dónde está cada
+  cosa»): `npm test` falla si falta una o nombra una que ya no existe, así que al crear, borrar o
+  renombrar un archivo de `src/main`, cámbiala también.
 - `src/plugins/`: plugins de Claude Code que la app da a sus sesiones. `src/workflow/SKILL.md`:
   la guía del Workflow (todo cambio del Workflow va ahí).
 - En la interfaz, una variable importada no se puede reasignar desde otro módulo: las que cambian
@@ -47,7 +48,7 @@ npm start                         # la app desde el código
   comportamiento (dobles de prueba) que del texto.
 - `scripts/check.mjs` comprueba que cada `#id` de la interfaz existe en `index.html`, que cada
   `api.x()` existe en el puente, que cada canal tiene quien lo atienda y que la versión tiene su
-  sección en `CHANGELOG.md`. Avisa (sin fallar) de los archivos que llegan a 1 000 líneas: revisa
+  sección en `CHANGELOG.md`, y que la lista de piezas del README está al día. Avisa (sin fallar) de los archivos que llegan a 1 000 líneas: revisa
   si conviene partirlo y anótalo con `npm run revisado -- <archivo> "motivo"`.
 - Una protección nueva (seguridad, claves, rutas) no está probada hasta que rompes el código a
   propósito y ves fallar una prueba. Para deshacer, restaura desde una copia: nunca

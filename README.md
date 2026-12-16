@@ -385,13 +385,27 @@ Los atajos de la app funcionan también mientras escribes en la terminal. Muchos
 
 ```
 src/main/          proceso principal, una pieza por archivo
-  main.js            arranque, lanzamiento de las sesiones y avisos de los hooks
+  main.js            crea y une las piezas, y qué se hace con cada aviso de los hooks
+  launch.js          arranque de la sesión de una pestaña: conversación, cuenta, ajustes, plugins y herramientas
+  stop-flow.js       qué se decide cuando Claude va a terminar (hook Stop), y en qué orden
   ipc.js             canales con la interfaz (los que usa preload.js)
   codex-state.js     lo que se sabe de Codex: si está, su uso, lo que hace ahora y las imágenes
+  codex-api.js       Codex por su servidor (codex app-server), con la sesión de ChatGPT
+  codex-gate.js      el paso a Codex: cuántos procesos suyos hay, para poder actualizarlo
+  codex-update.js    Codex al día: lo actualiza al abrir y cada 6 horas
+  codex-media.js     «entender_medio»: Codex escucha y ve audio y vídeo por Claude
+  codex-refusal.js   si Codex ha hecho lo que se le pedía o se ha negado (seguridad)
+  guard.js           el escudo: revisión de seguridad delegada en DeepSeek y GLM por OpenRouter
+  guard-key.js       el token de OpenRouter del escudo, cifrado con safeStorage
+  guard-ipc.js       lo que la rueda puede hacer con el escudo: encenderlo, apagarlo y su token
   boot.js            arrancar o, si algo falla, decirlo y cerrar
   window.js          la ventana: tamaño recordado, aviso al cerrar, recarga si se cae, capturas de prueba
   ptys.js            procesos de terminal, uno por pestaña (la sesión de Claude y la terminal extra)
   handoff.js         conversaciones que Claude Code tiene en su servicio de segundo plano: apagarlo y traerlas
+  auto-background.js Ctrl+B por ti: tu mensaje no espera a que acabe una orden larga
+  cron-events.js     tareas programadas y temporizadores de una sesión, según Claude Code
+  profiles.js        perfiles de Claude Code: una cuenta por perfil (CLAUDE_CONFIG_DIR)
+  theme.js           modo día y modo noche: el tema de Claude Code de cada sesión
   shells.js          consolas disponibles y entorno de esos procesos
   interrupted.js     si el usuario ha parado a Claude (Claude Code anterior a la 2.1.335)
   claude-version.js  la versión de Claude Code (qué hooks conoce)
@@ -420,10 +434,13 @@ src/main/          proceso principal, una pieza por archivo
   context-kinds.js   qué es cada elemento, por su nombre
   office-text.js     el texto de los Word, Excel y PowerPoint
   pdf-text.ps1       las páginas de un PDF y su texto, con Windows
+  pdf-page.ps1       dibuja la primera página de un PDF, con Windows
   web-page.js        el título y el texto de una página web
   within.js          un límite de tiempo para lo que puede no acabar nunca (carpetas de red)
+  probe.js           mira si hay unos archivos sin acaparar los hilos de la app (carpetas de red)
   growth.js          aviso a Claude cuando un archivo de código crece mucho
   secrets.js         aviso a Claude cuando escribe una clave o contraseña en un archivo
+  secret-names.js    si un nombre (de variable, de campo) lleva un secreto
   testcheck.js       pide a Claude que pase las pruebas si cambió código sin pasarlas, y avisa si fallan
   claims.js          lo que dice Claude al terminar, contrastado con lo visto (y, con SuperPowers, con Haiku)
   loops.js           la misma orden fallando tres veces seguidas: que pare y piense
@@ -442,6 +459,9 @@ src/main/          proceso principal, una pieza por archivo
   narrator-steps.js  las palabras fijas de cada paso (herramientas, comandos, archivos)
   narrator-facts.js  lo hecho en cada tarea y paso (cambios, pruebas) y los agentes plegados
   plan.js            el plan de la tarea al pie del panel «Actividad»
+  plan-detail.js     lo que pasa en cada punto del plan (ficha «Ver detalle»)
+  plan-files.js      qué cambia en la carpeta mientras hay un plan, y de qué punto es
+  project-look.js    una foto de la carpeta del proyecto, para saber qué cambia
   project-card.js    tarjeta del proyecto: autocompactar y dirección en GitHub
   haiku.js           preguntas rápidas a Haiku a través de Claude Code
   limits.js          límites del plan y recuento de tokens
@@ -452,6 +472,9 @@ src/main/          proceso principal, una pieza por archivo
   claude-config.js   lo que se lee de Claude Code (configuración, línea de estado)
   clipboard.js       qué hay que pegar
   applog.js          registro de depuración
+  text.js            ayudas de texto sin dependencias
+  workflow.js        botón «Workflow»: el mapa de cómo funciona el proyecto
+  workflow-digest.js «Workflow»: lo que se envía al modelo para dibujar el mapa
   updater.js, install-update.js   actualización
   codex.js, mcp.js, preview.js, store.js
 src/preload/       puente entre la interfaz y el proceso principal
@@ -480,7 +503,7 @@ npm run icon       # regenerar build/icon.ico
 npm run package    # generar dist/Claudes-win32-x64
 ```
 
-`npm test` no arranca la app. Hace tres cosas, y si una falla no sigue. Primero pasa `scripts/check.mjs`, que revisa la sintaxis de todos los archivos y la coherencia entre las tres partes de la app: que cada `#id` que usa la interfaz exista en `index.html`, que cada `api.x()` exista en `preload.js`, que cada canal tenga quien lo atienda en el proceso principal y que la versión tenga su sección en `CHANGELOG.md`. También comprueba que lo que cada módulo de la interfaz importa exista y esté exportado en el otro (si no, la ventana se queda en blanco). Además avisa, sin fallar, de los archivos que crecen: cuando uno llega a 1 000 líneas y cada vez que aumenta un 20 % más (1 200, 1 440, 1 728…) toca revisar si conviene partirlo. Tras revisarlo, se parta o no, se anota con `npm run revisado -- <archivo> "motivo"` y el aviso calla hasta el siguiente escalón (lo anotado queda en `scripts/revisiones-tamano.json`). Después pasa ESLint (`eslint.config.mjs`), que entiende el código de verdad: avisa de nombres usados sin definir o sin importar, de variables e imports que ya no se usan y de otros descuidos, con un entorno distinto para el proceso principal (Node) y para la interfaz (navegador y módulos). Por último ejecuta las pruebas de `test/`, que cubren los módulos del proceso principal (hooks, contexto, límites y tokens, «Log», conversaciones, MCP, guardado, pestañas, estilo de las respuestas, procesos de terminal) y la actualización completa contra un servidor local, incluido el instalador. GitHub las ejecuta en cada subida.
+`npm test` no arranca la app. Hace tres cosas, y si una falla no sigue. Primero pasa `scripts/check.mjs`, que revisa la sintaxis de todos los archivos y la coherencia entre las tres partes de la app: que cada `#id` que usa la interfaz exista en `index.html`, que cada `api.x()` exista en `preload.js`, que cada canal tenga quien lo atienda en el proceso principal y que la versión tenga su sección en `CHANGELOG.md`. Comprueba también que la lista «Dónde está cada cosa» de este README nombre todos los archivos de `src/main` y ninguno que ya no exista (`scripts/readme-map.mjs`), y que lo que cada módulo de la interfaz importa exista y esté exportado en el otro (si no, la ventana se queda en blanco). Además avisa, sin fallar, de los archivos que crecen: cuando uno llega a 1 000 líneas y cada vez que aumenta un 20 % más (1 200, 1 440, 1 728…) toca revisar si conviene partirlo. Tras revisarlo, se parta o no, se anota con `npm run revisado -- <archivo> "motivo"` y el aviso calla hasta el siguiente escalón (lo anotado queda en `scripts/revisiones-tamano.json`). Después pasa ESLint (`eslint.config.mjs`), que entiende el código de verdad: avisa de nombres usados sin definir o sin importar, de variables e imports que ya no se usan y de otros descuidos, con un entorno distinto para el proceso principal (Node) y para la interfaz (navegador y módulos). Por último ejecuta las pruebas de `test/`, que cubren los módulos del proceso principal (hooks, contexto, límites y tokens, «Log», conversaciones, MCP, guardado, pestañas, estilo de las respuestas, procesos de terminal) y la actualización completa contra un servidor local, incluido el instalador. GitHub las ejecuta en cada subida.
 
 Al ejecutar desde el código, `window.claudesTest` ofrece ayudas para las pruebas de la interfaz. Una de ellas, `benchTerminal(megas)`, vuelca salida de prueba en la terminal de la pestaña activa y devuelve lo que tarda en procesarla y a cuántos fotogramas se pinta. Con el dibujo actual de xterm (DOM) son unos 50 MB/s a unos 60 fotogramas por segundo, por eso no se usa el complemento WebGL.
 

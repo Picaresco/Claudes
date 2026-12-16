@@ -5,7 +5,9 @@
 //  4. Cada canal de preload.js tiene quien lo atienda (o lo envíe) en el proceso principal.
 //  5. La versión de package.json tiene su sección en CHANGELOG.md.
 //  6. Lo que cada módulo de la interfaz importa existe y está exportado.
-//  7. Aviso (no fallo) de los archivos que llegan a 1 000 líneas o crecen un 20 % más
+//  7. La lista «Dónde está cada cosa» del README nombra todos los archivos de src/main, y solo
+//     esos (scripts/readme-map.mjs).
+//  8. Aviso (no fallo) de los archivos que llegan a 1 000 líneas o crecen un 20 % más
 //     desde su última revisión (scripts/sizes.mjs).
 // Lo demás (nombres sin definir, imports sin usar…) lo revisa ESLint: npm run lint.
 // Un fallo de sintaxis en la interfaz deja la ventana en blanco: esto lo caza antes.
@@ -15,6 +17,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { pending, CODE } from './sizes.mjs';
+import { mapProblems, mainFiles } from './readme-map.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -106,7 +109,10 @@ for (const [file, m] of modules) {
   }
 }
 
-// 7. Archivos que han crecido (aviso, no fallo): a las 1 000 líneas y cada 20 % más.
+// 7. La lista de piezas del README, al día
+for (const problem of mapProblems(read('README.md'), mainFiles(root))) fail(problem);
+
+// 8. Archivos que han crecido (aviso, no fallo): a las 1 000 líneas y cada 20 % más.
 // Todo el código del proyecto, también las pruebas y lo que no es JavaScript. Si el
 // historial de revisiones está dañado, eso sí es un fallo.
 const codeFiles = (dir, out = []) => {
