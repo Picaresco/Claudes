@@ -15,6 +15,7 @@ const NOT_NEEDED = [
   /^\/\.github($|\/)/,
   /^\/publicar($|\/)/,
   /^\/README\.md$/,
+  /^\/(AGENTS|CLAUDE)\.md$/, // la guía para agentes
   /^\/docs($|\/)/,
   /^\/ejemplos-imagenes($|\/)/,
   /^\/build\/icon(-fuente)?\.png$/, // la app usa icon.ico
