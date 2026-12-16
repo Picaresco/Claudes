@@ -212,7 +212,10 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
       if (!threadId) return { ...NONE, unavailable: true };
       if (beforeTurn) beforeTurn();
       if (signal && signal.aborted) return cancelled(); // cancelado mientras se abría: no se manda nada
-      const state = { message: '', review: '', failure: '', ok: 0, denied: 0, log: '', status: null };
+      // policy: el código del filtro de OpenAI («cyberPolicy»…) si ha bloqueado el turno · rerouted: si
+      // lo ha pasado a otro modelo ({ from, to, reason }): codex-refusal.js.
+      const state = { message: '', review: '', failure: '', ok: 0, denied: 0, log: '', status: null, policy: null, rerouted: null };
+      const errorCode = (error) => (error && typeof error.codexErrorInfo === 'string' ? error.codexErrorInfo : null);
       let settle;
       const finished = new Promise((resolve) => { settle = resolve; });
       p.threads.set(threadId, {
@@ -227,10 +230,18 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
               state.log = keepTail(`${state.log}$ ${it.command}\n${String(it.aggregatedOutput || '').slice(0, 2000)}\n`, 256 * 1024);
             }
           }
-          if (m.method === 'error' && m.params && m.params.error) state.failure = String(m.params.error.message || state.failure);
+          if (m.method === 'error' && m.params && m.params.error) {
+            state.failure = String(m.params.error.message || state.failure);
+            state.policy = errorCode(m.params.error) || state.policy;
+          }
+          if (m.method === 'model/rerouted' && m.params) {
+            const p = m.params;
+            state.rerouted = { from: String(p.fromModel || ''), to: String(p.toModel || ''), reason: String(p.reason || '') };
+          }
           if (m.method === 'turn/completed' && m.params.turn) {
             state.status = m.params.turn.status;
             if (m.params.turn.error && m.params.turn.error.message) state.failure = String(m.params.turn.error.message);
+            state.policy = errorCode(m.params.turn.error) || state.policy;
             settle();
           }
         },
@@ -273,6 +284,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
         ok, code: ok ? 0 : 1, text: text.trim(), message: state.message.trim(), failure: state.failure || (state.status === 'gone' ? 'Codex se ha cerrado antes de terminar' : ''),
         log: state.log, seconds: Math.round((now() - start) / 1000), aborted, timedOut,
         blocked: state.denied > 0 && state.ok === 0, partial: state.denied > 0 && state.ok > 0, thread: threadId,
+        policy: state.policy, rerouted: state.rerouted,
       };
     } finally {
       if (threadId) { p.threads.delete(threadId); if (!p.dead) call(p, 'thread/unsubscribe', { threadId }).catch(() => {}); }

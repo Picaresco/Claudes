@@ -119,3 +119,9 @@ test('la ventana abre en el modo guardado y cambia su fondo al pulsar el botón'
   wm.setTheme();
   assert.deepEqual(calls, [['fondo', '#0C0E11'], ['franja', '#0C0E11', '#A9AFB9']]);
 });
+
+test('en modo día, el botón de SuperPowers encendido se lee (letra oscura, no blanca sobre el fondo claro)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /\.sp-btn\[data-on="true"\] \{\s*color: #fff;/); // de noche, blanca
+  assert.match(css, /:root\[data-theme="day"\] \.sp-btn\[data-on="true"\] \{ color: var\(--txt\); \}/);
+});

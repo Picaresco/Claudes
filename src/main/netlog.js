@@ -32,6 +32,7 @@ const KIND_LABEL = {
   revision: 'Revisión de Codex',
   opinion: 'Segunda opinión de Codex',
   plan: 'Crítica de un plan (Codex)',
+  escudo: 'Seguridad delegada (OpenRouter)',
   imagen: 'Imagen con Codex',
   workflow: 'Mapa del proyecto (Workflow)',
   idea: 'Ideas para el proyecto (SuperPowers)',

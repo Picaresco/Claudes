@@ -55,6 +55,9 @@
     <button id="codex-status" class="codex-status" data-state="missing" aria-controls="settings-menu" hidden>
       <span class="cx-dot" aria-hidden="true"></span>
       <span class="cx-id"><span class="cx-name">Codex</span><span id="codex-model" class="cx-model" hidden></span></span>
+      <!-- El escudo (ui/codex.js): la seguridad se ha delegado en DeepSeek y GLM por OpenRouter, porque era una
+           consulta de seguridad o porque Codex no hizo lo que se le pedía. Arde mientras revisan y brilla un rato después. -->
+      <span id="codex-guard" class="cx-guard" data-phase="off" hidden><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="cx-fire" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF3D00"/><stop offset="0.55" stop-color="#FF9A1F"/><stop offset="1" stop-color="#FFE07A"/></linearGradient></defs><path class="cx-flame cx-flame-l" d="M6.2 7.2C4.6 5.6 5 3.4 6.4 1.9c.1 1.4.9 2.1 1.7 2.8.5.5.6 1.3.2 1.9z" fill="url(#cx-fire)"/><path class="cx-flame cx-flame-c" d="M12 5.2c-1.6-1.5-1.9-3.4-.9-5.2.4 1.3 1.4 1.8 2.1 2.6.6.7.5 1.8-.3 2.4z" fill="url(#cx-fire)"/><path class="cx-flame cx-flame-r" d="M17.8 7.2c1.6-1.6 1.2-3.8-.2-5.3-.1 1.4-.9 2.1-1.7 2.8-.5.5-.6 1.3-.2 1.9z" fill="url(#cx-fire)"/><path class="cx-guard-shield" d="M12 4.6l7 2.6v5c0 4.4-3 7.5-7 8.8-4-1.3-7-4.4-7-8.8v-5z"/><path class="cx-flame cx-flame-in" d="M12 9c1.7 1.5 2.7 3 2.7 4.6a2.7 2.7 0 0 1-5.4 0c0-1 .5-1.9 1.2-2.6.1.9.6 1.5 1.2 1.7-.3-1.3-.1-2.6.3-3.7z" fill="url(#cx-fire)"/></svg></span>
       <span id="codex-limit" class="cx-limit" hidden></span>
       <span id="codex-job-review" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="cx-code-l" d="M8 7 3 12l5 5"/><path class="cx-code-r" d="M16 7l5 5-5 5"/><path class="cx-code-s" d="M14 4 10 20"/></svg><span class="cx-time"></span></span>
       <span id="codex-job-plan" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6h11M10 12h11M10 18h11"/><path class="cx-tick" d="M3 6l1.5 1.5L7 5"/><path class="cx-tick cx-tick2" d="M3 12l1.5 1.5L7 11"/><path class="cx-tick cx-tick3" d="M3 18l1.5 1.5L7 17"/></svg><span class="cx-time"></span></span>
@@ -179,10 +182,10 @@
     <button id="sp-pop-git-go" class="sp-pop-gitgo" type="button">Crear git aquí</button>
   </div>
   <ul class="sp-pop-list">
-    <li><i aria-hidden="true">✓</i><div><b>Pasada final</b> <span>al acabar cada tarea: pruebas, repasar lo pedido punto por punto y, si merecen la pena, hasta 3 mejoras propuestas.</span></div></li>
-    <li><i aria-hidden="true">🖼</i><div><b>Revisión por capturas</b> <span>de la web o la app, a varios anchos: solapes, textos cortados, contraste.</span></div></li>
-    <li><i aria-hidden="true">🧪</i><div><b>Pruebas nuevas</b> <span>si lo cambiado no las tiene.</span></div></li>
-    <li><i aria-hidden="true">◎</i><div><b>Codex revisa al final</b> <span>(si lo tienes): segunda opinión del resultado. Si la carpeta no tiene git, se crea uno local (sin remoto) para que pueda comparar.</span></div></li>
+    <li><i aria-hidden="true">✓</i><div><b>Pasada final</b> <span>al acabar cada tarea que cambia algo: pruebas, repasar lo pedido punto por punto y, si merecen la pena, hasta 3 mejoras propuestas. En un cambio pequeño, más ligera.</span></div></li>
+    <li><i aria-hidden="true">🖼</i><div><b>Revisión por capturas</b> <span>si cambia algo que se ve: la web o la app a varios anchos, buscando solapes, textos cortados y poco contraste.</span></div></li>
+    <li><i aria-hidden="true">🧪</i><div><b>Pruebas nuevas</b> <span>para la lógica cambiada que no las tenga (no en un cambio pequeño ni en lo que solo cambia cómo se ve).</span></div></li>
+    <li><i aria-hidden="true">◎</i><div><b>Codex revisa al final</b> <span>(si lo tienes): cuando Claude termina la pasada, y otra vez tras corregirlo si encuentra algo. Si la carpeta no tiene git, se crea uno local (sin remoto) para que pueda comparar.</span></div></li>
     <li><i aria-hidden="true">⇉</i><div><b>Hasta 2 agentes de apoyo</b> <span>comprueban en paralelo mientras Claude sigue (solo miran: edita uno solo).</span></div></li>
     <li><i aria-hidden="true">⚙</i><div><b>Esfuerzo alto</b> <span>y métodos probados: depurar buscando la causa, pruebas primero, verificar antes de terminar.</span></div></li>
   </ul>

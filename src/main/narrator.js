@@ -811,7 +811,9 @@ function createNarrator({
     if (result.state === 'found') {
       st.reviewing = null;
       const count = Number(result.count) || 0;
-      addStep(tabId, st, { kind: 'codex', show: `Codex ha encontrado ${count === 1 ? 'un posible problema' : `${count} posibles problemas`}`, info: `Codex encuentra ${count === 1 ? 'un posible problema' : `${count} posibles problemas`} en los cambios y Claude se pone a revisarlos` });
+      const who = result.delegated ? (typeof result.who === 'string' && result.who ? result.who : 'DeepSeek y GLM') : 'Codex'; // con el escudo, quienes han respondido
+      const many = / y /.test(who) ? 'han' : 'ha';
+      addStep(tabId, st, { kind: 'codex', show: `${who} ${many} encontrado ${count === 1 ? 'un posible problema' : `${count} posibles problemas`}`, info: `${result.delegated ? `Codex no ha hecho la revisión, así que la hace${many === 'han' ? 'n' : ''} ${who} por OpenRouter: encuentra${many === 'han' ? 'n' : ''}` : 'Codex encuentra'} ${count === 1 ? 'un posible problema' : `${count} posibles problemas`} en los cambios y Claude se pone a revisarlos` });
       setNow(st, 'think', 'Pensando…');
     } else {
       finish(tabId, st, st.reviewing.last);

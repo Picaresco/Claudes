@@ -47,6 +47,16 @@ process.stdin.on('data', (d) => {
         if (text.includes('lento') || text.includes('sordo')) return;
         if (text.includes('medio') && !turns.get(threadId + ':ya')) { turns.set(threadId + ':ya', true); setTimeout(() => { item(threadId, { type: 'agentMessage', id: 'm', text: 'Respuesta a: ' + text }); finish(threadId, 'completed'); }, 900); return; }
         if (text.includes('falla')) { finish(threadId, 'failed', { message: 'Se ha agotado tu límite de uso' }); return; }
+        // El filtro de ciberseguridad de OpenAI: aviso «error» con su código y el turno fallido (medido el 2026-12-16).
+        if (text.includes('ciber')) {
+          const error = { message: 'This content was flagged for possible cybersecurity risk.', codexErrorInfo: 'cyberPolicy', additionalDetails: null };
+          say({ method: 'error', params: { error, willRetry: false, threadId, turnId: 't-' + threadId } });
+          // «solo-aviso»: el código llega solo en el aviso «error», no en el turno.
+          finish(threadId, 'failed', text.includes('solo-aviso') ? { message: error.message } : error);
+          return;
+        }
+        // O la pasa a otro modelo, y avisa con model/rerouted.
+        if (text.includes('desvio')) say({ method: 'model/rerouted', params: { threadId, turnId: 't-' + threadId, fromModel: 'gpt-6.3-astra', toModel: 'gpt-reserve', reason: 'highRiskCyberActivity' } });
         if (text.includes('bloqueado')) item(threadId, { type: 'commandExecution', id: 'c1', command: 'git status', exitCode: 1, aggregatedOutput: 'Access is denied.' });
         if (text.includes('lee')) item(threadId, { type: 'commandExecution', id: 'c2', command: 'type a.js', exitCode: 0, aggregatedOutput: 'x' });
         if (m.method === 'review/start') {
@@ -156,6 +166,22 @@ test('un turno que falla dice por qué', async (t) => {
   assert.equal(result.ok, false);
   assert.match(result.failure, /límite de uso/);
   assert.equal(result.unavailable, undefined); // empezó: no se repite por el camino de antes
+});
+
+test('el filtro de ciberseguridad de OpenAI se distingue: su código, y si pasa la petición a otro modelo', async (t) => {
+  const { server } = make(t);
+  const blocked = await server.ask({ cwd: tmp, prompt: 'prueba ciber', timeout: 10000 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.policy, 'cyberPolicy');
+  assert.match(blocked.failure, /flagged for possible cybersecurity risk/);
+  assert.equal(blocked.blocked, false); // «blocked» sigue siendo solo el acceso denegado a los archivos
+  assert.equal((await server.ask({ cwd: tmp, prompt: 'prueba ciber solo-aviso', timeout: 10000 })).policy, 'cyberPolicy');
+  const moved = await server.ask({ cwd: tmp, prompt: 'prueba desvio', timeout: 10000 });
+  assert.equal(moved.ok, true);
+  assert.deepEqual(moved.rerouted, { from: 'gpt-6.3-astra', to: 'gpt-reserve', reason: 'highRiskCyberActivity' });
+  const normal = await server.ask({ cwd: tmp, prompt: 'normal', timeout: 10000 });
+  assert.equal(normal.policy, null);
+  assert.equal(normal.rerouted, null);
 });
 
 test('cancelar o pasarse de tiempo interrumpe el turno, sin tocar los de los demás', async (t) => {

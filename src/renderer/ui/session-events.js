@@ -254,7 +254,14 @@ export function onReviewResult(tabId, r) {
     else say(`${name}: Codex no ha revisado los cambios porque no se ha podido comprobar que no lleven claves (son demasiado grandes o no se pueden leer).`);
     return;
   }
-  if (r.state === 'clean') say(`Codex ha revisado el código de ${name} y no ha encontrado problemas (${r.seconds} s).`);
+  if (r.state === 'clean' && r.delegated) say(`Codex no ha hecho la revisión de ${name}; la ha${/ y /.test(r.who || ' y ') ? 'n' : ''} hecho ${r.who || 'DeepSeek y GLM'} (el escudo) y no ${/ y /.test(r.who || ' y ') ? 'han' : 'ha'} encontrado problemas (${r.seconds} s).`);
+  else if (r.state === 'clean') say(`Codex ha revisado el código de ${name} y no ha encontrado problemas (${r.seconds} s).`);
+  else if (r.state === 'error' && r.refused) {
+    // Codex no la ha hecho: lo ha bloqueado el filtro de OpenAI o se ha negado (codex-refusal.js).
+    say(r.delegated
+      ? `Codex no ha hecho la revisión de ${name}, y DeepSeek y GLM tampoco han podido hacerla: esta vez no se ha revisado.`
+      : `Codex no ha hecho la revisión de ${name} (se ha negado, o lo ha bloqueado OpenAI): no la des por revisada. Con una clave de OpenRouter, la harían DeepSeek y GLM.`);
+  }
   else if (r.state === 'error') {
     const what = r.unclear ? `Codex no ha podido revisar los cambios de ${name}.` : `La revisión de Codex de ${name} ha fallado.`;
     say(`${what} ${r.file ? 'Los detalles están en la carpeta de registros.' : 'Activa la depuración para guardar los detalles la próxima vez.'}`);

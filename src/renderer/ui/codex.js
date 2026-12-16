@@ -119,6 +119,29 @@ function renderCodexStatus() {
   note.textContent = level === 'reached' ? 'agotado' : level ? `${Math.round(limits.pct)} %` : '';
   for (const [icon, id] of Object.entries(JOB_ICONS)) $(id).hidden = !jobs.some((job) => iconOf(job) === icon);
   tickCodexStatus();
+  renderGuard();
+}
+
+// El escudo: la seguridad delegada en DeepSeek y GLM por OpenRouter (review.js). Arde mientras revisan y
+// brilla un rato después, con su propio temporizador (el de los trabajos de Codex se para al acabar).
+const GUARD_GLOW_MS = 2 * 60 * 1000;
+let guardTimer = null;
+const ago = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`; };
+function renderGuard() {
+  clearTimeout(guardTimer);
+  guardTimer = null;
+  const el = $('#codex-guard');
+  const now = Date.now();
+  const list = (codexInfo && Array.isArray(codexInfo.guard) ? codexInfo.guard : []).filter((g) => g.running || now - g.endedAt < GUARD_GLOW_MS);
+  const running = list.filter((g) => g.running);
+  el.hidden = !list.length;
+  el.dataset.phase = running.length ? 'burning' : list.length ? 'glow' : 'off';
+  if (!list.length) { el.removeAttribute('title'); return; }
+  const models = listed([...new Set(list.flatMap((g) => g.models || []))]) || 'DeepSeek y GLM';
+  const lines = list.map((g) => `${quoted(g.tab)}: ${g.why}${g.running ? ' (revisando ahora)' : ` (hace ${ago(now - g.endedAt)}${g.ok === false ? ', sin respuesta útil' : ''})`}`);
+  el.title = `Seguridad delegada en ${models} por OpenRouter. ${lines.join('. ')}.`;
+  // Se vuelve a pintar cada poco (para que «hace…» siga al día) y cuando se apague el último brillo.
+  if (!running.length) guardTimer = setTimeout(renderGuard, Math.min(15000, Math.max(1000, GUARD_GLOW_MS - (now - Math.max(...list.map((g) => g.endedAt))) + 50)));
 }
 
 onCodexModels(() => { if (codexInfo) renderCodexStatus(); }); // llegan los modelos de ahora: se pone al día

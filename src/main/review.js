@@ -35,6 +35,42 @@ const { EDIT_TOOLS, isCode } = require('./growth');
 const { localStamp } = require('./applog');
 const { scanText, decodeText } = require('./secrets');
 const { CODEX_EFFORT } = require('./models');
+const { notDone } = require('./codex-refusal');
+const { parseFindings, mergeFindings, REVIEW_FORMAT } = require('./guard');
+
+// Lo que se envía a OpenRouter de los archivos que señala Claude (el escudo): solo los del proyecto,
+// de texto, sin claves y no muy grandes. Lo comprobado es exactamente lo que se envía.
+const GUARD_FILES = 30;
+const GUARD_FILE_MAX = 200 * 1024;
+const GUARD_TOTAL_MAX = 600 * 1024;
+const GUARD_DIFF_MAX = 800 * 1024; // el diff de una revisión: si es más grande, no se delega
+const numbered = (text) => text.split(/\r?\n/).map((line, i) => `${i + 1}: ${line}`).join('\n');
+const inside = (root, full) => { const rel = path.relative(root, full); return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : null; };
+async function guardFiles(cwd, files) {
+  const sent = [];
+  const left = [];
+  let root;
+  try { root = await fs.promises.realpath(cwd); } catch { return { sent, left: files.map((f) => `${f} (no se encuentra la carpeta)`) }; }
+  let total = 0;
+  for (const file of files.slice(0, GUARD_FILES)) {
+    let real;
+    try { real = await fs.promises.realpath(path.resolve(cwd, file)); } catch { left.push(`${file} (no existe)`); continue; }
+    const rel = inside(root, real); // también un enlace que lleve fuera
+    if (!rel) { left.push(`${file} (fuera del proyecto)`); continue; }
+    let st;
+    try { st = await fs.promises.stat(real); } catch { left.push(`${file} (no se puede leer)`); continue; }
+    if (!st.isFile()) continue;
+    if (st.size > GUARD_FILE_MAX || total + st.size > GUARD_TOTAL_MAX) { left.push(`${file} (demasiado grande)`); continue; }
+    let text;
+    try { text = decodeText(await fs.promises.readFile(real)); } catch { left.push(`${file} (no se puede leer)`); continue; }
+    if (text === null) { left.push(`${file} (no es texto)`); continue; }
+    if (scanText(text, real).length) { left.push(`${file} (lleva algo con pinta de clave)`); continue; }
+    total += st.size;
+    sent.push({ name: rel.replace(/\\/g, '/'), text });
+  }
+  if (files.length > GUARD_FILES) left.push(`${files.length - GUARD_FILES} archivos más (como mucho se envían ${GUARD_FILES})`);
+  return { sent, left };
+}
 
 // ¿Lleva algo con pinta de clave? Con todos los patrones (también los de configuración: un
 // YAML pegado en una pregunta), y un carácter nulo no puede esconder el resto del texto.
@@ -160,15 +196,16 @@ function verdict(parsed, text) {
 const LAST_ROUND = 'Codex no volverá a revisar en este turno.';
 const NEXT_ROUND = 'Si corriges código, Codex lo revisará otra vez cuando termines (una sola vez más).';
 
-// Lo que se le dice a Claude cuando Codex encuentra algo.
-function reasonFor(parsed, text, effort = EFFORT, model = MODEL) {
+// Lo que se le dice a Claude cuando Codex encuentra algo. intro(count, detail): otra primera frase
+// (cuando la revisión la han hecho los modelos del escudo).
+function reasonFor(parsed, text, effort = EFFORT, model = MODEL, intro = null) {
   const findings = parsed.findings.length
     ? parsed.findings.map((f) => `- [P${f.priority}] ${f.title}${f.location ? ` — ${f.location}` : ''}${f.body ? `\n  ${f.body}` : ''}`).join('\n\n')
     : String(text).trim();
   const { count, priorities } = verdict(parsed, text);
   const detail = [0, 1, 2, 3].map((p) => priorities.filter((x) => x === p).length).map((n, p) => (n ? `${n} P${p}` : '')).filter(Boolean).join(', ');
   return [
-    `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha revisado los cambios sin confirmar del proyecto y ha encontrado ${count} posibles problemas (${detail}; P0 es el más grave, P3 el más leve).`,
+    intro ? intro(count, `${detail}; P0 es el más grave, P3 el más leve`) : `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha revisado los cambios sin confirmar del proyecto y ha encontrado ${count} posibles problemas (${detail}; P0 es el más grave, P3 el más leve).`,
     parsed.findings.length && parsed.summary ? `Su resumen: ${clip(parsed.summary, MAX_SUMMARY)}` : '',
     'Hallazgos:',
     clip(findings, MAX_FINDINGS),
@@ -199,7 +236,10 @@ const FOLLOW_NOTE = 'Segunda ronda: Codex ha vuelto a revisar el cambio con lo q
 // de clave (una secret_key de mentira en una prueba, por ejemplo), se le pide que no la deje así.
 const secretNote = (files) => `ClaudHome · Codex no ha podido revisar tus cambios: ${files.join(', ')} ${files.length > 1 ? 'llevan' : 'lleva'} algo con pinta de clave escrita en el código, y ClaudHome no envía claves fuera de este equipo. Si es un valor de pruebas (por ejemplo, una secret_key de mentira), haz que no quede escrito tal cual (genéralo, p. ej. con secrets.token_hex(), o léelo de una variable de entorno) y vuelve a terminar: entonces revisará Codex. Si es una clave de verdad, sácala del código (a una variable de entorno o al .env, que no se sube) y díselo al usuario.`;
 
-function createReview({ tabs, store, usable, codex, send, log, logsDir, detailedLogs = () => true, netlog = () => null, checkSecrets = async () => ({ ok: true, files: [] }), checkLogin = async () => true, onBusy = () => {}, sandboxMissing = () => false, extraFor = () => false, model: pickModel = () => MODEL, fitEffort = (_model, effort) => effort }) {
+// guard: el escudo (guard.js), o null · securityModel(): el modelo de Codex para lo de seguridad
+// (models.js) · onGuard({ tabId, phase: 'start' | 'end', why, models, ok }): el escudo de la barra.
+function createReview({ tabs, store, usable, codex, send, log, logsDir, detailedLogs = () => true, netlog = () => null, checkSecrets = async () => ({ ok: true, files: [] }), checkLogin = async () => true, onBusy = () => {}, sandboxMissing = () => false, extraFor = () => false, model: pickModel = () => MODEL, fitEffort = (_model, effort) => effort, guard = null, securityModel = null, onGuard = () => {} }) {
+  const pickSecurity = securityModel || pickModel;
   let enabled = store.get('codexReview', false) === true; // apagado hasta que el usuario lo encienda
   // ¿Se revisa lo de esta pestaña al terminar? Con «Codex asesora» o con SuperPowers.
   const reviews = (tabId) => enabled || Boolean(extraFor(tabId));
@@ -431,7 +471,8 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     if (tab.turn !== turn) return null;
     if (!reviews(tabId)) { post({ state: 'nothing' }); return null; } // apagado justo ahora
     post({ state: 'running' });
-    const model = pickModel(); // el de ahora, el mismo hasta que acabe esta revisión
+    // El de seguridad (models.js): gpt-6.3-astra callaba los fallos de seguridad en esta revisión.
+    const model = pickSecurity(); // el de ahora, el mismo hasta que acabe esta revisión
     const effort = fitEffort(model, EFFORT); // «medium», o el más cercano que ese modelo admita
     log(`revisión de Codex: empieza en ${cwd} (${model}, razonamiento ${effort}: ${input.lines || 0} líneas en ${(input.paths || []).length} archivos)`);
     // Se anota antes de enviar nada: si la app se cierra a mitad, la salida ya consta.
@@ -465,6 +506,23 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       post({ state: 'blocked', op: 'review', seconds: result.seconds });
       return null;
     }
+    // Codex no ha hecho la revisión (el filtro de OpenAI, o se ha negado): con el escudo, la hacen
+    // DeepSeek y GLM con el mismo diff que se ha comprobado; sin él, no se da por limpia.
+    const nd = notDone(result);
+    let ndNote = '';
+    if (nd) {
+      log(`revisión de Codex: no ejecutada tras ${result.seconds} s (${nd.why})`);
+      const diff = typeof input.text === 'string' ? input.text : '';
+      // El diff entero, también sus cabeceras (el escáner miró cada archivo por separado), antes de que salga.
+      const why = !diff ? 'no hay un diff comprobado' : diff.length > GUARD_DIFF_MAX ? 'el diff es demasiado grande' : scanText(diff, 'cambios.diff').length ? 'el diff lleva algo con pinta de clave' : '';
+      if (guardOn() && !why) return delegatedReview(tabId, tab, turn, post, cwd, diff, nd, parsed, v, result, signal);
+      if (guardOn()) log(`escudo: no se delega la revisión (${why})`);
+      if (v.state !== 'found') {
+        post({ state: 'error', unclear: true, refused: true, seconds: result.seconds, file });
+        return null;
+      }
+      ndNote = `Aviso: Codex no ha hecho la revisión completa (${nd.why}): lo de abajo es lo que sí ha visto, pero puede faltar lo de seguridad. ${guardOn() ? '' : NO_GUARD}`.trim();
+    }
     // Algún comando rechazado y otros bien es habitual (Codex prueba otra vía): solo al registro.
     if (result.partial) log('revisión de Codex: algunos comandos de Codex se rechazaron, pero pudo leer el proyecto por otra vía');
     const partial = v.state === 'found' && Boolean(result.blocked); // hallazgos sin haber podido leer el proyecto
@@ -480,7 +538,42 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     post({ state: v.state, count: v.count, priorities: v.priorities, seconds: result.seconds, file, partial, ...(ids.length ? { ids } : {}) });
     if (v.state !== 'found') return null;
     const reason = reasonFor(parsed, result.text, result.effort, result.model);
-    return { decision: 'block', reason: partial ? `Aviso: Codex no ha podido leer parte del proyecto (${readWhy()}), así que su revisión puede estar incompleta.\n\n${reason}` : reason };
+    const notes = [partial ? `Aviso: Codex no ha podido leer parte del proyecto (${readWhy()}), así que su revisión puede estar incompleta.` : '', ndNote].filter(Boolean);
+    return { decision: 'block', reason: [...notes, reason].join('\n\n') };
+  }
+
+  // La revisión que no ha hecho Codex, por DeepSeek y GLM: el mismo diff comprobado, hallazgos en JSON
+  // comprobado aquí. Lo que no se entiende no cuenta como limpio.
+  async function delegatedReview(tabId, tab, turn, post, cwd, diff, nd, parsed, v, result, signal) {
+    const prompt = `Revisa estos cambios sin confirmar de un proyecto (el diff de git y los archivos nuevos). Busca sobre todo fallos de seguridad, y también los de funcionamiento.\n${REVIEW_FORMAT}\n\n${diff}`;
+    const out = await delegate(tabId, nd.why, prompt, `Cambios sin confirmar de ${cwd}`, signal);
+    if (!out || out.aborted || (signal && signal.aborted) || !reviews(tabId)) { post({ state: 'aborted', seconds: result.seconds }); return null; }
+    if (tab.turn !== turn) return null; // el usuario ya ha seguido
+    const seconds = result.seconds + out.seconds;
+    const valid = out.answers.filter((a) => a.ok).map((a) => ({ name: a.name, parsed: parseFindings(a.text) })).filter((x) => x.parsed.ok);
+    // Lo que sí haya visto Codex va delante: con su formato o, si no lo tiene, su texto tal cual.
+    const own = v.state !== 'found' ? [] : parsed.findings.length ? parsed.findings
+      : [{ priority: 2, title: 'Lo que ha señalado Codex (sin su formato de siempre)', location: '', body: clip(String(result.text || '').trim(), MAX_FINDINGS) }];
+    if (!valid.length) log('escudo: ninguna de las revisiones delegadas se ha podido usar');
+    if (!valid.length && !own.length) {
+      post({ state: 'error', unclear: true, refused: true, delegated: true, seconds });
+      return null;
+    }
+    const names = valid.map((x) => x.name).join(' y '); // solo quienes han respondido de verdad
+    const findings = [...own, ...mergeFindings(valid)];
+    if (!findings.length) {
+      log(`escudo: ${names} no han encontrado problemas`);
+      post({ state: 'clean', delegated: true, who: names, seconds });
+      return null;
+    }
+    log(`escudo: ${valid.length ? `${names} han encontrado` : 'sin respuesta útil del escudo; quedan'} ${findings.length} posibles problemas`);
+    const ids = findings.map((f) => `${f.title}|${String(f.location || '').replace(/:[0-9-]+$/, '')}`);
+    post({ state: 'found', count: findings.length, priorities: findings.map((f) => f.priority), seconds, delegated: valid.length > 0, who: names || null, ids });
+    const merged = { summary: valid.map((x) => x.parsed.summary).filter(Boolean).join(' '), findings };
+    const intro = valid.length
+      ? (count, detail) => `ClaudHome · segundo revisor: Codex no ha hecho la revisión de este turno (${nd.why}), así que la han hecho ${names} por OpenRouter, con el mismo diff que se había comprobado (solo ven los cambios, no el proyecto entero). Han encontrado ${count} posibles problemas (${detail}).${own.length ? ' Los primeros los había visto Codex.' : ''} Díselo al usuario: lo verá con el escudo junto a Codex.`
+      : (count, detail) => `ClaudHome · segundo revisor: Codex no ha hecho la revisión completa de este turno (${nd.why}), y ${guardNames()} no han podido revisarla por OpenRouter. Esto es lo que sí ha visto Codex: ${count} posibles problemas (${detail}). Puede faltar lo de seguridad: díselo al usuario.`;
+    return { decision: 'block', reason: reasonFor(merged, '', EFFORT, '', intro) };
   }
 
   // Por qué no ha podido leer el proyecto, para Claude.
@@ -491,6 +584,45 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
     const record = netlog();
     if (record) record.record({ tabId, kind, target, detail: `${model} · ${effort} · ${cwd}`, dest: 'OpenAI (Codex)', external: true });
   }
+
+  // ── El escudo: DeepSeek y GLM por OpenRouter (guard.js) ──
+  // Se usa en la segunda opinión de seguridad (además de Codex) y cuando Codex no ha hecho lo que se
+  // le pedía (codex-refusal.js). Solo con la clave de OpenRouter del usuario.
+  const guardOn = () => Boolean(guard && guard.available());
+  const guardNames = () => (guard ? guard.models.join(' y ') : '');
+  const NO_GUARD = 'No hay respaldo: para que en estos casos revisen DeepSeek y GLM hace falta la clave de OpenRouter del usuario (variable OPENROUTER_API_KEY o el archivo .openrouter\\clave.env de su carpeta personal).';
+  // Pregunta lo mismo a los dos. why: por qué (para la barra y el registro) · target: qué se envía (el
+  // «Log»). Devuelve lo de guard.ask, o null sin escudo.
+  async function delegate(tabId, why, prompt, target, signal) {
+    if (!guardOn()) return null;
+    log(`escudo: ${tabs.label ? tabs.label(tabId) : tabId} delega en ${guardNames()} porque ${why} (${prompt.length} caracteres)`);
+    const record = netlog();
+    if (record) record.record({ tabId, kind: 'escudo', target, detail: guardNames(), dest: 'OpenRouter (DeepSeek, GLM)', external: true });
+    onGuard({ tabId, phase: 'start', why, models: guard.models });
+    let out = null;
+    try { out = await guard.ask({ prompt, signal }); } finally {
+      onGuard({ tabId, phase: 'end', why, models: guard.models, ok: Boolean(out && out.answers.some((a) => a.ok)) });
+    }
+    return out;
+  }
+  // Lo que han dicho, para Claude. sentNote: qué han visto.
+  function delegatedText(out, why, sentNote) {
+    return [
+      `Revisión de seguridad delegada en OpenRouter (${guardNames()}) porque ${why}. ${sentNote} Son opiniones externas: compruébalas con tu propio criterio antes de seguirlas, y dile al usuario que esta vez la seguridad la han revisado ellos (lo verá con el escudo junto a Codex).`,
+      ...out.answers.map((a) => `### ${a.name}${a.ok ? ` (${a.seconds} s)` : ''}\n${a.ok ? clip(a.text, MAX_FINDINGS) : `No ha respondido: ${a.failure}.`}`),
+    ].join('\n\n');
+  }
+  // La petición de una segunda opinión, con los archivos que se pueden enviar.
+  function guardOpinionPrompt(question, scope, files) {
+    return [
+      `Claude Code, otro asistente que trabaja en este proyecto con su autor, pide una segunda opinión (ámbito: ${codex.SCOPES[scope] || scope}).`,
+      `Lo que plantea:\n${clip(question, 60000)}`,
+      files.sent.length ? `Archivos que señala (con números de línea):\n\n${files.sent.map((f) => `=== ${f.name}\n${numbered(f.text)}`).join('\n\n')}` : '',
+      files.left.length ? `Aviso: algo de lo que señaló no se ha enviado (${files.left.length} archivo(s) fuera del proyecto o sin poder comprobarlos).` : '',
+      'Da tu análisis con independencia: fallos concretos (archivo y línea), riesgos, cómo arreglarlos y en qué discrepas del planteamiento. En menos de 600 palabras.',
+    ].filter(Boolean).join('\n\n');
+  }
+  const sentNote = (files) => `Solo han visto la pregunta${files.sent.length ? ` y ${files.sent.length === 1 ? 'el archivo' : `los ${files.sent.length} archivos`} que se les han enviado (${files.sent.map((f) => f.name).join(', ')})` : ''}, no el proyecto entero${files.left.length ? `; no se les ha enviado: ${files.left.join(', ')}` : ''}.`;
 
   // Claude presenta un plan (PreToolUse de ExitPlanMode). Con «Codex asesora», Codex lo
   // critica antes y se le devuelve a Claude («deny» con la crítica) para que lo ajuste y lo
@@ -538,16 +670,32 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       post({ state: 'blocked', op: 'plan', seconds: result.seconds });
       return null;
     }
-    if (!result.ok) {
+    // Si Codex no ha hecho la crítica (el filtro de OpenAI, o se ha negado), la hacen DeepSeek y GLM.
+    const nd = notDone(result);
+    let delegated = null;
+    if (nd) {
+      log(`crítica del plan: Codex no ha hecho lo que se le pedía (${nd.why})`);
+      if (guardOn()) {
+        const prompt = `Claude Code, otro asistente que trabaja en un proyecto con su autor, ha preparado este plan y todavía no se lo ha presentado.\n\nPetición del usuario:\n${clip(String(tab.request || ''), 4000)}\n\nPlan:\n${clip(plan, 60000)}\n\nCritícalo con independencia: riesgos (sobre todo de seguridad), pasos que faltan o sobran y alternativas mejores. Como mucho 500 palabras.`;
+        const guardLink = linked(signal); // apagar «Codex asesora» también la corta
+        try { delegated = await delegate(tabId, nd.why, prompt, 'Plan de Claude y la petición del usuario', guardLink.signal); } finally { guardLink.done(); }
+      }
+      if (tab.turn !== turn) return null;
+      if (!enabled || (delegated && delegated.aborted)) { post({ state: 'aborted', seconds: result.seconds }); return null; }
+    }
+    const good = delegated ? delegated.answers.filter((a) => a.ok) : [];
+    if (!result.ok && !good.length) {
       log(`crítica del plan: Codex no ha respondido tras ${result.seconds} s${result.failure ? ` (${result.failure})` : ''}`);
       post({ state: 'plan-error', seconds: result.seconds });
       return null;
     }
-    log(`crítica del plan: lista en ${result.seconds} s`);
+    log(`crítica del plan: lista en ${result.seconds} s${delegated ? ` · el escudo: ${good.length} de ${delegated.answers.length} respuestas` : ''}`);
     post({ state: 'plan-done', seconds: result.seconds });
     const reason = [
-      `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha criticado tu plan antes de que el usuario lo vea. Todavía no se lo has presentado.`,
-      `Su crítica:\n${result.text}`,
+      nd ? `ClaudHome · segundo revisor: Codex no ha hecho la crítica de tu plan (no ejecutada: ${nd.why}).${result.ok && result.text ? ' Lo que sí ha dicho va a continuación.' : ''}${delegated ? '' : ` ${NO_GUARD}`} Todavía no le has presentado el plan al usuario.`
+        : `ClaudHome · segundo revisor: Codex (${model}, razonamiento ${effort}) ha criticado tu plan antes de que el usuario lo vea. Todavía no se lo has presentado.`,
+      result.ok && result.text ? `Su crítica:\n${result.text}` : '',
+      delegated ? delegatedText(delegated, nd.why, 'Solo han visto el plan y la petición del usuario, no el proyecto.') : '',
       'Revísalo con criterio propio: incorpora lo que lo mejore y descarta lo que no aplique a este proyecto.',
       'Después vuelve a presentarlo con ExitPlanMode, añadiendo al final una sección breve «Segunda opinión (Codex)» con en qué coincidís, qué has cambiado por su crítica y en qué discrepas y por qué.',
       'Codex no volverá a criticar el plan en este turno.',
@@ -583,39 +731,68 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
         : `No se ha podido comprobar si ${blocked.file} lleva claves (${blocked.why === 'big' ? 'es demasiado grande' : 'no se puede leer'}). Quítalo de «archivos» y vuelve a pedirla.`);
     }
     const scope = codex.SCOPES[args.ambito] ? args.ambito : 'otro';
-    const model = pickModel();
+    const security = scope === 'seguridad';
+    const model = security ? pickSecurity() : pickModel(); // para seguridad, el que no se niega (models.js)
     const effort = fitEffort(model, EFFORT);
-    log(`segunda opinión: ${tabs.label ? tabs.label(tabId) : tabId} pregunta a Codex (${scope}, razonamiento ${effort}, ${question.length} caracteres)`);
+    log(`segunda opinión: ${tabs.label ? tabs.label(tabId) : tabId} pregunta a Codex (${scope}, ${model}, razonamiento ${effort}, ${question.length} caracteres)`);
     recordOut(tabId, 'opinion', `Segunda opinión (${codex.SCOPES[scope]})`, cwd, effort, model);
     send('review:result', tabId, { state: 'opinion-running' });
     // En el indicador, el escudo si es de seguridad, la lista si es de un plan y, si no, el bocadillo.
-    const job = scope === 'seguridad' ? ['segunda opinión de seguridad', 'security']
+    const job = security ? ['segunda opinión de seguridad', 'security']
       : scope === 'plan' ? ['segunda opinión de un plan', 'plan'] : ['segunda opinión', 'opinion'];
-    onBusy(1, tabId, ...job);
     const link = linked(signal);
+    // El escudo: en las de seguridad pregunta a la vez que Codex (más contexto); en las demás, solo si
+    // Codex no hace lo que se le pide.
+    let shown = null; // los archivos que se envían a OpenRouter
+    const startGuard = async (why) => {
+      shown = shown || await guardFiles(cwd, files);
+      return delegate(tabId, why, guardOpinionPrompt(question, scope, shown), `Segunda opinión (${codex.SCOPES[scope]}) y ${shown.sent.length} archivo(s)`, link.signal);
+    };
+    let guardTask = security && guardOn() ? startGuard('es una consulta de seguridad') : null;
     let result;
+    let delegated = null;
+    let nd;
     try {
-      result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model, effort, signal: link.signal, timeout: OPINION_TIMEOUT });
-    } finally { onBusy(-1, tabId, ...job); link.done(); }
-    send('review:result', tabId, { state: 'opinion-done', ok: result.ok, seconds: result.seconds });
+      onBusy(1, tabId, ...job);
+      try {
+        result = await codex.askCodex({ cwd, prompt: codex.opinionPrompt({ question, scope, files }), model, effort, signal: link.signal, timeout: OPINION_TIMEOUT });
+      } finally { onBusy(-1, tabId, ...job); }
+      nd = notDone(result);
+      if (nd) log(`segunda opinión: Codex no ha hecho lo que se le pedía (${nd.why})`);
+      if (!guardTask && nd && guardOn() && enabled && !result.aborted) guardTask = startGuard(nd.why);
+      if (guardTask) delegated = await guardTask;
+    } catch (err) {
+      link.abort(); // lo del escudo que siguiera en marcha no sigue solo
+      if (guardTask) await guardTask.catch(() => {});
+      throw err;
+    } finally {
+      link.done();
+      // La pestaña sigue «consultando» hasta que han contestado todos (Codex y, si los hay, DeepSeek y GLM).
+      send('review:result', tabId, { state: 'opinion-done', ok: Boolean(result && result.ok), seconds: result ? result.seconds : 0 });
+    }
     if (!enabled) throw new Error('El usuario ha apagado el asesoramiento de Codex mientras respondía: no se usa su respuesta.');
-    if (result.timedOut) {
+    if (result.aborted || (delegated && delegated.aborted)) throw new Error('La segunda opinión se ha cancelado.');
+    const good = delegated ? delegated.answers.filter((a) => a.ok) : [];
+    if (result.timedOut && !good.length) {
       const minutes = OPINION_TIMEOUT / 60000;
       log(`segunda opinión: Codex ha tardado más de ${minutes} minutos y se ha parado`);
       throw new Error(`Codex ha tardado más de ${minutes} minutos y se ha parado sin dar su opinión. Díselo al usuario. Si sigue haciendo falta, pídesela con una pregunta más concreta o con menos archivos.`);
     }
-    if (result.aborted) throw new Error('La segunda opinión se ha cancelado.');
     if (result.blocked) send('review:result', tabId, { state: 'blocked', op: 'opinion', seconds: result.seconds });
-    if (!result.ok) {
+    if (!result.ok && !good.length) {
       log(`segunda opinión: Codex no ha respondido tras ${result.seconds} s${result.blocked ? ` (no ha podido leer el proyecto: ${readWhy()})` : ''}${result.failure ? ` (${result.failure})` : ''}`);
+      if (nd) throw new Error(`Codex no ha hecho lo que se le pedía (no ejecutada): ${nd.why}. ${delegated ? `Tampoco han podido responder ${guardNames()} por OpenRouter.` : NO_GUARD} Díselo al usuario y sigue con tu propio criterio.`);
       if (result.blocked) throw new Error(`Codex no ha podido leer el proyecto (${readWhy()}) y no ha dado su opinión. Díselo al usuario y sigue con tu propio criterio.`);
       throw new Error(`Codex no ha podido responder${result.failure ? `: ${result.failure}` : '.'}`);
     }
-    log(`segunda opinión: lista en ${result.seconds} s${result.blocked ? ' (sin poder leer el proyecto)' : ''}`);
+    log(`segunda opinión: lista en ${result.seconds} s${result.blocked ? ' (sin poder leer el proyecto)' : ''}${delegated ? ` · el escudo: ${good.length} de ${delegated.answers.length} respuestas` : ''}`);
     return [
       result.blocked ? `Aviso: Codex no ha podido leer los archivos del proyecto (${readWhy()}), así que su opinión se basa solo en lo que le has contado. Tenlo en cuenta y díselo al usuario.` : '',
-      `Segunda opinión de Codex (${model}, razonamiento ${effort}, ${result.seconds} s):`,
-      result.text,
+      nd ? `Aviso: Codex no ha hecho lo que se le pedía (no ejecutada): ${nd.why}.${result.ok && result.text ? ' Lo que sí ha dicho va a continuación, pero no lo tomes por una revisión completa.' : ''}${delegated ? '' : ` ${NO_GUARD} Díselo al usuario.`}` : '',
+      result.ok && result.text ? `Segunda opinión de Codex (${model}, razonamiento ${effort}, ${result.seconds} s):` : '',
+      result.ok ? result.text : '',
+      result.timedOut ? `Codex ha tardado más de ${OPINION_TIMEOUT / 60000} minutos y se ha parado sin dar su opinión.` : '',
+      delegated ? delegatedText(delegated, nd ? nd.why : 'es una consulta de seguridad', sentNote(shown)) : '',
       'Compárala con tu propio análisis y no la sigas a ciegas. Dale al usuario una sola recomendación y cuéntale en una o dos frases en qué coincidís y en qué no.',
     ].filter(Boolean).join('\n\n');
   }
@@ -672,4 +849,4 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
   };
 }
 
-module.exports = { createReview, FOLLOW_NOTE, isGitRepo, repoRoot, reasonFor, verdict, EFFORT, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };
+module.exports = { createReview, guardFiles, FOLLOW_NOTE, isGitRepo, repoRoot, reasonFor, verdict, EFFORT, OPINION_TIMEOUT, MODEL, WRAPUP_START, ADVISOR_ON, ADVISOR_OFF, ADVISOR_EVERY };

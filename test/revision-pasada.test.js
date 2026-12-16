@@ -261,7 +261,7 @@ test('una clave que Claude tiene que quitar no gasta ni reinicia las rondas: dos
 test('la petición de quitar una clave no da la tarea por terminada en la interfaz, el panel ni las estadísticas', (t) => {
   const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'session-events.js'), 'utf8');
   assert.match(ui, /if \(r\.state === 'secret-ask'\) \{ setStatus\(view, 'working'\); return; \}/);
-  assert.match(MAIN, /const REVIEW_FINAL = new Set\(\[(?![^\]]*secret-ask)[^\]]*\]\)/);
+  assert.ok(!require('../src/main/stop-flow').REVIEW_FINAL.has('secret-ask'));
   const { createNarrator } = require('../src/main/narrator');
   const { tempDir } = require('./helpers');
   const dir = tempDir(t);

@@ -4,6 +4,17 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.56.0 — 2026-12-16
+- El escudo: cuando Codex no hace lo que se le pide en temas de seguridad, ClaudHome ya no lo da por bueno. Desde el modelo nuevo de Codex (GPT-6.3 Astra), a veces el filtro de OpenAI bloquea la petición o el modelo se niega con buenas palabras, y en la revisión del código callaba los fallos de seguridad sin avisar. Ahora ClaudHome lo reconoce y se lo dice a Claude, y una revisión así ya no cuenta como «sin problemas».
+- Lo de seguridad (la revisión del código al terminar y la segunda opinión de seguridad) va con GPT-6.2 Astra mientras Codex lo ofrezca: en las pruebas encontró todos los fallos que 6.3 callaba. Tarda unos 20 segundos más.
+- Con una clave de OpenRouter, la seguridad se delega además en DeepSeek y GLM: en cada segunda opinión de seguridad y cuando Codex no hace el trabajo. Mientras lo hacen, junto al logo de Codex arde un escudo con llamas, y al pasar el ratón dice por qué. Solo reciben la pregunta y los archivos del proyecto que señale Claude, o los cambios del código, sin nada que parezca una clave y por proveedores que no guardan los datos; queda en el «Log». Cuesta menos de un céntimo cada vez. Para activarlo, pon tu clave en el archivo .openrouter\clave.env de tu carpeta personal (lo explica el README).
+
+## 0.55.3 — 2026-12-14
+- El aviso de claves ya no deja pasar un token que parece de verdad: un prefijo como «ghp_» seguido de 36 letras al azar se tomaba por una etiqueta de texto. Los nombres largos de verdad (como «paymentrequestupdateevent_handler») y lo que es claramente de relleno (el abecedario seguido, una letra repetida) siguen sin avisar.
+- La ventanita de SuperPowers explica mejor lo que hace: la pasada final es para las tareas que cambian algo (más ligera en un cambio pequeño), las capturas solo si cambia algo que se ve, las pruebas nuevas solo para la lógica, y Codex revisa cuando Claude termina la pasada.
+- En modo día, el botón «SuperPowers» encendido ya se lee: tenía la letra blanca sobre el fondo claro.
+- Por dentro, lo que se decide cuando Claude va a terminar (pasada, pruebas, revisión) está en una pieza aparte y con sus propias pruebas. No cambia nada de lo que ves.
+
 ## 0.55.2 — 2026-12-14
 - SuperPowers: Codex revisa el código cuando Claude ha terminado la pasada final, no a la vez. Así Claude ya no puede cambiar lo que ClaudHome acaba de comprobar antes de enviarlo a OpenAI (que no lleve claves ni contraseñas) mientras Codex lo lee. Cada tarea tarda un poco más (lo que tarde Codex). Si Codex encuentra algo y Claude corrige el código, revisa otra vez al terminar, como antes: dos veces como mucho.
 - Si antes de revisar se le pide a Claude que no deje escrita una clave, la pestaña ya no se da por terminada mientras la quita, y eso no cuenta como una de las dos revisiones.

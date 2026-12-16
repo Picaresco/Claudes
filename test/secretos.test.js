@@ -483,3 +483,40 @@ test('lo que señaló la octava revisión: una clave encontrada se tapa también
   // Una corta o corriente no se tapa en el resto del texto (dejaría el documento lleno de asteriscos).
   assert.equal(maskSecrets('password="abc123x"\nEl usuario abc123x entra.'), 'password="****"\nEl usuario abc123x entra.');
 });
+
+test('un token con prefijo y el resto en minúsculas al azar no pasa por una etiqueta; uno de relleno, sí', () => {
+  // (Montados aquí: así no queda nada con pinta de clave escrito en el archivo.)
+  const body = ['qwhzkvmrtn', 'bxlpajsdye', 'cufgoiqwhz', 'kvmrtn'].join(''); // 36 minúsculas sin orden
+  for (const prefix of ['ghp_', 'npm_', 'sk_', 'tok_']) {
+    assert.equal(scanText(`const TOKEN = '${prefix}${body}';`, 'config.js').length, 1, prefix);
+    assert.equal(scanText(`api_key: "${prefix}${body}"`, 'x.ts').length, 1, prefix);
+  }
+  // Lo de relleno sigue sin avisar: el abecedario seguido y una letra repetida.
+  const abc = 'abcdefghijklmnopqrstuvwxyz';
+  assert.deepEqual(scanText(`const TOKEN = 'ghp_${abc}${abc.slice(0, 10)}';`, 'config.js'), []);
+  const same = 'a'.repeat(36);
+  assert.deepEqual(scanText(`const TOKEN = 'ghp_${same}';`, 'config.js'), []);
+  assert.deepEqual(scanText(`const TOKEN = 'ghp_${abc.toUpperCase()}0123456789';`, 'config.js'), []);
+  // Y las etiquetas de palabras normales tampoco.
+  assert.deepEqual(scanText("type Auth = { api_key: 'required-string' };", 'x.ts'), []);
+  assert.deepEqual(scanText('const token_label = "session_expired_message";', 'x.js'), []);
+  assert.deepEqual(scanText('const token = "internationalization_settings";', 'x.js'), []);
+  // …ni los nombres técnicos largos de verdad (eventos, tablas): tienen sus vocales.
+  for (const name of ['paymentrequestupdateevent_handler', 'webkitspeechrecognitionerror_event', 'paymentmethodchangeevent_handler']) {
+    assert.deepEqual(scanText(`const token = '${name}';`, 'x.js'), [], name);
+  }
+  // Con un prefijo conocido avisa aunque el azar le haya dado vocales; con uno corto detrás, es un nombre.
+  const vowelly = ['aoeiqzuxeo', 'aikvuemoqa', 'iexuowiaoe', 'zuqiaw'].join('');
+  assert.equal(scanText(`const token = 'ghp_${vowelly}';`, 'x.js').length, 1);
+  for (const name of ['npm_config', 'sk_test', 'hf_hub', 'gh_pages', 'pk_index', 'sk-learn']) assert.deepEqual(scanText(`const token = '${name}';`, 'x.js'), [], name);
+  // Sin prefijo conocido, unas letras al azar también avisan (casi no llevan vocales).
+  assert.equal(scanText(`const token = '${body}_cache';`, 'x.js').length, 1);
+});
+
+test('una contraseña corta con letras seguidas sigue avisando (es mala, pero puede ser de verdad)', () => {
+  assert.equal(scanText('DB_PASSWORD=abcdefghij9', '.env').length, 1);
+  const short = ['Abcdefghij', '2026'].join('');
+  assert.equal(scanText(`const password = "${short}";`, 'x.js').length, 1);
+  // Y las cifras seguidas no son relleno: el número de un bot puede llevarlas.
+  assert.equal(scanText(`TELEGRAM_TOKEN = "70123456789:AAH${['Qw7xK2', 'mPz9Lr4', 'TbY8vN3', 'cJ6dF1sH5gU0'].join('')}"`, 'config.py').length, 1);
+});

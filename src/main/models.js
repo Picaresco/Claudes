@@ -378,7 +378,8 @@ function createModels({ store, askClaude, askCodex, profile = () => 'principal',
   // Claude Code para esta cuenta y si la configuración del usuario no las cambia (la pregunta se hace
   // sin su configuración: con ANTHROPIC_DEFAULT_OPUS_MODEL, «opus» sería otro modelo en la pestaña).
   const known = () => { try { return saved.claude.some((c) => c.profile === profile()) && !remapped(); } catch { return false; } };
-  const snapshot = () => ({ claude: claude(), claudeKnown: known(), codex: codexNow(), news: [...saved.news], checkedAt });
+  // Con el de seguridad (que la barra enseña mientras revisa el código o da una opinión de seguridad).
+  const snapshot = () => ({ claude: claude(), claudeKnown: known(), codex: { ...codexNow(), security: { id: codexSecurity(), name: codexName(codexSecurity()) } }, news: [...saved.news], checkedAt });
   // Lo que hay ahora, a la ventana (al cambiar de cuenta, sin esperar a que nadie conteste).
   const publish = () => { const now_ = snapshot(); send('models:update', now_); return now_; };
 
@@ -441,7 +442,20 @@ function createModels({ store, askClaude, askCodex, profile = () => 'principal',
 
   // El modelo para audio y vídeo, o null si no hay ninguno que lo entienda.
   const codexMedia = () => mediaModel(codexList(), codexModel('review'));
-  return { refresh, publish, claude, codexModel, codexEffort, codexMedia, snapshot, seen };
+  // El de la seguridad: la segunda opinión de ese ámbito y la revisión del código al terminar.
+  const codexSecurity = () => securityModel(codexList(), codexModel('review'));
+  return { refresh, publish, claude, codexModel, codexEffort, codexMedia, codexSecurity, snapshot, seen };
 }
 
-module.exports = { createModels, claudeFamilies, codexCatalog, mediaModel, pickCodex, fitEffort, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT };
+// Para lo que toca a seguridad, gpt-6.2-astra mientras Codex lo ofrezca (y no lo esconda); si no, el de
+// siempre. Medido el 2026-12-16: en la revisión de los cambios, gpt-6.3-astra no señaló ningún fallo de
+// seguridad en 6 de 6 (dos apps con 7 y 8 puestos a propósito; solo los de funcionamiento, sin decir
+// nada) y en la auditoría se negaba; gpt-6.2-astra los encontró todos en 5 de 5 (tarda unos 50 s en
+// vez de 30). Sin catálogo, el de siempre (que entonces ya es gpt-6.2-astra).
+const SECURITY_PIN = 'gpt-6.2-astra';
+function securityModel(list, fallback) {
+  if (!Array.isArray(list) || !list.length) return fallback;
+  return list.some((m) => m && m.id === SECURITY_PIN && !m.hidden) ? SECURITY_PIN : fallback;
+}
+
+module.exports = { createModels, claudeFamilies, codexCatalog, mediaModel, pickCodex, fitEffort, securityModel, exchange, probeClaude, probeCodex, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT, SECURITY_PIN };

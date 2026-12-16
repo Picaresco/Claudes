@@ -138,7 +138,7 @@ test('al arrancar se pregunta a los dos; si todo sigue igual, no se avisa de nad
   assert.deepEqual(snap.news, []);
   assert.equal(snap.claudeKnown, true);
   assert.deepEqual(snap.claude.map((m) => m.alias), ['opus', 'sonnet', 'haiku', 'fable']); // en el orden de siempre
-  assert.deepEqual(snap.codex, { review: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' }, map: { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' } });
+  assert.deepEqual(snap.codex, { review: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' }, map: { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }, security: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' } }); // y el de seguridad (escudo)
   assert.equal(s.data.models.codex.list.length, 5); // queda guardado para el arranque siguiente
   assert.match(s.logs.join('\n'), /modelos: .*Opus 5\.5.*gpt-6\.2-astra/);
 });
@@ -151,6 +151,7 @@ test('un modelo nuevo de cada casa: se usa, se guarda y se avisa una sola vez', 
   s.sent.length = 0;
   const snap = await s.models.refresh();
   assert.equal(s.models.codexModel('review'), 'gpt-6.3-astra');
+  assert.equal(s.models.codexSecurity(), 'gpt-6.2-astra'); // lo de seguridad sigue con 6.2 mientras Codex lo ofrezca
   assert.equal(s.models.codexModel('map'), 'gpt-6.2-sol');
   assert.deepEqual(snap.claude.map((m) => `${m.alias}=${m.id}`), ['opus=claude-opus-6', 'sonnet=claude-sonnet-5-5', 'haiku=claude-haiku-5-5', 'fable=claude-fable-5-2', 'nova=claude-nova-1']);
   assert.deepEqual(snap.news, ['Opus 6 (antes Opus 5.5)', 'Nova 1 (nuevo)', 'GPT-6.3-Astra en Codex, para revisar y asesorar (antes GPT-6.2-Astra)']);
@@ -479,6 +480,12 @@ test('debajo de «Codex» va su modelo, en corto: el activo o el que está usand
   assert.deepEqual(f.codexLine(picks), { text: '6.2-Astra', full: 'GPT-6.2-Astra', off: false }); // en reposo, el del asesor
   assert.equal(f.codexLine(picks, [{ kind: 'advise' }]).text, '6.2-Astra');
   assert.equal(f.codexLine(picks, [{ kind: 'map' }]).text, '6.2-Sol'); // dibujando el mapa, el suyo
+  // Lo de seguridad (la revisión del código y la segunda opinión de seguridad) va con su propio modelo.
+  const withSecurity = { ...picks, review: { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }, security: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' } };
+  assert.equal(f.codexLine(withSecurity).text, '6.3-Astra'); // en reposo, el del asesor
+  assert.equal(f.codexLine(withSecurity, [{ kind: 'advise', icon: 'security' }]).text, '6.2-Astra');
+  assert.equal(f.codexLine(withSecurity, [{ kind: 'advise', icon: 'review' }]).text, '6.2-Astra');
+  assert.equal(f.codexLine(withSecurity, [{ kind: 'advise', icon: 'opinion' }]).text, '6.3-Astra');
   assert.equal(f.codexLine(picks, [{ kind: 'map' }, { kind: 'advise' }]).text, '6.2-Astra'); // las dos cosas: lo que espera Claude
   assert.deepEqual(f.codexLine(picks, [{ kind: 'draw' }]), { text: '6.2-Astra', full: 'GPT-6.2-Astra', off: true }); // una imagen: ese modelo no es cosa de ClaudHome
   assert.equal(f.codexLine(picks, [{ kind: 'draw' }, { kind: 'map' }]).off, false);

@@ -99,3 +99,17 @@ test('una orden que cambia más de 50 archivos los clasifica todos: el que va de
   assert.equal(mine.length, 51); // a la revisión de Codex y a las pruebas les llegan todos
   assert.deepEqual(tabs.get('t1').spVisual, ['estilos.css']); // y lo que se ve pide capturas
 });
+
+test('la ventanita de SuperPowers no promete más de lo que hace', () => {
+  const html = require('fs').readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
+  const list = html.slice(html.indexOf('<ul class="sp-pop-list">'), html.indexOf('</ul>', html.indexOf('<ul class="sp-pop-list">')));
+  const item = (title) => (list.match(new RegExp(`<b>${title}</b> <span>([^<]*)</span>`)) || [])[1] || '';
+  assert.match(item('Pasada final'), /tarea que cambia algo/); // una pregunta sin cambios no la tiene
+  assert.match(item('Pasada final'), /cambio pequeño, más ligera/);
+  assert.doesNotMatch(item('Pasada final'), /cada tarea:/);
+  assert.match(item('Revisión por capturas'), /si cambia algo que se ve/);
+  assert.match(item('Pruebas nuevas'), /lógica cambiada/);
+  assert.match(item('Pruebas nuevas'), /no en un cambio pequeño ni en lo que solo cambia cómo se ve/);
+  assert.match(item('Codex revisa al final'), /cuando Claude termina la pasada/);
+  assert.match(item('Codex revisa al final'), /otra vez tras corregirlo/);
+});

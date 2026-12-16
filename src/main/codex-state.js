@@ -19,6 +19,23 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   // o 'map'; background: lo pide la app por su cuenta, así que se ve su icono pero no vuela nada).
   let state = { installed: false, loggedIn: false, mode: null, enabled: false, jobs: [], checkedAt: 0 };
   const label = (tabId) => (tabs.label ? tabs.label(tabId) : tabId);
+  // El escudo (review.js, guard.js): por pestaña, cuántas revisiones delegadas en DeepSeek y GLM hay en
+  // marcha, por qué y cuándo acabó la última. La barra lo enseña mientras delegan y un rato después.
+  const guards = new Map(); // tabId → { running, why, models, startedAt, endedAt, ok }
+  const GUARD_KEEP = 10 * 60 * 1000; // lo acabado hace más de esto ya no se manda
+  function guard({ tabId, phase, why, models, ok }) {
+    const now = Date.now();
+    const g = guards.get(tabId) || { running: 0, why: '', models: [], startedAt: 0, endedAt: 0, ok: null };
+    if (phase === 'start') Object.assign(g, { running: g.running + 1, why: String(why || ''), models: Array.isArray(models) ? models.map(String) : [], startedAt: now });
+    else Object.assign(g, { running: Math.max(0, g.running - 1), endedAt: now, ok: Boolean(ok) });
+    guards.set(tabId, g);
+    changed();
+  }
+  const guardInfo = () => {
+    const now = Date.now();
+    for (const [id, g] of guards) if (!g.running && now - g.endedAt > GUARD_KEEP) guards.delete(id);
+    return [...guards].map(([tabId, g]) => ({ tabId, tab: (tabs.get(tabId) || {}).name || null, running: g.running > 0, why: g.why, models: g.models, startedAt: g.startedAt, endedAt: g.endedAt, ok: g.ok }));
+  };
 
   // Solo se usa con sesión de ChatGPT: es la suscripción lo que se quiere aprovechar.
   const usable = () => Boolean(state.installed && state.loggedIn && state.mode === 'chatgpt');
@@ -36,9 +53,10 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
       advisor: advisor !== false, usable: usable(), active: enabled && usable(), limits: limits || null,
       version: typeof version === 'string' ? version : null, // la del paquete de npm; de otra instalación no se sabe
       notice: null, // solo en el envío de updated()
+      guard: guardInfo(), // el escudo
     };
   }
-  const changed = () => send('codex:changed', info());
+  function changed() { send('codex:changed', info()); }
 
   // Codex empieza (+1) o termina (-1) un trabajo para una pestaña.
   function job(delta, kind, tabId, what, icon) {
@@ -176,7 +194,7 @@ function createCodexState({ codex, tabs, send = () => {}, log = () => {}, persis
   return {
     get state() { return state; },
     usable, advisorUsable, info, refresh, status, refreshLimits, limitsSoon, start, stop,
-    setEnabled, restore, adviseBusy, during, drawImage, tools, updated,
+    setEnabled, restore, adviseBusy, during, drawImage, tools, updated, guard,
   };
 }
 

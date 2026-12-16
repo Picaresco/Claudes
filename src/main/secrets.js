@@ -86,6 +86,22 @@ const PLACEHOLDER = /example|ejemplo|sample|muestra|dummy|fake|placeholder|chang
 // Un valor que es solo el nombre del campo («password», «api_key», «db_password_here»).
 const NAME_ONLY = /^(?:(?:my|mi|the)[_-]?)?(?:db[_-]?|database[_-]?)?(?:password|passwd|pwd|contrase(?:ñ|n)a|secret|token|api[_-]?key|access[_-]?key|auth[_-]?token|client[_-]?secret|private[_-]?key|clave)(?:[_-]?(?:here|aqu[ií]))?$/i;
 const REPEATED = /(.)\1{5,}/;
+// El abecedario seguido («abcdefghij», diez letras o más) en un valor largo, de token: un relleno,
+// como una letra repetida. Una clave de verdad, al azar, no lo lleva. (Las cifras seguidas no
+// cuentan: el número de un bot de Telegram puede llevar «12345678»; ni un valor corto, que puede
+// ser una contraseña mala, pero de verdad.)
+function sequential(value, run = 10) {
+  if (value.length < 20) return false;
+  let n = 1;
+  for (let i = 1; i < value.length; i += 1) {
+    const a = value.charCodeAt(i - 1) | 32; // (mayúsculas y minúsculas, igual)
+    const b = value.charCodeAt(i) | 32;
+    const same = /[a-z]/i.test(value[i - 1]) && /[a-z]/i.test(value[i]); // solo letras: «12345678» puede ser parte de un identificador de verdad
+    n = same && b === a + 1 ? n + 1 : 1;
+    if (n >= run) return true;
+  }
+  return false;
+}
 // Código, no un valor: una llamada, un índice, una ruta de objeto (config.clave) o el final
 // de una expresión.
 const CODE_LIKE = /[()[\]]|[;,]$|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
@@ -95,16 +111,25 @@ const CODE_LIKE = /[()[\]]|[;,]$|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 // (`labels`): en un .env o en la configuración todo valor es un dato, y una contraseña puede ser
 // varias palabras («olmo-cobre-luna-nube»); con cuatro o más, también en el código.
 const WORDS_ONLY = /^\p{Ll}+(?:[-._/]\p{Ll}+)+$/u;
+// …salvo que sea un token: el prefijo de uno conocido («ghp_», «npm_», «sk_»…) y 20 letras o más, o
+// una «palabra» larga casi sin vocales, como las letras al azar (un nombre técnico largo de verdad,
+// «paymentrequestupdateevent», tiene las suyas: un 40 %; unas letras al azar, cerca del 20 %).
+const TOKEN_PREFIX = /^(?:gh[pousr]|github|npm|sk|rk|pk|hf|glpat|xox[abposr]|sg|shp(?:at|ss|ca))$/;
+const randomWord = (w) => w.length >= 16 && (w.match(/[aeiouáéíóú]/g) || []).length / w.length < 0.28;
+const tokenLike = (words) => (TOKEN_PREFIX.test(words[0]) && words.slice(1).join('').length >= 20) || words.some(randomWord);
 
 const DATA_FILE = /[.](?:ya?ml|ini|conf|cfg|properties|toml|env|json)$/i;
 
 // data: el valor viene de un archivo de datos (un .env, la configuración): allí no hay código, así
 // que unos paréntesis o un punto no lo descartan.
 function plausible(value, generic, labels = false, data = false) {
-  if (PLACEHOLDER.test(value) || NAME_ONLY.test(value) || REPEATED.test(value)) return false;
+  if (PLACEHOLDER.test(value) || NAME_ONLY.test(value) || REPEATED.test(value) || sequential(value)) return false;
   if (!generic) return true;
   if (!data && CODE_LIKE.test(value)) return false;
-  if (labels && WORDS_ONLY.test(value) && value.split(/[-._/]/).length <= 3) return false;
+  if (labels && WORDS_ONLY.test(value)) {
+    const words = value.split(/[-._/]/);
+    if (words.length <= 3 && !tokenLike(words)) return false;
+  }
   // Una palabra corta («Bearer», «basic») o un número corto (un puerto, un plazo) no es una contraseña.
   if (!/[^A-Za-z]/.test(value) && value.length < 16) return false;
   if (/^\d+$/.test(value) && value.length < 12) return false;
@@ -336,7 +361,7 @@ class Secrets {
   }
 
   // Lo que vería Codex al revisar los cambios sin confirmar del repositorio de `cwd`.
-  reviewInput(cwd, signal) { return reviewInput(cwd, signal); }
+  reviewInput(cwd, signal) { return reviewInput(cwd, signal, { keepText: true }); } // con el texto, para el escudo (review.js)
 
   keyFor(project, full) {
     const p = norm(project);
@@ -388,9 +413,12 @@ function splitDiff(text) {
 // algo con pinta de clave (rutas relativas a la raíz del repositorio).
 // Si el propio proyecto define programas que git ejecutaría al comparar, no se compara: se
 // devuelve cuáles (programs), o cannotCheck si no se ha podido mirar o si el git de Codex iría
-// sin protecciones (readsEnv). Los demás filtros (los del
+// sin protecciones (readsEnv). Con keepText, devuelve también `text`: el diff y los archivos nuevos tal
+// como se han comprobado (lo que se le enviaría al escudo, review.js), o null si pasa de TEXT_MAX.
+// Los demás filtros (los del
 // usuario y Git LFS) se aplican: el diff tiene que ser el que verá Codex.
-async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig } = {}) {
+const TEXT_MAX = 1024 * 1024;
+async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig, keepText = false } = {}) {
   if (!findGit()) return { ok: false, files: [] };
   const stopped = () => Boolean(signal && signal.aborted);
   const run = async (args, where) => {
@@ -442,6 +470,7 @@ async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig } = {
       if (decoded !== null && scanText(decoded, rel).length) risky.add(rel);
     }
   }
+  const kept = keepText ? [diffs[0], diffs[1]].filter((d) => d.trim()) : null;
   const listed = await run(['ls-files', '--others', '--exclude-standard', '-z'], root);
   if (listed === null) return { ok: false, files: [] };
   const untracked = listed.split('\0').filter(Boolean);
@@ -464,12 +493,14 @@ async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig } = {
     }
     if (text === null) continue;
     paths.add(rel);
+    if (kept) kept.push(`=== archivo nuevo: ${rel.replace(/\\/g, '/')}\n${text}`);
     lines += text.split('\n').length;
     if (scanText(text, rel).length) risky.add(rel);
   }
   // Sin nada que revisar (Claude ya lo ha confirmado o deshecho): no se lanza Codex.
   if (!tracked && !untracked.length) return { ok: true, files: [], empty: true };
-  return { ok: true, files: [...risky], lines, paths: [...paths] };
+  const text = kept ? kept.join('\n') : undefined;
+  return { ok: true, files: [...risky], lines, paths: [...paths], ...(kept ? { text: text.length > TEXT_MAX ? null : text } : {}) };
 }
 
 module.exports = { Secrets, scanText, maskSecrets, isEnvFile, splitDiff, reviewInput, decodeText };

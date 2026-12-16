@@ -68,7 +68,10 @@ export function codexLine(picks, jobs = []) {
   const map = picks ? named(picks.map) : '';
   if (!review) return null;
   const kinds = jobs.map((job) => job && job.kind);
+  // Revisando el código o en una segunda opinión de seguridad, el modelo de seguridad (models.js).
+  const security = picks ? named(picks.security) : '';
+  const guarded = security && jobs.some((job) => job && job.kind === 'advise' && (job.icon === 'review' || job.icon === 'security'));
   // Asesorando (lo que espera Claude) manda sobre el mapa; con solo el mapa, su modelo.
-  const full = kinds.includes('advise') || !kinds.includes('map') || !map ? review : map;
+  const full = guarded ? security : kinds.includes('advise') || !kinds.includes('map') || !map ? review : map;
   return { text: shortModel(full), full, off: kinds.length > 0 && kinds.every((kind) => kind === 'draw') };
 }

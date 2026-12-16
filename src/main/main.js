@@ -63,6 +63,8 @@ const { maskSecrets } = require('./secrets');
 const { worktreeRoots } = require('./worktrees');
 const { jsonIn, command, blockArgs, blockInput, streamText, createRunner } = require('./haiku');
 const { Tabs } = require('./tabs');
+const { createStopFlow } = require('./stop-flow');
+const { createGuard } = require('./guard');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
@@ -112,16 +114,6 @@ let ideas = null; // ideas para el proyecto de SuperPowers (ideas.js)
 let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stats.js)
 let reviewGit = null; // «Codex no puede revisar aquí»: ofrecer git donde falta (review-git.js)
 const capturesDir = () => path.join(app.getPath('userData'), 'capturas');
-// Una tarea que ha cambiado algo termina: se mide con o sin SuperPowers (power-stats.js).
-// early: lo pide el final de la revisión de Codex, que puede llegar con la pasada final a medias.
-function measureTurn(tabId, early = false) {
-  if (!superpowers || !powerStats) return;
-  const ended = superpowers.turnEnded(tabId, testcheck.verdict(tabId), { early, ran: testcheck.facts(tabId).ran });
-  const folder = (tabs.get(tabId) || {}).folder;
-  if (ended && folder) powerStats.record(folder, ended);
-}
-// Lo que dice la revisión de Codex cuando ya no hay nada más (si encuentra algo, Claude sigue).
-const REVIEW_FINAL = new Set(['clean', 'nothing', 'skipped', 'secret', 'error', 'aborted', 'blocked']);
 let optimizePrep = null; // «Optimiza»: la preparación en segundo plano (optimize-prep.js)
 let optimizeGuard = null; // y su guardia (optimize-guard.js)
 let optimizeHints = null; // «Optimiza»: cuándo, con qué permiso y qué mejora hay lista (optimize-hint.js)
@@ -138,6 +130,8 @@ const logsDir = () => path.join(app.getPath('userData'), 'logs');
 const logger = createAppLog(logsDir); // registro de depuración (applog.js)
 const appLog = logger.log;
 const tabs = new Tabs(); // lo que se sabe de cada pestaña (tabs.js)
+// Lo que se decide cuando Claude va a terminar: pasada, pruebas, contraste y revisión (stop-flow.js).
+const stopFlow = createStopFlow({ tabs, parts: () => ({ superpowers, testcheck, claims, review, ideas, powerStats }) });
 // Lo que una captura de pantalla ha descargado de CDN públicos (estilos, fuentes…) queda en el «Log».
 function logCdn(tabId, shot) {
   if (!netlog || !shot || !Array.isArray(shot.cdn) || !shot.cdn.length) return;
@@ -422,19 +416,18 @@ if (!app.requestSingleInstanceLock()) {
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
       model: () => models.codexModel('review'),
+      securityModel: () => models.codexSecurity(), // lo de seguridad, con el que no se niega (models.js)
       fitEffort: (model, effort) => models.codexEffort(model, effort),
+      // El escudo: DeepSeek y GLM por OpenRouter, con la clave del usuario (guard.js).
+      guard: createGuard({ log: appLog }),
+      onGuard: (event) => codexState.guard(event),
       tabs, store, usable: codexState.advisorUsable, codex, log: appLog, logsDir,
       // El resultado también le llega al panel «Actividad» (si no hay nada, la tarea termina ahí),
       // en orden con los avisos de los hooks, que el panel también procesa con setImmediate.
       send: (channel, ...args) => {
         if (channel === 'review:result' && narrator) setImmediate(() => narrator.review(args[0], args[1]));
-        // Lo que encuentra Codex en las tareas con SuperPowers, para medir lo que aporta; y si
-        // no encuentra nada (o no revisa), la tarea termina ahí y se mide.
-        const result = channel === 'review:result' && args[1] && typeof args[1].state === 'string' ? args[1] : null;
-        const reviewed = result ? tabs.get(args[0]) : null;
-        // (Sin contar dos veces lo que repite la segunda ronda: superpowers.codexFound.)
-        if (reviewed && result.state === 'found' && reviewed.superpowers && powerStats) powerStats.codexFound(reviewed.folder, superpowers.codexFound(args[0], result.count, result.ids));
-        if (reviewed && REVIEW_FINAL.has(result.state) && !(result.state === 'blocked' && result.op !== 'review')) measureTurn(args[0], true);
+        // Para medir lo que aporta SuperPowers (stop-flow.js).
+        if (channel === 'review:result') stopFlow.reviewResult(args[0], args[1]);
         send(channel, ...args);
       },
       detailedLogs: () => logger.enabled, // la salida completa, solo con la depuración activada
@@ -661,44 +654,9 @@ if (!app.requestSingleInstanceLock()) {
         });
       }
       delete event.shell; // la orden entera y su salida no van al registro ni a la interfaz
-      // Al pararse: primero, las pruebas (que las pase si cambió código sin pasarlas, o que
-      // no termine sin más si han fallado); después (en el siguiente Stop), la revisión de
-      // Codex. Si el turno se para con las pruebas sin pasar, la interfaz se lo dice al usuario.
-      // Con SuperPowers, antes que todo eso, la pasada final (una vez por turno, si cambió algo):
-      // en ella pasa las pruebas, así que el recordatorio de pruebas llega después solo si no lo hizo.
-      // Al cerrarla con «Guardar estado y cerrar», no se le pide nada más: solo el resumen.
-      if (event.event === 'Stop' && !isClosing(tabId)) {
-        event.superAsk = superpowers.willAsk(tabId);
-        // Codex revisa después de la pasada final, con Claude parado: lo que se comprueba antes de
-        // enviarlo es lo que ve (review.js).
-        // Tras la pasada final (que ya pide las pruebas), no se le vuelve a pedir pasarlas… salvo que
-        // después haya cambiado código o pruebas: eso último no lo ha comprobado nadie, y se le recuerda
-        // una vez. Que fallen se le dice siempre, como sin SuperPowers.
-        const passed = Boolean((tabs.get(tabId) || {}).superAsked);
-        event.testsAsk = !event.superAsk && testcheck.willAsk(tabId, { run: !passed || superpowers.editedAfterPass(tabId) });
-        // Lo que dice de las pruebas, contrastado con lo visto: si las da por buenas y fallaron, se
-        // le retiene una vez (como al recordatorio, y Codex revisa en el siguiente Stop); si no
-        // cuadra de otra forma, solo un aviso en el panel.
-        event.testFacts = testcheck.facts(tabId); // también para el panel (el contraste a fondo de SuperPowers)
-        const said = event.superAsk || event.testsAsk ? null : claims.atStop(tabId, event.narr && event.narr.last, event.testFacts);
-        event.claimAsk = Boolean(said && said.ask);
-        event.claimWarn = said && said.warn ? said.warn : null;
-        const held = event.superAsk || event.testsAsk || event.claimAsk; // ClaudHome le pide algo más: sigue
-        event.reviewing = !held && review.willReview(tabId, event);
-        event.testsFailing = held ? null : testcheck.failing(tabId);
-        // El resumen de la pasada (panel «Actividad»): cuando ya no queda nada que pedirle.
-        if (!held) {
-          const verdict = testcheck.verdict(tabId);
-          // Para medir lo que aporta SuperPowers: cada tarea que ha cambiado algo, con o sin él,
-          // al terminar de verdad (si Codex va a revisar, al saber lo que dice).
-          if (!event.reviewing) measureTurn(tabId);
-          const pass = superpowers.summary(tabId, { tests: verdict, codex: event.reviewing, facts: testcheck.facts(tabId) });
-          if (pass) {
-            event.superPass = pass;
-            ideas.turnDone(tabId, (tabs.get(tabId) || {}).spRequest || '');
-          }
-        }
-      }
+      // Al pararse: la pasada final, las pruebas, lo que dice de ellas y la revisión de Codex
+      // (stop-flow.js). Al cerrarla con «Guardar estado y cerrar», no se le pide nada más: solo el resumen.
+      if (event.event === 'Stop' && !isClosing(tabId)) stopFlow.atStop(tabId, event);
       // Con /clear la pestaña pasa a otra conversación: los hooks llevan la actual.
       const tab = tabs.get(tabId);
       if (event.sessionId && tab && tab.folder) tab.session = event.sessionId;

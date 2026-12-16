@@ -23,7 +23,7 @@ const SAMPLE = [
   '',
 ].join('\n');
 
-function makeReview(t, { enabled = true, usable = true, result = null, detailed = true, reviewChanges = null, checkSecrets = null, checkLogin = null, askCodex = null, extraFor = null, model = null, fitEffort = null } = {}) {
+function makeReview(t, { enabled = true, usable = true, result = null, detailed = true, reviewChanges = null, checkSecrets = null, checkLogin = null, askCodex = null, extraFor = null, model = null, fitEffort = null, guard = null, securityModel = null, onGuard = null } = {}) {
   const saved = { codexReview: enabled };
   const sent = [];
   const logs = [];
@@ -51,6 +51,9 @@ function makeReview(t, { enabled = true, usable = true, result = null, detailed 
     ...(extraFor ? { extraFor } : {}),
     ...(model ? { model } : {}),
     ...(fitEffort ? { fitEffort } : {}),
+    ...(guard ? { guard } : {}),
+    ...(securityModel ? { securityModel } : {}),
+    ...(onGuard ? { onGuard } : {}),
     onBusy: (delta, tabId, what, icon) => { busy.push(delta); shown.push([what, icon].join(' · ')); },
     netlog: () => ({ record: (entry) => records.push(entry) }),
   });
