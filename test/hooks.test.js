@@ -171,9 +171,7 @@ test('Claude Code espera a las herramientas de la app más de lo que pueden tard
   // La crítica de un plan va en un hook: Codex tiene que acabar antes de que caduque.
   const plan = JSON.parse(fs.readFileSync(server.settingsFile('t1', {}), 'utf8')).hooks.PreToolUse.find((h) => h.matcher === 'ExitPlanMode').hooks[0];
   assert.ok(ANSWER_TIMEOUT + 60000 < plan.timeout * 1000);
-  // MCP_TOOL_TIMEOUT valdría para todos los servidores del usuario (sin ella, pueden tardar horas).
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.doesNotMatch(main, /extraEnv\.MCP_TOOL_TIMEOUT|MCP_TOOL_TIMEOUT:/);
+  // Que la sesión no lleve MCP_TOOL_TIMEOUT (valdría para todos los servidores del usuario) lo prueba arranque-sesion.test.js.
 });
 
 test('la línea de estado y el MCP llegan a quien los atiende', async (t) => {

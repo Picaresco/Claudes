@@ -123,7 +123,6 @@ test('si se le para antes de que empiece a responder, no hay marca: se sabe por 
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
   assert.match(read('renderer/ui/sessions.js'), /onTitleChange\(\(title\) => \{[^}]*startsWith\('✳'\)[\s\S]{0,120}api\.claudeResting\(tab\.id, /);
   assert.match(read('preload/preload.js'), /claudeResting: .*'session:resting'/);
-  assert.match(read('main/ipc.js'), /'session:resting'[\s\S]{0,160}trackTitle\(/);
 });
 
 test('de cada aviso se apunta el registro de la conversación (no el de un agente) y cuántos mensajes lleva', () => {

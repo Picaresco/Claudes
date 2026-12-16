@@ -408,6 +408,5 @@ test('la rueda tiene el interruptor y un cuadro de contraseña para el token, qu
   assert.match(ui, /const token = input\(\)\.value;\n\s+input\(\)\.value = ''; \/\/ se vacía en cuanto se envía/);
   // Lo que borra algo tiene «no borrar» en Intro y en Esc.
   assert.equal((ui.match(/defaultId: 1/g) || []).length, 2);
-  assert.match(fs.readFileSync(path.join(root, 'main', 'ipc.js'), 'utf8'), /defaultId: Number\.isInteger\(o\.defaultId\)/);
   for (const name of ['guardGet', 'guardSet', 'guardSetKey', 'guardImportLegacy', 'guardRemoveLegacy', 'guardClearKey']) assert.match(preload, new RegExp(`${name}:`));
 });

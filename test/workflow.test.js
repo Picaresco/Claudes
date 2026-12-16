@@ -149,8 +149,7 @@ test('mirar un proyecto grande no congela la app: nada de lecturas que la paren,
 test('arrancar una sesión y elegir carpetas tampoco esperan al disco parando la app', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', file), 'utf8');
   assert.doesNotMatch(read('ipc.js'), /statSync/);
-  const main = read('main.js');
-  assert.doesNotMatch(main.slice(main.indexOf('async function createPty'), main.indexOf('// SuperPowers con Codex: git local')), /statSync/);
+  assert.doesNotMatch(read('launch.js'), /statSync/); // el arranque de las sesiones
 });
 
 test('lo que devuelve el modelo se comprueba: referencias rotas fuera y reglas solo con su archivo', () => {

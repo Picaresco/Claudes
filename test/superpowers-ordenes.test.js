@@ -222,12 +222,9 @@ test('al cerrar la pestaña se suelta su foto', async () => {
   assert.equal(shell.size(), 1);
   shell.forget('t1');
   assert.equal(shell.size(), 0);
-  // También cuando la cierra la app (entonces no llega el aviso de que su proceso ha salido).
-  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf8');
-  const ipc = read('ipc.js');
-  const kill = ipc.slice(ipc.indexOf("ipcMain.handle('pty:kill'"), ipc.indexOf("ipcMain.handle('debug:get'"));
-  assert.match(kill, /if \(shellChanges\) shellChanges\.forget\(id\);/);
-  const main = read('main.js');
+  // También cuando la cierra la app (entonces no llega el aviso de que su proceso ha salido): lo
+  // prueba ipc-canales.test.js. Y main.js le pasa shellChanges a los canales:
+  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
   assert.match(main, /registerIpc\(\{[\s\S]{0,900}\bshellChanges,\s*\}\);/);
 });
 

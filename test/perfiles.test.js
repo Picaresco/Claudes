@@ -559,12 +559,8 @@ test('en main.js: los ayudantes preguntan con la cuenta que se les dice, y un ar
   const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n').replace(/\r\n/g, '\n');
   // Sin entorno (la cuenta ya no está), haikuEnv no inventa otro.
   assert.match(main, /const haikuEnv = \(profile\) => \{\n\s+const own = profiles \? profiles\.envOf\(profile\) : \{\};\n\s+if \(!own\) return null;/);
-  // Mientras arranca (espera al contexto, a la versión…), su cuenta no se puede quitar.
-  assert.match(main, /startingWith\.set\(o\.id, profile\)/);
-  assert.match(main, /finally \{\n\s+startingWith\.delete\(/);
+  // Que un arranque en marcha cuente como uso de su cuenta, y no arranque con otra, lo prueba arranque-sesion.test.js.
   assert.match(main, /profiles\.inUse = \(id\) => \[\.\.\.startingWith\.values\(\)\]\.includes\(id\) \|\|/);
-  // Y si aun así ya no está al lanzar, no arranca con otra.
-  assert.match(main, /if \(profiles && !profiles\.has\(profile\)\) return \{ ok: false, error:/);
 });
 
 // Para saber si Claude Code dejará seguir una conversación con una cuenta (sessions.owner) hace falta el

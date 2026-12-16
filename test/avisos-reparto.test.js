@@ -8,6 +8,7 @@ const path = require('node:path');
 const { createHookServer, NOTICE_BUDGET } = require('../src/main/hook-routes');
 const { Tabs } = require('../src/main/tabs');
 const { tempDir } = require('./helpers');
+const { fakes } = require('./fakes');
 
 const PARTS = ['netlog', 'autoBackground', 'review', 'testcheck', 'superpowers', 'shellChanges', 'claims', 'loops', 'contexts',
   'optimizeHints', 'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow'];
@@ -20,26 +21,8 @@ const DEFAULTS = {
   'secrets.edited': () => Promise.resolve(null),
 };
 
-// Cada pieza es un objeto cuyos métodos apuntan la llamada (con una copia de sus datos) y devuelven
-// lo que diga `answers` (o DEFAULTS).
-function fakes(answers) {
-  const calls = [];
-  const copy = (v) => (v && typeof v === 'object' ? structuredClone(v) : v);
-  const part = (name) => new Proxy({}, {
-    get: (_, method) => {
-      if (typeof method !== 'string' || method === 'then') return undefined;
-      const key = `${name}.${method}`;
-      return (...args) => {
-        calls.push({ key, args: args.map(copy) });
-        const answer = key in answers ? answers[key] : DEFAULTS[key];
-        return typeof answer === 'function' ? answer(...args) : answer;
-      };
-    },
-  });
-  const parts = Object.fromEntries(PARTS.map((name) => [name, part(name)]));
-  const of = (key) => calls.filter((c) => c.key === key).map((c) => c.args);
-  return { calls, parts, of };
-}
+// Las piezas de mentira (test/fakes.js), con lo que devuelven por defecto.
+const fakesFor = (answers) => fakes(PARTS, { ...DEFAULTS, ...answers });
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -50,7 +33,7 @@ async function setup(t, { answers = {}, tab = {}, missing = [] } = {}) {
   const sent = [];
   const left = [];
   const turnsOpen = new Set();
-  const f = fakes(answers);
+  const f = fakesFor(answers);
   const parts = { ...f.parts };
   for (const name of missing) parts[name] = null; // lo que aún no se ha creado
   const { server, userStopped } = createHookServer(path.join(dir, 'hooks'), {
@@ -239,7 +222,7 @@ test('si Claude Code deja de esperar antes de que llegue el aviso, no se da por 
   let release;
   let started;
   const asked = new Promise((resolve) => { started = resolve; });
-  const f = fakes({ 'growth.edited': () => { started(); return new Promise((resolve) => { release = resolve; }); } });
+  const f = fakesFor({ 'growth.edited': () => { started(); return new Promise((resolve) => { release = resolve; }); } });
   const tabs = new Tabs();
   tabs.ensure('t1').folder = 'C:/proyecto';
   const routes = createHookRoutes({ tabs, turnsOpen: new Set(), send: () => {}, log: () => {}, isClosing: () => false, tellLeftOut: () => {}, opinionTool: 'x', parts: () => f.parts });
@@ -267,7 +250,7 @@ test('una orden de la terminal: si llevaba pruebas, si quedó en segundo plano y
 
 test('una orden que el panel ve quedarse en marcha cuenta como en segundo plano aunque el aviso no lo diga', () => {
   const { createHookRoutes } = require('../src/main/hook-routes');
-  const f = fakes({});
+  const f = fakesFor({});
   const tabs = new Tabs();
   tabs.ensure('t1');
   const routes = createHookRoutes({ tabs, turnsOpen: new Set(), send: () => {}, log: () => {}, isClosing: () => false, tellLeftOut: () => {}, opinionTool: 'x', parts: () => f.parts });

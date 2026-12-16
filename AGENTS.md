@@ -39,13 +39,15 @@ npm start                         # la app desde el código
 - Las pruebas no se llaman como su módulo (`ficha-plan.test.js` prueba `plan-detail.js`). Para
   encontrar las de un módulo: `grep -l "src/main/<módulo>'" test/*.test.js` (o `'../src/main/<módulo>'`).
 - Ayudas: `test/helpers.js` (`tempDir`, que se borra sola; `waitFor`, espera con tope),
-  `test/revision-helpers.js` (revisor de Codex de mentira), `test/fake-window.js`.
+  `test/fakes.js` (piezas de mentira que apuntan cada llamada), `test/revision-helpers.js` (revisor
+  de Codex de mentira), `test/fake-window.js`.
 - **Nada de esperas fijas** (`setTimeout` de 200 ms y a ver): espera a la condición con `waitFor`.
   Las esperas fijas fallan en GitHub, que es más lento.
-- **Ojo: muchas pruebas leen el código como texto** (`assert.match(main, /…/)` sobre `main.js`,
-  `ipc.js`, `preload.js`…). Si una reordenación sin cambio de comportamiento rompe una, comprueba
-  que el comportamiento sigue igual, ajusta la prueba y dilo. Las pruebas nuevas, mejor del
-  comportamiento (dobles de prueba) que del texto.
+- **Ojo: aún hay pruebas que leen el código como texto** (`assert.match(main, /…/)`), sobre todo de
+  cómo `main.js` une las piezas al arrancar. Si una reordenación sin cambio de comportamiento rompe
+  una, comprueba que el comportamiento sigue igual, ajusta la prueba y dilo. Las pruebas nuevas, del
+  comportamiento con `test/fakes.js`, como `avisos-reparto.test.js` (avisos de Claude Code),
+  `ipc-canales.test.js` (canales con la interfaz) y `arranque-sesion.test.js` (arranque de una sesión).
 - `scripts/check.mjs` comprueba que cada `#id` de la interfaz existe en `index.html`, que cada
   `api.x()` existe en el puente, que cada canal tiene quien lo atienda y que la versión tiene su
   sección en `CHANGELOG.md`, y que la lista de piezas del README está al día. Avisa (sin fallar) de los archivos que llegan a 1 000 líneas: revisa
