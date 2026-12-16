@@ -156,6 +156,13 @@ contextBridge.exposeInMainWorld('api', {
   // Interruptor «Codex asesora»: segunda opinión, crítica de planes y revisión del código.
   reviewGet: () => ipcRenderer.invoke('review:get'),
   reviewSet: (on) => ipcRenderer.invoke('review:set', Boolean(on)),
+  // «Agentes de seguridad»: { enabled, hasKey, legacy, canStore }; el token va una vez y no vuelve.
+  guardGet: () => ipcRenderer.invoke('guard:get'),
+  guardSet: (on) => ipcRenderer.invoke('guard:set', Boolean(on)),
+  guardSetKey: (token) => ipcRenderer.invoke('guard:setKey', String(token || '')),
+  guardImportLegacy: () => ipcRenderer.invoke('guard:importLegacy'),
+  guardRemoveLegacy: () => ipcRenderer.invoke('guard:removeLegacy'),
+  guardClearKey: () => ipcRenderer.invoke('guard:clearKey'),
   onReviewResult: on('review:result'), // (tabId, { state, count, priorities, seconds, file, reason })
 
   // Micrófono para dictar con la barra espaciadora mantenida.

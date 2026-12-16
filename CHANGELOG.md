@@ -4,6 +4,14 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.56.1 — 2026-12-16
+- «Agentes de seguridad» en la rueda de opciones (sección Codex): enciende o apaga el escudo (DeepSeek y GLM). Viene apagado. Al encenderlo por primera vez pide tu token de OpenRouter, con los pasos para crearlo; si ya lo tenías en .openrouter\clave.env, ofrece usarlo y borrar esa copia sin cifrar. Apagado, no se envía nada a OpenRouter.
+- El token se guarda cifrado con el sistema de Windows, nunca en claro ni en el registro, y no se vuelve a enseñar. Antes estaba en un archivo de texto que cualquier programa podía leer.
+- Más seguro: Codex ya no recibe la clave de OpenRouter ni otras credenciales que tengas en el entorno (de GitHub, AWS, npm…). Lo encontró la revisión de seguridad que hicieron Codex, DeepSeek y GLM sobre el propio ClaudHome.
+- Si apagas el escudo a mitad de una consulta, se corta al momento y la respuesta de Codex sigue llegando. En las preguntas que borran algo, Intro elige la opción que no borra.
+- Arreglados los cuatro fallos que encontró la revisión de seguridad de ClaudHome: un byte nulo en un archivo ya no le esconde una clave al aviso de claves (antes ese archivo se daba por binario y no se miraba); a Codex ya no se le pueden señalar archivos de fuera del proyecto; lo que contestan DeepSeek y GLM le llega a Claude marcado como datos, para que no pueda darle órdenes, y lo que se les envía va separado de las instrucciones; y lo que sale hacia OpenRouter se mira con todos los patrones (también un «password: x» en una nota).
+- El README ya no promete que los proveedores «no guardan» los datos: se les pide y se comprometen, pero ClaudHome no puede comprobarlo.
+
 ## 0.56.0 — 2026-12-16
 - El escudo: cuando Codex no hace lo que se le pide en temas de seguridad, ClaudHome ya no lo da por bueno. Desde el modelo nuevo de Codex (GPT-6.3 Astra), a veces el filtro de OpenAI bloquea la petición o el modelo se niega con buenas palabras, y en la revisión del código callaba los fallos de seguridad sin avisar. Ahora ClaudHome lo reconoce y se lo dice a Claude, y una revisión así ya no cuenta como «sin problemas».
 - Lo de seguridad (la revisión del código al terminar y la segunda opinión de seguridad) va con GPT-6.2 Astra mientras Codex lo ofrezca: en las pruebas encontró todos los fallos que 6.3 callaba. Tarda unos 20 segundos más.

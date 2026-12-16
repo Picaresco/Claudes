@@ -134,7 +134,8 @@ test('no confunde ejemplos, variables ni código con claves', () => {
   ]) {
     assert.deepEqual(scanText(text, 'a.js'), [], text);
   }
-  assert.deepEqual(scanText(`\0${KEYS.openai}`, 'a.bin'), []); // binario
+  // Un byte nulo ya no esconde la clave (antes el texto se daba por binario y no se miraba).
+  assert.equal(scanText(`\0${KEYS.openai}`, 'a.bin').length, 1);
   assert.equal(isEnvFile('C:/p/.env'), true);
   assert.equal(isEnvFile('C:/p/.env.production'), true);
   assert.equal(isEnvFile('C:/p/.env.example'), false);

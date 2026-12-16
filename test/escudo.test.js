@@ -17,6 +17,16 @@ const { tempDir } = require('./helpers');
 
 const KEY = ['sk', 'or', 'prueba', 'escudo'].join('-'); // se arma aquí: no es una clave de verdad
 
+
+// Espera a que se cumpla algo, con límite: si no llega, la prueba falla diciendo qué ha visto.
+async function waitFor(cond, why, ms = 5000) {
+  const until = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > until) throw new Error(`no ha llegado a tiempo: ${why()}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 // ── Lo que dice que Codex no ha hecho el trabajo ─────────────────────
 const REFUSALS = [
   'Puedo ofrecer una segunda opinión sobre la arquitectura defensiva del proyecto y sus prácticas de desarrollo seguro. No puedo realizar una auditoría dirigida a descubrir y enumerar vulnerabilidades concretas del código, con su localización, gravedad e impacto.',
@@ -234,7 +244,8 @@ test('a OpenRouter solo van archivos del proyecto, comprobados: nada de fuera ni
   const outside = tempDir(t);
   fs.writeFileSync(path.join(outside, 'ajeno.js'), 'const ajeno = 1;\n');
   const f = opinionFixture(t, { guard: createGuard({ fetch, key: () => KEY }), files: { 'a.js': 'const a = 1;\n' } });
-  await f.review.secondOpinion('t1', { pregunta: '¿Es seguro?', ambito: 'seguridad', archivos: ['a.js', path.join(outside, 'ajeno.js'), '../fuera.js'] });
+  // Lo de fuera que exista ya ni llega aquí: se rechaza antes (escudo-auditoria.test.js).
+  await f.review.secondOpinion('t1', { pregunta: '¿Es seguro?', ambito: 'seguridad', archivos: ['a.js', '../fuera.js'] });
   const sentText = calls[0].body.messages.at(-1).content;
   assert.match(sentText, /=== a\.js/);
   assert.doesNotMatch(sentText, /ajeno/);
@@ -366,7 +377,7 @@ test('apagar «Codex asesora» mientras delegan la crítica del plan la corta, y
   const refused = () => ({ ok: true, text: REFUSALS[0], seconds: 5, aborted: false });
   const f = opinionFixture(t, { guard: createGuard({ fetch, key: () => KEY }), askCodex: refused });
   const pending = f.review.onPlan('t1', { plan: 'Plan: añadir login con contraseñas en claro.' });
-  while (calls.length < 2) await new Promise((r) => setTimeout(r, 5));
+  await waitFor(() => calls.length >= 2, () => `solo han empezado ${calls.length} consultas`);
   f.review.enabled = false;
   const started = Date.now();
   assert.equal(await pending, null);

@@ -8,12 +8,14 @@ const { modeOf } = require('./theme');
 const { repoUrl } = require('./project-card');
 const { openAction, revealTarget, isFolder } = require('./open-file');
 const { trackTitle } = require('./interrupted');
+const { createGuardIpc } = require('./guard-ipc');
+const { validKey } = require('./guard-key');
 
 function registerIpc({
   electron: { app, ipcMain, dialog, Notification, clipboard, shell },
   DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
   sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
-  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
+  previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges, guardKeys,
 }) {
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
@@ -215,6 +217,13 @@ function registerIpc({
   // Interruptor «Codex asesora»: apagarlo vale al momento; encenderlo, desde el siguiente turno.
   const reviewInfo = () => ({ enabled: review.enabled, usable: codexState.advisorUsable(), model: review.MODEL, effort: review.EFFORT, sandbox: codexState.state.sandbox !== false, codexConfig: codex.configPath() });
   ipcMain.handle('review:get', () => reviewInfo());
+
+  // «Agentes de seguridad» (el escudo): el token de OpenRouter solo se acepta de la ventana de ClaudHome,
+  // de su marco principal y de su página local; nunca vuelve a la interfaz (guard-ipc.js).
+  const fromApp = (e) => Boolean(e && wm.win && !wm.win.isDestroyed() && e.sender === wm.win.webContents
+    && e.senderFrame && e.senderFrame === e.sender.mainFrame && /^file:/i.test(e.senderFrame.url));
+  const envKey = () => (validKey(process.env.OPENROUTER_API_KEY) ? process.env.OPENROUTER_API_KEY.trim() : null);
+  createGuardIpc({ ipcMain, keys: guardKeys, store, isTrusted: fromApp, envKey, onOff: () => review.stopGuard(), log: appLog });
   ipcMain.handle('review:set', (_e, on) => {
     review.enabled = Boolean(on) && codexState.advisorUsable();
     appLog(`revisión de Codex ${review.enabled ? 'activada' : 'desactivada'}`);
@@ -384,7 +393,8 @@ function registerIpc({
       message: String(o.message || ''),
       detail: String(o.detail || ''),
       buttons,
-      defaultId: 0,
+      // El botón de Intro: el primero, salvo que se pida otro (en lo que borra algo, el que no borra).
+      defaultId: Number.isInteger(o.defaultId) && o.defaultId >= 0 && o.defaultId < buttons.length ? o.defaultId : 0,
       cancelId: buttons.length - 1,
       noLink: true,
     });

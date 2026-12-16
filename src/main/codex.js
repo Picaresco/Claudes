@@ -353,10 +353,13 @@ const IMAGE_TOOL = {
 const REVIEW_TIMEOUT = 12 * 60 * 1000;
 // Entorno para Codex al revisar: sin claves de API (así usa la cuenta de ChatGPT y no
 // factura aparte) y sin buscar programas en la carpeta del proyecto (codex.cmd lanza
-// «node» sin ruta).
+// «node» sin ruta). Tampoco lleva otras credenciales del entorno (la de OpenRouter del escudo, las de
+// GitHub, AWS, npm…): en solo lectura, Codex podría leerlas con una orden y citarlas a OpenAI (lo vio la
+// revisión de seguridad del 2026-12-16). Codex no necesita ninguna: usa la sesión de ChatGPT de auth.json.
+const SECRET_ENV = /^(?:OPENAI_API_KEY|CODEX_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|AWS_[A-Z0-9_]*|AZURE_[A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN)[A-Z0-9_]*|[A-Z0-9_]*(?:_API_KEY|_APIKEY|_SECRET|_SECRET_KEY|_TOKEN|_PASSWORD|_PASSWD|_PWD)|GH_TOKEN|GITHUB_TOKEN|NPM_TOKEN|HF_TOKEN)$/i;
 function reviewEnv() {
   const env = guardedEnv(); // el git que lanza, con las mismas protecciones que el de la app (git.js)
-  for (const key of Object.keys(env)) if (/^(OPENAI_API_KEY|CODEX_API_KEY)$/i.test(key)) delete env[key];
+  for (const key of Object.keys(env)) if (SECRET_ENV.test(key)) delete env[key];
   return env;
 }
 
@@ -724,7 +727,7 @@ function parseReview(text) {
 module.exports = {
   detect, findCodex, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
-  ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
+  ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, SECRET_ENV, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
   messageTracker, newestGeneratedImage, useServer, startServer,
   get server() { return server; },
 };

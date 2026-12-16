@@ -5,7 +5,7 @@
 // respuestas y los plugins (style.js), el registro de depuración (applog.js), lo que se
 // sabe de cada pestaña (tabs.js), lo que se sabe de Codex (codex-state.js) y los canales
 // con la interfaz (ipc.js).
-const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const pty = require('node-pty');
@@ -65,6 +65,7 @@ const { jsonIn, command, blockArgs, blockInput, streamText, createRunner } = req
 const { Tabs } = require('./tabs');
 const { createStopFlow } = require('./stop-flow');
 const { createGuard } = require('./guard');
+const { createGuardKey, validKey } = require('./guard-key');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
@@ -101,6 +102,7 @@ let codexMedia = null; // «entender_medio»: lo que se oye y se ve en un audio 
 let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (system-usage.js)
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
+let guardKeys = null; // el token de OpenRouter de los «Agentes de seguridad», cifrado (guard-key.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
@@ -413,13 +415,20 @@ if (!app.requestSingleInstanceLock()) {
       app, codex, codexState, store, models: () => models, log: appLog,
       enabled: () => (app.isPackaged ? !process.env.CLAUDES_NO_CODEX_UPDATE : process.env.CLAUDES_CODEX_UPDATE === '1'),
     });
+    // El token de OpenRouter de los «Agentes de seguridad», cifrado en la carpeta de datos (guard-key.js).
+    guardKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openrouter.key') });
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
       model: () => models.codexModel('review'),
       securityModel: () => models.codexSecurity(), // lo de seguridad, con el que no se niega (models.js)
       fitEffort: (model, effort) => models.codexEffort(model, effort),
-      // El escudo: DeepSeek y GLM por OpenRouter, con la clave del usuario (guard.js).
-      guard: createGuard({ log: appLog }),
+      // El escudo: DeepSeek y GLM por OpenRouter (guard.js), con el interruptor «Agentes de seguridad» de la
+      // rueda y el token guardado cifrado (guard-key.js); si no, el de la variable OPENROUTER_API_KEY.
+      guard: createGuard({
+        log: appLog,
+        enabled: () => store.get('guardEnabled', false) === true,
+        key: () => guardKeys.get() || (validKey(process.env.OPENROUTER_API_KEY) ? process.env.OPENROUTER_API_KEY.trim() : null),
+      }),
       onGuard: (event) => codexState.guard(event),
       tabs, store, usable: codexState.advisorUsable, codex, log: appLog, logsDir,
       // El resultado también le llega al panel «Actividad» (si no hay nada, la tarea termina ahí),
@@ -937,7 +946,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-      sessions, shellList, createPty, sessionSettings, codex, codexState, review, style, limits, systemUsage, web,
+      sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, style, limits, systemUsage, web,
       previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();

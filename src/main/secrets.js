@@ -144,7 +144,11 @@ function scanText(input, file = '', { allPatterns = false } = {}) {
   const out = [];
   const seen = new Set();
   const covered = []; // [inicio, fin) de los valores ya encontrados
-  if (typeof input !== 'string' || !input || input.includes('\0')) return out; // vacío o binario
+  if (typeof input !== 'string' || !input) return out;
+  // Un byte nulo no esconde lo demás (antes se daba por binario y no se miraba: lo vio la auditoría del
+  // 2026-12-16): se quita y se mira el resto.
+  if (input.includes('\0')) input = input.replace(/\0/g, '');
+  if (!input) return out;
   const name = typeof file === 'string' ? file : ''; // puede venir sin nombre (un texto suelto)
   const dataFile = Boolean(name) && (isEnvFile(name) || DATA_FILE.test(name)); // allí todo valor es un dato, también entre comillas
   const text = input.replace(/\r\n?/g, '\n'); // saltos de Windows: «$» es el final de la línea
@@ -286,6 +290,14 @@ function decodeText(buf) {
   if (odd > n / 4 && even === 0) return buf.toString('utf16le');
   if (even > n / 4 && odd === 0) return be(0);
   return null;
+}
+
+// Lo que parece una clave en el contenido de un archivo, sea texto o no: si no se puede leer como texto
+// (un NUL en cualquier parte basta para que decodeText lo tome por binario), se miran sus bytes tal cual,
+// para que un NUL no deje pasar una clave hacia Codex u OpenRouter.
+function scanBuffer(buf, file = '', options) {
+  const decoded = decodeText(buf);
+  return scanText(decoded !== null ? decoded : buf.toString('latin1'), file, options);
 }
 
 async function readText(full) {
@@ -466,8 +478,7 @@ async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig, keep
       else { try { const st = await fs.promises.stat(path.join(root, rel)); if (st.size <= MAX_BYTES) buf = await fs.promises.readFile(path.join(root, rel)); else return { ok: false, files: [...risky] }; } catch { continue; } } // borrado: nada que leer
       if (stopped()) return cancelled([...risky]);
       if (buf === null) continue; // borrado del índice
-      const decoded = decodeText(buf);
-      if (decoded !== null && scanText(decoded, rel).length) risky.add(rel);
+      if (scanBuffer(buf, rel).length) risky.add(rel);
     }
   }
   const kept = keepText ? [diffs[0], diffs[1]].filter((d) => d.trim()) : null;
@@ -485,13 +496,19 @@ async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig, keep
       const head = Buffer.alloc(Math.min(8192, st.size));
       const fh = await fs.promises.open(full, 'r');
       try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
-      if (decodeText(head) === null) continue; // binario: no es texto que se pueda leer como clave
+      if (decodeText(head) === null) {
+        // Binario: no se cuenta como texto, pero se miran sus bytes (si no es enorme) por si lleva una clave.
+        if (st.size <= MAX_BYTES && scanBuffer(await fs.promises.readFile(full), rel).length) risky.add(rel);
+        continue;
+      }
       if (st.size > MAX_BYTES) return { ok: false, files: [...risky] }; // texto enorme: no se ha podido comprobar
-      text = decodeText(await fs.promises.readFile(full));
+      const buf = await fs.promises.readFile(full);
+      text = decodeText(buf);
+      // Un NUL más adelante: no es texto para enviar, pero tampoco se da por limpio sin mirarlo.
+      if (text === null) { if (scanBuffer(buf, rel).length) risky.add(rel); continue; }
     } catch {
       return { ok: false, files: [...risky] };
     }
-    if (text === null) continue;
     paths.add(rel);
     if (kept) kept.push(`=== archivo nuevo: ${rel.replace(/\\/g, '/')}\n${text}`);
     lines += text.split('\n').length;
@@ -503,4 +520,4 @@ async function reviewInput(cwd, signal = null, { readsEnv = readsEnvConfig, keep
   return { ok: true, files: [...risky], lines, paths: [...paths], ...(kept ? { text: text.length > TEXT_MAX ? null : text } : {}) };
 }
 
-module.exports = { Secrets, scanText, maskSecrets, isEnvFile, splitDiff, reviewInput, decodeText };
+module.exports = { Secrets, scanText, scanBuffer, maskSecrets, isEnvFile, splitDiff, reviewInput, decodeText };

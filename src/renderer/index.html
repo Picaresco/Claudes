@@ -89,6 +89,10 @@
       <div class="menu-sep" aria-hidden="true"></div>
       <div class="menu-label">Codex</div>
       <button id="review-btn" class="opt-row" role="switch" aria-checked="false" hidden><span class="opt-text"><span class="opt-name">Codex asesora</span><span class="opt-desc">Segunda opinión, crítica de planes y revisión del código</span></span><span class="brief-switch" aria-hidden="true"><i></i></span></button>
+      <!-- «Agentes de seguridad» (ui/guard.js): DeepSeek y GLM por OpenRouter cuando Codex no hace la revisión de
+           seguridad (el escudo). Al encenderlo se pide el token; se guarda cifrado y no vuelve a la interfaz. -->
+      <button id="guard-btn" class="opt-row" role="switch" aria-checked="false" hidden><span class="opt-text"><span class="opt-name">Agentes de seguridad</span><span class="opt-desc">DeepSeek y GLM revisan la seguridad, sobre todo cuando Codex no lo hace</span></span><span class="brief-switch" aria-hidden="true"><i></i></span></button>
+      <button id="guard-key-btn" class="opt-row opt-open" hidden title="Cambiar o quitar el token de OpenRouter de los agentes de seguridad"><span class="opt-text"><span class="opt-name">Token de OpenRouter</span><span id="guard-key-desc" class="opt-desc"></span></span><svg class="opt-go" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
       <button id="codex-chip" class="opt-row" data-state="missing" aria-pressed="false" hidden><span class="opt-text"><span class="opt-name">Imágenes con Codex</span><span class="opt-desc"><span id="codex-label">Codex</span></span></span><span class="brief-switch" aria-hidden="true"><i></i></span></button>
       <div class="menu-sep" aria-hidden="true"></div>
       <div class="menu-label">Equipo</div>
@@ -97,6 +101,26 @@
       <div class="menu-sep" aria-hidden="true"></div>
       <div class="menu-label">Registro</div>
       <button id="btn-log" class="opt-row opt-open" title="Lo que ha visto Claude en este proyecto (y por tanto se ha enviado a Anthropic) y lo que ha salido directamente hacia internet. «Todos» enseña el de todos los proyectos"><span class="opt-text"><span class="opt-name">Log</span><span class="opt-desc">Lo que ha visto Claude y lo que sale hacia internet</span></span><span id="log-badge" class="count" hidden></span><svg class="opt-go" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
+      <div id="guard-editor" class="instr-editor guard-editor" role="group" aria-labelledby="guard-title" hidden>
+        <div class="instr-head">
+          <button id="guard-back" class="icon-btn instr-back" aria-label="Volver a Opciones" title="Volver a Opciones (Esc)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg></button>
+          <h2 id="guard-title">Agentes de seguridad</h2>
+        </div>
+        <p class="instr-label">Cuando la consulta es de seguridad, o Codex no hace la revisión, DeepSeek y GLM la hacen por OpenRouter. Les llegan la pregunta, los archivos del proyecto que señale Claude y los cambios del código, sin lo que parezca una clave.</p>
+        <ol class="guard-steps">
+          <li>Crea un token en <b>openrouter.ai/settings/keys</b>, mejor con un límite de gasto.</li>
+          <li>Pégalo aquí y pulsa «Guardar y encender».</li>
+        </ol>
+        <label for="guard-token" class="instr-label">Token de OpenRouter</label>
+        <input id="guard-token" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-…" aria-describedby="guard-msg">
+        <p id="guard-msg" class="instr-note">Se guarda cifrado en este equipo y no se vuelve a enseñar. Codex no lo recibe.</p>
+        <button id="guard-import" class="instr-reset guard-import" hidden>Usar la que ya tienes en .openrouter\clave.env</button>
+        <div class="instr-actions">
+          <button id="guard-clear" class="instr-reset" hidden>Quitar el token</button>
+          <button id="guard-cancel" class="btn">Cancelar</button>
+          <button id="guard-save" class="btn btn-primary">Guardar y encender</button>
+        </div>
+      </div>
       <div id="instr-editor" class="instr-editor" role="group" aria-labelledby="instr-title" hidden>
         <div class="instr-head">
           <button id="instr-back" class="icon-btn instr-back" aria-label="Volver a Opciones" title="Volver a Opciones (Esc)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg></button>

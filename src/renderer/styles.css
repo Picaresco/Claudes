@@ -402,6 +402,17 @@ h1, p { margin: 0; }
 .instr-hint { padding: 0 10px 4px 54px; font-size: 12px; color: var(--mute); }
 .settings-menu.editing { width: 400px; }
 .settings-menu.editing > :not(#instr-editor) { display: none !important; }
+.settings-menu.guarding { width: 400px; }
+.settings-menu.guarding > :not(#guard-editor) { display: none !important; }
+.guard-steps { margin: 0; padding-left: 20px; font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 4px; }
+.guard-steps b { color: var(--txt); font-weight: 600; }
+#guard-token { height: 34px; padding: 0 12px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 9px; color: var(--txt); font: 13px var(--mono); user-select: text; }
+#guard-token:focus { outline: none; border-color: var(--claude); }
+#guard-token::placeholder { color: var(--mute); }
+#guard-token[aria-invalid="true"] { border-color: var(--alert); }
+.guard-editor .instr-note.guard-bad { background: rgba(240, 106, 106, 0.08); border-color: rgba(240, 106, 106, 0.4); color: #F2C9C9; }
+.guard-import { align-self: flex-start; }
+:root[data-theme="day"] .guard-editor .instr-note.guard-bad { color: #8A2A2A; }
 .instr-editor { display: flex; flex-direction: column; gap: 10px; padding: 4px 6px 6px; animation: instr-in 0.22s ease-out; }
 .instr-head { display: flex; align-items: center; gap: 6px; }
 .instr-back { width: 30px; height: 30px; }

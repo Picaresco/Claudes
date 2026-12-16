@@ -10,6 +10,7 @@ import { wireTheme } from './ui/theme.js';
 import { wireAccounts } from './ui/accounts.js';
 import { savedMark } from './ui/account-switch.js';
 import { wireInstructions } from './ui/instructions.js';
+import { wireGuard } from './ui/guard.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
 import { wireModels } from './ui/model.js';
@@ -220,6 +221,7 @@ async function init() {
   wireTheme(); // el botón del sol y la luna: modo día o noche
   wireAccounts();
   wireInstructions().catch((err) => api.log(`instrucciones: ${err.message}`));
+  wireGuard().catch((err) => api.log(`agentes de seguridad: ${err.message}`)); // el escudo y su token
   wireSystem();
   wireTabCard();
   wireTabs();

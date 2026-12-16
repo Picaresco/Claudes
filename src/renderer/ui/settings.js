@@ -28,6 +28,10 @@ export function closeSettings() {
   // cuadro hasta guardarlo o cancelarlo: instructions.js).
   menu.classList.remove('editing');
   $('#instr-editor').hidden = true;
+  // Y el del token de OpenRouter, vaciado: lo escrito no se queda en la ventana (guard.js).
+  menu.classList.remove('guarding');
+  $('#guard-editor').hidden = true;
+  $('#guard-token').value = '';
   $('#btn-settings').setAttribute('aria-expanded', 'false');
   return true;
 }
