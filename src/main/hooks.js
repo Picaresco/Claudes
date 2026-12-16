@@ -224,7 +224,7 @@ function endsAsking(text) {
 // Del aviso entero, lo del panel «Actividad»: el paso, de qué agente es (si no es Claude), el
 // registro de la conversación, la última respuesta (al pararse) y el error (si ha fallado), y de
 // lo ya hecho, las líneas cambiadas y el resultado de las pruebas.
-// No sale del proceso principal: main.js lo quita antes de pasar el aviso a la interfaz.
+// No sale del proceso principal: el reparto (hook-routes.js) lo quita antes de pasar el aviso a la interfaz.
 function narration(eventName, payload) {
   const s = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
   const shell = shellResult(eventName, payload);
@@ -252,7 +252,7 @@ function narration(eventName, payload) {
 
 // De una orden de Bash o PowerShell ya ejecutada, lo que necesita «pruebas antes de
 // terminar» (testcheck.js): la orden entera (al registro solo va el principio), el final de
-// lo que ha escrito y si se interrumpió. No sale del proceso principal: main.js lo quita
+// lo que ha escrito y si se interrumpió. No sale del proceso principal: el reparto (hook-routes.js) lo quita
 // antes de pasar el aviso a la interfaz y al registro. `partial`: el aviso era tan grande
 // que no se tiene lo que escribió.
 const SHELL_COMMAND_MAX = 20000;

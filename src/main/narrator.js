@@ -498,7 +498,7 @@ function createNarrator({
     for (const e of st.entries) e.pending = false;
   }
 
-  // Un aviso de Claude Code (el mismo objeto que hooks.js da a main.js, con `narr`).
+  // Un aviso de Claude Code (el mismo objeto que hooks.js da al reparto, hook-routes.js, con `narr`).
   function event(tabId, ev) {
     if (!ev || typeof ev.event !== 'string') return;
     const st = state(tabId);

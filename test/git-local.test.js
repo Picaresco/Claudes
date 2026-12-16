@@ -314,7 +314,7 @@ test('al editar Claude en una carpeta que quedó fuera, se avisa a la ventana un
   const main = read('main/main.js');
   assert.match(main, /if \(told\.has\(out\.folder\)\) return;\s+told\.add\(out\.folder\);/);
   assert.match(main, /send\('git:left', tabId, \{ folder: out\.folder \}\)/);
-  assert.match(main, /tellLeftOut\(tabId, file, event\.cwd\)/);
+  // Que cada edición pase por tellLeftOut lo prueba avisos-reparto.test.js.
   assert.match(read('preload/preload.js'), /onGitLeft: on\('git:left'\)/);
   assert.match(read('renderer/renderer.js'), /api\.onGitLeft\(/);
 });

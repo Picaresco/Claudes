@@ -12,7 +12,7 @@
 //     así eso queda dentro y no se le apunta a la orden que viene (sin esto, editar un archivo y pasar
 //     las pruebas contaba la edición dos veces, y la segunda, como hecha «después»);
 //   - y antes de dar el turno por terminado, si la última orden aún no se había mirado.
-// Las dos últimas se esperan (main.js, con tope): la app decide con la foto al día.
+// Las dos últimas se esperan (las pide hook-routes.js y el servidor de avisos pone el tope): la app decide con la foto al día.
 //
 // Solo en las pestañas que lo quieren (wanted: las de SuperPowers): cada foto cuesta. Lo que cambie
 // otro a la vez en esa carpeta (tú en tu editor, otra pestaña) también se ve: no se sabe de quién es,

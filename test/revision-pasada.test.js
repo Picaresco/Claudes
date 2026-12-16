@@ -220,9 +220,8 @@ test('al parar a Claude mientras Codex revisa, lo que llegue tarde no cambia nad
   review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   // Tanto con el hook Interrupt como con el apaño de interrupted.js, al parar se avisa a la revisión.
-  assert.match(MAIN, /const userStopped = \(tabId[^)]*\) => \{[\s\S]{0,200}review\.interrupted\(tabId\);/);
   assert.match(MAIN, /stopped: \(tabId\) => userStopped\(tabId\)/);
-  assert.match(MAIN, /event\.event === 'Interrupt'\) \{\s*if \(!event\.fromAgent\) userStopped\(/); // un agente parado no para el turno
+  // Lo que hace userStopped, y que un agente parado no pare el turno, lo prueba avisos-reparto.test.js.
 });
 
 test('una clave que Claude tiene que quitar no gasta ni reinicia las rondas: dos revisiones de Codex como mucho', async (t) => {

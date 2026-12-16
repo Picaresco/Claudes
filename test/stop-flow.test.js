@@ -95,7 +95,6 @@ test('sin nada que pedirle: Codex revisa y la tarea se mide al saber lo que dice
 
 test('main.js usa stop-flow para el Stop y para los resultados de Codex', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /if \(event\.event === 'Stop' && !isClosing\(tabId\)\) stopFlow\.atStop\(tabId, event\);/);
   assert.match(main, /if \(channel === 'review:result'\) stopFlow\.reviewResult\(args\[0\], args\[1\]\);/);
   assert.match(main, /parts: \(\) => \(\{ superpowers, testcheck, claims, review, ideas, powerStats \}\)/);
 });

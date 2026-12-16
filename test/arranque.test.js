@@ -288,8 +288,7 @@ test('una conversación que está arrancando en una pestaña no la arranca otra 
   const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   assert.match(main, /if \(!ptys\.claim\(chosen\.sessionId, o\.id\)\) return \{ ok: false, error:/);
   assert.match(main, /finally \{\s+startingWith\.delete\(o && o\.id\);\s+deps\.ptys\.unclaim\(o && o\.id\);/);
-  // Lo que llega de una pestaña ya olvidada (cerrada, con su proceso aún vivo) no se apunta a la cuenta en uso.
-  assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, /);
+  // Que lo de una pestaña ya olvidada no se apunte a la cuenta en uso lo prueba avisos-reparto.test.js.
 });
 
 // La otra mitad: la primera pestaña ya ha arrancado (y soltado su reserva) cuando la segunda, que

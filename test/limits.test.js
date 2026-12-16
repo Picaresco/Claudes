@@ -170,11 +170,6 @@ test('el dato lleva la hora en que se leyó, y una lectura nueva con el mismo va
   assert.equal(limits.snapshot().plan.seven_day.at, null);
 });
 
-test('lo que llega de cada pestaña se apunta con la pestaña que lo manda', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, /);
-});
-
 // Con dos cuentas (profiles.js), cada una tiene sus límites: la barra enseña los de la activa y lo
 // que llega de una sesión que arrancó con la otra no los pisa.
 test('los límites son de cada cuenta', (t) => {
@@ -421,5 +416,5 @@ test('cada arranque de una pestaña es una fuente distinta: su primera lectura s
   assert.equal(limits.planOf('cuenta-2').seven_day.pct, 60);
   const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n');
   assert.match(main, /tab\.launch = \(launches \+= 1\);/);
-  assert.match(main, /if \(tab\.profile\) limits\.fromStatus\(data, tab\.profile, `\$\{tabId\}#\$\{tab\.launch\}`\)/);
+  // Que la línea de estado se apunte con «pestaña#arranque» lo prueba avisos-reparto.test.js.
 });

@@ -147,7 +147,7 @@ test('testcheck.js dice qué pruebas lleva una orden y si su código de salida e
   assert.deepEqual(tests.toolUsed('t1', 'Edit', { file: 'a.js' }, {}), []);
   // La que Claude Code pasa sola a segundo plano no ha terminado: main.js la da por lanzada.
   assert.deepEqual(runs('npm test', { background: true }).map((r) => r.result), ['launched']);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8'), /background: event\.background \|\| Boolean\(event\.narr && event\.narr\.leftRunning\)/);
+  // Que la app la marque así al llegar el aviso lo prueba avisos-reparto.test.js.
   assert.equal(runs('npm test')[0].dir, tabs.get('t1').folder);
   assert.deepEqual(tests.toolUsed('t1', 'Edit', null), []);
 });

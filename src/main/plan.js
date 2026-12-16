@@ -327,7 +327,7 @@ function createPlanTracker({ send = () => {}, folderOf = () => null, now = Date.
     }
     // Lo que lleva trabajado cada punto en curso justo antes de este mensaje (ver nextPlan).
     const worked = ev.event === 'UserPromptSubmit' ? new Map(st.steps.filter((s) => s.status === 'work').map((s) => [s, details.worked(s)])) : null;
-    // ¿El mensaje llega con Claude aún trabajando? Lo dice main.js (midTurn: sabe si algo retiene el
+    // ¿El mensaje llega con Claude aún trabajando? Lo dice el reparto de avisos (hook-routes.js, midTurn: sabe si algo retiene el
     // turno); si no, lo que se ha visto aquí.
     const mid = typeof ev.midTurn === 'boolean' ? ev.midTurn : st.turn;
     if (!narr.agentId) {

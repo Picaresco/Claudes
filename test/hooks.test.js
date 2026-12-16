@@ -452,9 +452,7 @@ test('la línea de estado dice de qué arranque de la pestaña viene', async (t)
   await post(/http:\S+/.exec(server.statusLineCommand('t1'))[0], {});
   await waitFor(() => seen.length === 3);
   assert.deepEqual(seen[2], ['t1', null]);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /hookServer\.launchOf = \(tabId\) => \(tabs\.get\(tabId\) \|\| \{\}\)\.launch/);
-  assert.match(main, /if \(!tab \|\| \(launch !== null && launch !== tab\.launch\)\) return; \/\/ [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s+if \(tab\.profile\) limits\.fromStatus\(/);
+  // Lo que hace la app con ese número (launchOf, onStatus) lo prueba avisos-reparto.test.js.
 });
 
 // Antes de decidir si un turno termina (o de que empiece otra orden de la terminal), la app necesita

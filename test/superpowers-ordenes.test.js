@@ -232,12 +232,9 @@ test('al cerrar la pestaña se suelta su foto', async () => {
 });
 
 // ── Lo que se hace con cada cambio (main.js) ──
-test('la app pone la foto al día antes de decidir y avisa con los archivos que cuentan', () => {
+// La foto al día antes de decidir y lo que llega a shellChanges con cada aviso: avisos-reparto.test.js.
+test('con lo que cambian las órdenes, se avisa con los archivos que cuentan', () => {
   const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /hookServer\.prepare = \(tabId, eventName, event\) => \{\s+if \(eventName === 'Stop'\) return isClosing\(tabId\) \? null : shellChanges\.beforeStop\(tabId\);\s+if \(eventName === 'PreToolUse'\) return shellChanges\.beforeCommand\(tabId, event\.toolName\);/);
-  // Solo una edición que ha salido bien, y la orden, con si llevaba pruebas.
-  assert.match(main, /if \(event\.event === 'PostToolUse'\) \{[\s\S]{0,700}if \(EDIT_TOOLS\.has\(event\.toolName\)\) shellChanges\.edited\(tabId, event\.toolInput && event\.toolInput\.file, event\.cwd\);/);
-  assert.match(main, /shellChanges\.toolDone\(tabId, event\.toolName, \{ tests: event\.testRuns\.length > 0 \}\);/);
   // A Codex, sin darlo por escrito por Claude; al recordatorio de pruebas, salvo con unas pruebas por medio; y al panel.
   const found = main.slice(main.indexOf('found: (tabId, files, diffs'), main.indexOf('powerStats = createPowerStats'));
   assert.match(found, /const mine = superpowers\.shellChanged\(tabId, files, diffs\);/);

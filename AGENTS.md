@@ -59,7 +59,7 @@ npm start                         # la app desde el código
 | Para… | Mira |
 | --- | --- |
 | Un canal nuevo entre la interfaz y el proceso principal | El manejador en `ipc.js` (o en su `*-ipc.js`, como `guard-ipc.js`), `preload.js` y el `api.x()` en `ui/` |
-| Algo que pasa cuando Claude Code avisa (hooks) | `hooks.js` (servidor), `main.js` (qué se hace con cada aviso), `stop-flow.js` (al pararse Claude) |
+| Algo que pasa cuando Claude Code avisa (hooks) | `hooks.js` (servidor), `hook-routes.js` (qué se hace con cada aviso; sus pruebas, `avisos-reparto.test.js`), `stop-flow.js` (al pararse Claude) |
 | Cómo arranca una sesión (argumentos, `--settings`, variables) | `launch.js`, `ptys.js`, `sessions.js` |
 | Codex (segunda opinión, revisión, planes) | `review.js`, `codex.js`, `mcp.js`, `codex-refusal.js` (cuándo se ha negado) |
 | El escudo (seguridad por OpenRouter) | `guard.js`, `guard-key.js` (token cifrado), `guard-ipc.js`, `ui/guard.js` |

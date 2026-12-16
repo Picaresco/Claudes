@@ -92,8 +92,7 @@ test('lo que dice main.js del turno manda sobre lo que el plan ha visto', () => 
   lost.event('t1', hook('UserPromptSubmit', {}, { midTurn: false }));
   lost.event('t1', created('2', 'Dos'));
   assert.deepEqual([texts(lost.get('t1')), before(lost.get('t1'))], [['Dos'], ['Uno']]);
-  // main.js lo apunta en el aviso antes de dar el turno por abierto.
-  assert.match(read('main/main.js'), /if \(newTurn\) \{\s*event\.midTurn = turnsOpen\.has\(tabId\);[^\n]*\n\s*turnsOpen\.add\(tabId\);/);
+  // Que la app lo apunte en el aviso antes de dar el turno por abierto lo prueba avisos-reparto.test.js.
 });
 
 test('si Claude avanza el plan tras el mensaje, lo que añada después es del mismo plan', () => {

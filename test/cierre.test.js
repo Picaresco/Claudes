@@ -206,10 +206,7 @@ test('las acciones de cerrar usan esa lógica', () => {
   assert.match(tabs, /api\.closeCancelled\(\)/);
   assert.match(read('renderer/renderer.js'), /api\.onWrapUpAll\(closeAll\)/);
   assert.match(read('renderer/ui/session-events.js'), /view\.closing\.event\(ev\)/);
-  // Al cerrar no se piden las pruebas, la pasada de SuperPowers ni la revisión de Codex.
-  const main = read('main/main.js');
-  assert.match(main, /if \(event\.event === 'Stop' && !isClosing\(tabId\)\) stopFlow\.atStop\(tabId, event\);/);
-  assert.match(main, /if \(eventName === 'Stop'\) \{\s+if \(isClosing\(tabId\)\) return null;/);
+  // Que al cerrar no se pidan las pruebas, la pasada ni la revisión lo prueba avisos-reparto.test.js.
 });
 
 // ── La ventana ──

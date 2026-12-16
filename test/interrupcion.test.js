@@ -137,7 +137,7 @@ test('de cada aviso se apunta el registro de la conversación (no el de un agent
   // El informe de un agente también cuenta: Claude se pone a trabajar con él.
   trackSession(tab, { event: 'UserPromptSubmit', agentReport: true, narr: { transcript: 'otra conversación' } });
   assert.deepEqual([tab.turns, tab.transcript], [2, 'otra conversación']);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8'), /if \(known\) trackSession\(known, event\);/);
+  // Que cada aviso pase por trackSession lo prueba avisos-reparto.test.js.
 });
 
 test('parar el resumen al cerrar no cuenta como guardado', async () => {
@@ -163,7 +163,6 @@ test('el aviso llega a la pestaña y al panel «Actividad»', () => {
   assert.match(events, /case 'Interrupted':/);
   assert.match(events, /ev\.notificationType === 'idle_prompt' && view\.status === 'working'/);
   // A «Actividad», en el orden de llegada y con quién lo ha parado (hook Interrupt).
-  assert.match(read('main/main.js'), /setImmediate\(\(\) => narrator\.event\(tabId, \{ event: 'Interrupted', by \}\)\)/);
 });
 
 // Con Claude Code 2.1.335 o posterior llega el hook Interrupt: el apaño no mira, para no avisar dos veces.

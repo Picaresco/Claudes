@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const pty = require('node-pty');
 const { Store } = require('./store');
-const { HookServer } = require('./hooks');
+const { createHookServer } = require('./hook-routes');
 const { createMcp } = require('./mcp');
 const sessions = require('./sessions');
 const codex = require('./codex');
@@ -25,7 +25,7 @@ const { NetLog, OWN_MCP, isPublicHost } = require('./netlog');
 const { Limits } = require('./limits');
 const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
-const { Growth, EDIT_TOOLS, isCode, norm: normPath } = require('./growth');
+const { Growth, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
 const { ensureRepo, describeLeft, outsidePhoto, unsuitable, networkDrives } = require('./git-init');
 const { createReviewGit } = require('./review-git');
@@ -48,12 +48,11 @@ const { createChecker } = require('./optimize-check');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
 const { createPlanTracker, planMemory } = require('./plan');
-const { isAgentReport } = require('./turns');
 const { createAutoBackground } = require('./auto-background');
 const { createSuperpowers } = require('./superpowers');
 const { createShellChanges } = require('./shell-changes');
 const { boot } = require('./boot');
-const { createInterruptWatch, trackSession } = require('./interrupted');
+const { createInterruptWatch } = require('./interrupted');
 const { INTERRUPT_HOOK, atLeast, claudeVersion } = require('./claude-version');
 const { createCapture, hardenNetwork, CAPTURE_TOOL, inside } = require('./capture');
 const { createIdeas } = require('./ideas');
@@ -74,7 +73,7 @@ const { createHandoff } = require('./handoff');
 const { createClipboard } = require('./clipboard');
 const { createWindowManager } = require('./window');
 const { createStyle } = require('./style');
-const { userSettings, usageFrom, modelFrom, configDir } = require('./claude-config');
+const { userSettings, configDir } = require('./claude-config');
 const { createThemes, ownTheme, modeOf } = require('./theme');
 const { createModels, probeClaude, probeCodex } = require('./models');
 
@@ -123,10 +122,6 @@ let optimizeChecker = null; // la segunda mirada de Haiku (optimize-check.js)
 let narrator = null; // panel «Actividad»: lo que hace Claude, contado por Haiku (narrator.js)
 let workflow = null; // botón «Workflow»: el mapa del proyecto (workflow.js)
 let planTracker = null; // el plan de cada pestaña, al pie del panel «Actividad» (plan.js)
-// Avisos tras una edición: el hook espera 2 s; cada aviso tiene 1,5 s para decidir (si se
-// pasa, no anota nada) y a los 1,7 s se contesta con lo que haya.
-const NOTICE_BUDGET = 1500;
-const NOTICE_LIMIT = 1700;
 
 const logsDir = () => path.join(app.getPath('userData'), 'logs');
 const logger = createAppLog(logsDir); // registro de depuración (applog.js)
@@ -584,106 +579,19 @@ if (!app.requestSingleInstanceLock()) {
       enabled: store.get('activityEnabled', true) !== false,
     });
     planTracker = createPlanTracker({ send, folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null, log: appLog, memory: planMemory(store) });
-    // El usuario ha parado a Claude (Esc o un permiso rechazado): con Claude Code 2.1.335 o posterior
-    // llega el hook Interrupt; con las anteriores, lo descubre interrupted.js. Se le dice a todo.
-    // `by`: quién lo ha parado según el hook (user, otra sesión o el sistema); sin hook, el usuario.
-    const userStopped = (tabId, { by = 'user', why = '' } = {}) => {
-      appLog(`${by === 'user' ? 'el usuario ha parado' : 'se ha parado'} a Claude en ${tabLabel(tabId)}${why ? ` (${why})` : ''}`);
-      turnsOpen.delete(tabId);
-      review.interrupted(tabId);
-      // En el orden de llegada, como los demás avisos: después del mensaje que se haya parado.
-      setImmediate(() => narrator.event(tabId, { event: 'Interrupted', by }));
-      planTracker.event(tabId, { event: 'Interrupted' });
-      send('hook', tabId, { event: 'Interrupted' });
-    };
-    hookServer = new HookServer(path.join(app.getPath('userData'), 'hooks'), (tabId, event) => {
-      if (DEV && process.env.CLAUDES_LOG_HOOKS) console.log('[hook]', event.event, event.prompt ? `«${event.prompt}»` : '');
-      appLog(`hook de ${tabLabel(tabId)}: ${event.event}${event.toolName ? ` ${event.toolName}` : ''}${event.notificationType ? ` ${event.notificationType}` : ''}`);
-      // El «Log» escribe en disco y puede leer la carpeta del proyecto: se hace después de
-      // contestar al hook (setImmediate conserva el orden de llegada).
-      if (netlog) setImmediate(() => netlog.fromHook(tabId, event));
-      autoBackground.hook(tabId, event); // antes que nada: también el Interrupt, que vuelve aquí abajo
-      // Un agente parado (p. ej. un permiso suyo rechazado) no para el turno principal.
-      if (event.event === 'Interrupt') {
-        if (!event.fromAgent) userStopped(tabId, { by: event.source || 'user', why: [event.source, event.reason].filter(Boolean).join(', ') });
-        return;
-      }
-      // Lo que necesita la revisión de Codex: si el turno ha editado código y, al pararse,
-      // si se va a revisar (la interfaz no lo da por terminado mientras tanto).
-      // El informe de un agente (o el aviso de una tarea terminada) llega como un mensaje, pero no
-      // empieza un turno nuevo: lo que el turno lleva hecho sigue contando (turns.js).
-      if (event.event === 'UserPromptSubmit' && isAgentReport(event)) event.agentReport = true;
-      const known = tabs.get(tabId);
-      if (known) trackSession(known, event);
-      contexts.noticed(tabId, event); // si Claude sigue trabajando, ya sabe lo que se le contó del contexto
-      const newTurn = event.event === 'UserPromptSubmit' && !event.agentReport;
-      if (newTurn) {
-        event.midTurn = turnsOpen.has(tabId); // llega con Claude aún trabajando: no es otro encargo (plan.js)
-        turnsOpen.add(tabId);
-      }
-      if (event.event === 'StopFailure') turnsOpen.delete(tabId); // el Stop, al contestarlo (puede retenerse)
-      if (newTurn) {
-        review.turnStarted(tabId, event.prompt, event.request);
-        testcheck.turnStarted(tabId, event.prompt);
-        superpowers.turnStarted(tabId, event.prompt, event.request);
-        shellChanges.turnStarted(tabId);
-        claims.turnStarted(tabId);
-        loops.turnStarted(tabId);
-      }
-      if (event.event === 'PostToolUse') {
-        review.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd);
-        superpowers.toolUsed(tabId, event.toolName, event.toolInput && event.toolInput.file, event.cwd, event.narr && event.narr.diff);
-        // Lo que edita con su herramienta no es de ninguna orden de la terminal (shell-changes.js).
-        if (EDIT_TOOLS.has(event.toolName)) shellChanges.edited(tabId, event.toolInput && event.toolInput.file, event.cwd);
-      }
-      // «Optimiza»: cada cambio de código cuenta (se cuenta después de contestar).
-      if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file) {
-        const file = event.toolInput.file;
-        setImmediate(() => { optimizeHints.edited(tabId, file, event.cwd).catch(() => { /* se contará con el siguiente */ }); });
-        tellLeftOut(tabId, file, event.cwd);
-      }
-      // Pruebas antes de terminar: qué se cambia, qué pruebas se pasan y cómo acaban.
-      if (event.event === 'PreToolUse') testcheck.toolStarting(tabId, event.toolName, event.toolUseId);
-      // Conversación resumida: con el siguiente mensaje se le recuerda cuándo pedir a Codex.
-      if (event.event === 'PostCompact') { review.compacted(tabId); superpowers.compacted(tabId); }
-      if (event.event === 'PostToolUse' || event.event === 'PostToolUseFailure') {
-        event.testRuns = testcheck.toolUsed(tabId, event.toolName, event.toolInput, {
-          // También la que Claude Code pasa sola a segundo plano: aún no ha terminado (no hay resultado).
-          cwd: event.cwd, failed: event.event === 'PostToolUseFailure', background: event.background || Boolean(event.narr && event.narr.leftRunning), shell: event.shell, toolUseId: event.toolUseId,
-        });
-        // Tras una orden de la terminal: ¿ha cambiado algo en la carpeta? (solo con SuperPowers)
-        shellChanges.toolDone(tabId, event.toolName, { tests: event.testRuns.length > 0 });
-        // La misma orden fallando una y otra vez: al tercer fallo seguido, que pare (se le dice al contestar).
-        // (Solo un cambio de código vuelve a contar: una nota o el README entre intentos, no.)
-        if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && typeof event.toolInput.file === 'string' && isCode(event.toolInput.file)) loops.edited(tabId);
-        event.loopAsk = loops.used(tabId, {
-          toolName: event.toolName, toolUseId: event.toolUseId, cwd: event.cwd, agentId: event.narr && event.narr.agentId,
-          command: event.shell && event.shell.command ? event.shell.command : event.toolInput && event.toolInput.command,
-          failed: event.event === 'PostToolUseFailure', interrupted: Boolean((event.shell && event.shell.interrupted) || (event.narr && event.narr.interrupted)),
-        });
-      }
-      delete event.shell; // la orden entera y su salida no van al registro ni a la interfaz
-      // Al pararse: la pasada final, las pruebas, lo que dice de ellas y la revisión de Codex
-      // (stop-flow.js). Al cerrarla con «Guardar estado y cerrar», no se le pide nada más: solo el resumen.
-      if (event.event === 'Stop' && !isClosing(tabId)) stopFlow.atStop(tabId, event);
-      // Con /clear la pestaña pasa a otra conversación: los hooks llevan la actual.
-      const tab = tabs.get(tabId);
-      if (event.sessionId && tab && tab.folder) tab.session = event.sessionId;
-      if (event.cwd && tab) tab.cwd = event.cwd; // donde trabaja ahora (para preguntar a Codex)
-      // La carpeta del agente que va a pedir una segunda opinión (puede ser un subagente en otra copia).
-      if (event.event === 'PreToolUse' && event.toolName === `mcp__${CODEX_SERVER}__${codex.OPINION_TOOL.name}` && tab) tab.opinionCwd = event.cwd;
-      if (limits && (event.event === 'Stop' || event.event === 'StopFailure')) limits.refreshSoon();
-      // El panel «Actividad», después de contestar al hook (lee el registro de la conversación) y
-      // en el orden de llegada, con lo que ya se sabe de Stop (pruebas, revisión).
-      const forActivity = { ...event };
-      // Los cambios del plan llegan dos veces (relayed, hooks.js): se cuentan una. El plan mira las dos.
-      if (!event.relayed) setImmediate(() => narrator.event(tabId, forActivity));
-      if (planTracker) planTracker.event(tabId, forActivity); // el plan, al pie del panel
-
-      delete event.narr; // solo para el panel «Actividad»
-      delete event.testRuns; // solo para la ficha del plan
-      send('hook', tabId, event);
+    // Los avisos de Claude Code y su reparto (hook-routes.js): las piezas se piden al llegar cada aviso,
+    // porque algunas se crean después de arrancar el servidor (el «Log», por ejemplo).
+    const hooks = createHookServer(path.join(app.getPath('userData'), 'hooks'), {
+      tabs, turnsOpen, send, log: appLog, isClosing, tellLeftOut,
+      opinionTool: `mcp__${CODEX_SERVER}__${codex.OPINION_TOOL.name}`,
+      logHooks: DEV && Boolean(process.env.CLAUDES_LOG_HOOKS),
+      parts: () => ({
+        netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts,
+        optimizeHints, narrator, planTracker, limits, growth, secrets, style, stopFlow,
+      }),
     });
+    hookServer = hooks.server;
+    const userStopped = hooks.userStopped;
     // Sin el hook Interrupt (Claude Code anterior a la 2.1.335) no hay aviso: se mira el registro y el título.
     maybeInterrupted = createInterruptWatch({ tabs, stopped: (tabId) => userStopped(tabId) });
     // ¿Conoce Claude Code el hook Interrupt? Mientras no se sabe, las pestañas arrancan sin él.
@@ -760,108 +668,10 @@ if (!app.requestSingleInstanceLock()) {
     profiles.inUse = (id) => [...startingWith.values()].includes(id) || [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId))
       || ptys.lingering().some((held) => held.profile === id); // la de una pestaña ya cerrada cuyo proceso no ha salido
     systemUsage = new SystemUsage({ send });
-    // Cada arranque de una pestaña lleva su número en la dirección de su línea de estado.
-    hookServer.launchOf = (tabId) => (tabs.get(tabId) || {}).launch;
-    hookServer.onStatus = (tabId, data, launch = null) => {
-      const tab = tabs.get(tabId);
-      if (!tab || (launch !== null && launch !== tab.launch)) return; // de una pestaña ya olvidada (cerrada, con su proceso aún saliendo) o de su proceso anterior, que llega tarde
-      // Los límites son de la cuenta con la que arrancó esa sesión (hasta que arranca, aún no la tiene).
-      if (tab.profile) limits.fromStatus(data, tab.profile, `${tabId}#${tab.launch}`);
-      limits.refreshSoon();
-      // El modelo y el esfuerzo de la sesión (barra inferior), cuando cambian.
-      const model = modelFrom(data);
-      const known = tab && tab.model;
-      if (model && tab && (!known || known.name !== model.name || known.effort !== model.effort || known.fast !== model.fast)) {
-        tab.model = model;
-        send('session:model', tabId, model);
-      }
-      const usage = usageFrom(data);
-      if (!usage) return;
-      const last = tab && tab.usage;
-      if (last && last.pct === usage.pct && last.size === usage.size) return;
-      if (tab) tab.usage = usage;
-      send('session:usage', tabId, usage);
-    };
-    // Con cada mensaje, lo que la sesión tenga que saber: el estilo del botón «Resumido» si ha
-    // cambiado, cuándo pedir ayuda a Codex… y, en una respuesta aparte, lo que ha cambiado del
-    // contexto del proyecto (también al vaciarse o resumirse la conversación).
-    // Y tras cada edición de Claude, los avisos de buenas prácticas: si el archivo ha
-    // crecido hasta un escalón (growth.js) o si lleva una clave escrita (secrets.js).
+    // Tras cada edición de Claude, los avisos de buenas prácticas (los da hook-routes.js): si el archivo
+    // ha crecido hasta un escalón (growth.js) o si lleva una clave escrita (secrets.js).
     growth = new Growth({ store, log: appLog });
     secrets = new Secrets({ store, log: appLog });
-    // Antes de decidir si el turno termina, y antes de que empiece otra orden de la terminal, la foto
-    // de la carpeta al día (shell-changes.js): si no, lo que cambió la última orden llegaría tarde (un
-    // turno sin pasada final) o lo que Claude editó se le apuntaría a la orden siguiente. Solo con
-    // SuperPowers y solo si hay algo pendiente; el servidor de avisos pone el tope de la espera.
-    hookServer.prepare = (tabId, eventName, event) => {
-      if (eventName === 'Stop') return isClosing(tabId) ? null : shellChanges.beforeStop(tabId);
-      if (eventName === 'PreToolUse') return shellChanges.beforeCommand(tabId, event.toolName);
-      return null;
-    };
-    hookServer.respond = async (tabId, eventName, event, signal) => {
-      // Antes de cada herramienta que puede cambiar algo, el plan mira lo que cambió la anterior
-      // (plan-files.js): como mucho 1,5 s, y casi siempre ya está mirado.
-      if (eventName === 'PreToolUse') {
-        if (planTracker) await planTracker.ready(tabId, event);
-        return null;
-      }
-      // Al pararse Claude: la revisión de Codex, si toca.
-      if (eventName === 'Stop') {
-        if (isClosing(tabId)) return null; // al cerrarse, su proceso termina y el turno se da por acabado (ptys)
-        let answer;
-        if (event.superAsk) answer = await superpowers.answer(tabId, testcheck.facts(tabId));
-        else if (event.testsAsk) answer = await testcheck.answer(tabId);
-        else answer = await (event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal));
-        // El turno solo acaba si no se le retiene (para «Optimiza»: no aplicar con Claude trabajando).
-        if (!(answer && answer.decision === 'block')) turnsOpen.delete(tabId);
-        return answer;
-      }
-      // La tercera vez seguida que falla la misma orden: que pare y piense (loops.js).
-      if (eventName === 'PostToolUseFailure') return event && event.loopAsk ? loops.answer(tabId) : null;
-      // Al presentar un plan: la crítica de Codex, si toca.
-      if (eventName === 'PlanReview') return review.onPlan(tabId, event, signal);
-      if (eventName === 'ContextUpdate') {
-        contexts.refresh(tabId); // por si ha cambiado algún documento (se sabrá con el siguiente mensaje)
-        return contexts.pendingUpdate(tabId, { session: event.sessionId, signal });
-      }
-      if (eventName === 'ContextStart') {
-        contexts.restarted(tabId, { source: event.source, session: event.sessionId });
-        return contexts.pendingUpdate(tabId, { event: 'SessionStart', session: event.sessionId, signal });
-      }
-      if (eventName === 'PostToolUse') {
-        const tab = tabs.get(tabId);
-        const file = event && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file;
-        // Una ruta relativa se resuelve con la carpeta de trabajo de la sesión (puede ser
-        // una subcarpeta); el proyecto, para recordar lo avisado, es la carpeta de la pestaña.
-        if (!file || !tab || !tab.folder) return null;
-        // Cada aviso con su propio límite, por debajo del de la respuesta: si uno se retrasa,
-        // el otro llega igual. Lo que acaba fuera de plazo no se anota (lo comprueban antes).
-        const within = (promise) => Promise.race([promise, new Promise((resolve) => { setTimeout(resolve, NOTICE_LIMIT, null); })]);
-        const notices = (await Promise.all([
-          within(growth.edited(tab.folder, file, { base: event.cwd, budget: NOTICE_BUDGET, defer: true })),
-          within(secrets.edited(tab.folder, file, { base: event.cwd, budget: NOTICE_BUDGET, defer: true })),
-        ])).filter(Boolean);
-        // Solo se anota lo avisado si el aviso llega a Claude (si no, se repetirá).
-        if (signal && signal.aborted) return null;
-        notices.forEach((n) => n.commit());
-        const notice = notices.map((n) => n.notice).join('\n\n');
-        return notice ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: notice } } : null;
-      }
-      if (eventName !== 'UserPromptSubmit') return null;
-      const parts = [];
-      const styleText = style.update(tabId);
-      if (styleText) parts.push(styleText);
-      // «Codex asesora»: cuándo pedir la segunda opinión (o que se ha apagado), si la sesión no lo sabe.
-      const advisor = event && event.agentReport ? null : review.advisorNote(tabId, event && event.prompt, event && event.sessionId);
-      if (advisor) parts.push(advisor);
-      // SuperPowers: cómo trabajar (habilidades, agentes, pasada final), si la sesión no lo sabe.
-      const powers = event && event.agentReport ? null : superpowers.note(tabId, event);
-      if (powers) parts.push(powers);
-      // SuperPowers y una petición que parece un fallo: reproducirlo antes de arreglarlo.
-      const bug = event && event.agentReport ? null : superpowers.bugHint(tabId);
-      if (bug) parts.push(bug);
-      return parts.length ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: parts.join('\n\n') } } : null;
-    };
     hookServer.mcp = createMcp({
       name: 'claudes-codex',
       version: app.getVersion(),

@@ -385,7 +385,7 @@ Los atajos de la app funcionan también mientras escribes en la terminal. Muchos
 
 ```
 src/main/          proceso principal, una pieza por archivo
-  main.js            crea y une las piezas, y qué se hace con cada aviso de los hooks
+  main.js            crea y une las piezas
   launch.js          arranque de la sesión de una pestaña: conversación, cuenta, ajustes, plugins y herramientas
   stop-flow.js       qué se decide cuando Claude va a terminar (hook Stop), y en qué orden
   ipc.js             canales con la interfaz (los que usa preload.js)
@@ -427,6 +427,7 @@ src/main/          proceso principal, una pieza por archivo
   git-init.js        git local de SuperPowers, para que Codex pueda revisar
   turns.js           si un mensaje empieza un turno (el informe de un agente, no)
   hooks.js           servidor local que recibe los avisos de Claude Code
+  hook-routes.js     el reparto de esos avisos: a qué pieza llega cada uno y qué se le contesta
   context.js         contexto del proyecto: lo que recibe Claude y los cambios con la sesión abierta
   instructions.js    las instrucciones para todos los proyectos: las de partida y las guardadas
   context-cards.js   las fichas del contexto: cuándo se hacen, se guardan y se borran
