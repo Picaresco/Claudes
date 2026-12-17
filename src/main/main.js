@@ -412,6 +412,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     // El token de OpenRouter de los «Agentes de seguridad», cifrado en la carpeta de datos (guard-key.js).
     guardKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openrouter.key') });
+    guardKeys.ready(); // se descifra ya, una vez: hasta entonces el escudo solo tiene la variable de entorno
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
       model: () => models.codexModel('review'),

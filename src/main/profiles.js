@@ -14,8 +14,8 @@
 // plan; no es una clave) con el que Claude Code apunta en la conversación. Lo demás del contexto sigue
 // igual al cambiar de cuenta:
 //   - comparten (uniones a las carpetas del perfil principal) las conversaciones, los planes, las
-//     tareas, el historial de cambios, las habilidades, los plugins y lo que usan las sesiones para
-//     hablar entre ellas (SHARED);
+//     tareas, el historial de cambios, las habilidades, los plugins, las reglas y lo que usan las
+//     sesiones para hablar entre ellas (SHARED); y el CLAUDE.md del usuario es el mismo archivo;
 //   - se copian del principal sus ajustes (settings.json) y, de su .claude.json, solo los servidores
 //     MCP, lo aprobado de cada proyecto y lo de la bienvenida (SEEDED). Se copia al crear el perfil, al
 //     arrancar ClaudHome y al cambiar a él: entonces no hay ninguna sesión de ese perfil que escriba
@@ -24,13 +24,16 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { configDir } = require('./claude-config');
 const fsTree = require('./fs-tree');
 const { command } = require('./haiku');
 
 const PRINCIPAL = 'principal';
-const SHARED = ['projects', 'file-history', 'plans', 'tasks', 'todos', 'skills', 'plugins', 'dev-mods', 'chrome', 'sessions', 'session-env', 'paste-cache', 'downloads'];
+// rules: las reglas del usuario. Desde la 2.1.347, con CLAUDE_CONFIG_DIR Claude Code solo lee las de
+// la carpeta de la cuenta (y su CLAUDE.md: ver instructions en prepare).
+const SHARED = ['projects', 'file-history', 'plans', 'tasks', 'todos', 'skills', 'plugins', 'dev-mods', 'chrome', 'sessions', 'session-env', 'paste-cache', 'downloads', 'rules'];
 // La variable con la que quien lanza Claude Code le dice dónde está la base de su memoria (dentro,
 // projects\<proyecto>\memory). No está en su documentación: si un día deja de valer, vuelve a preguntar
 // al guardar la memoria y no se pierde nada.
@@ -113,6 +116,20 @@ function linksTo(link, target) {
   } catch { return false; }
 }
 
+// La huella del CLAUDE.md que se compartió por última vez con cada perfil (carpeta → sha256), en
+// state.json: no guarda el texto, solo sirve para saber si la cuenta lo ha cambiado.
+const SHARED_MARKS = 'claudeMdShared';
+const digest = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+// ¿Son el mismo archivo del disco (un enlace duro del otro)?
+function sameFile(a, b) {
+  try {
+    const x = fs.statSync(a, { bigint: true });
+    const y = fs.statSync(b, { bigint: true });
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch { return false; }
+}
+
 // ¿Llevan las dos rutas a la misma carpeta del disco? Más estricto que linksTo: no vale una unión rota
 // ni una que por el nombre parezca la misma y sea otra.
 function sameFolder(a, b) {
@@ -168,6 +185,8 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   // Deja la carpeta de un perfil lista: uniones a lo compartido y copia de ajustes y configuración.
   function prepare(dir) {
     const main = principalDir();
+    // Un registro que apuntara a la carpeta del principal: se cambiarían sus carpetas por uniones a sí mismas.
+    if (sameFolder(dir, main)) { log(`perfil en ${dir}: es la carpeta de la cuenta principal; no se prepara`); return; }
     fs.mkdirSync(dir, { recursive: true });
     for (const name of SHARED) {
       const target = path.join(main, name);
@@ -184,11 +203,51 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
     const history = path.join(main, 'history.jsonl');
     const mine = path.join(dir, 'history.jsonl');
     if (fs.existsSync(history) && !fs.existsSync(mine)) { try { fs.linkSync(history, mine); } catch { /* otro disco: cada uno el suyo */ } }
+    instructions(main, dir);
     const settings = path.join(main, 'settings.json');
     if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(dir, 'settings.json'));
     const from = readJson(globalFile(main, true));
     const into = path.join(dir, '.claude.json');
     if (from) writeJson(into, seedConfig(from, readJson(into)));
+  }
+
+  // Las instrucciones del usuario (CLAUDE.md del principal): desde la 2.1.347, con CLAUDE_CONFIG_DIR
+  // Claude Code no lee las de ~/.claude, solo el CLAUDE.md de la carpeta de la cuenta. Lo que propone su
+  // registro de cambios (un CLAUDE.md con «@~/.claude/CLAUDE.md») no carga nada: probado con la 2.1.352
+  // (con ~, con ruta relativa y con ruta completa, la sesión no veía lo importado; escrito en el CLAUDE.md
+  // de la cuenta, sí). Por eso es el mismo archivo (enlace duro, como history.jsonl): lo que se cambie en
+  // uno se ve en el otro. Si un editor guarda escribiendo otro archivo, el enlace se rompe: se vuelve a
+  // unir si la cuenta tiene lo mismo que el principal o lo que se compartió la última vez (su huella, en
+  // SHARED_MARKS); si la cuenta ha cambiado lo suyo, no se toca. El enlace nuevo se prepara aparte y
+  // sustituye al de antes de una vez: si no se puede, la cuenta se queda como estaba.
+  function instructions(main, dir) {
+    let global;
+    try { global = fs.realpathSync.native(path.join(main, 'CLAUDE.md')); } catch { return; } // sin instrucciones
+    const mine = path.join(dir, 'CLAUDE.md');
+    const key = path.resolve(dir).toLowerCase();
+    const marks = store.get(SHARED_MARKS, {}) || {};
+    const remember = () => {
+      const now = digest(fs.readFileSync(global));
+      if (marks[key] !== now) store.set(SHARED_MARKS, { ...(store.get(SHARED_MARKS, {}) || {}), [key]: now });
+    };
+    const tmp = path.join(dir, `.CLAUDE.md.claudhome-${process.pid}.tmp`);
+    try {
+      if (sameFile(global, mine)) { remember(); return; }
+      if (fs.existsSync(mine)) {
+        const own = fs.readFileSync(mine);
+        if (!own.equals(fs.readFileSync(global)) && digest(own) !== marks[key]) {
+          log(`perfil ${path.basename(dir)}: tiene su propio CLAUDE.md; no se cambia por el de la cuenta principal`);
+          return;
+        }
+      }
+      try { fs.unlinkSync(tmp); } catch { /* no había */ }
+      fs.linkSync(global, tmp);
+      fs.renameSync(tmp, mine);
+      remember();
+    } catch (err) {
+      try { fs.unlinkSync(tmp); } catch { /* no había */ }
+      log(`perfil ${path.basename(dir)}: no se han podido enlazar las instrucciones del usuario (${err.message})`);
+    }
   }
 
   // Una orden de Claude Code con el entorno de ese perfil (o de esa carpeta, si se da). → { code, stdout }
@@ -444,7 +503,13 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
         const link = path.join(dir, name);
         try { if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link); } catch { /* no estaba */ }
       }
-      try { if (fs.lstatSync(path.join(dir, 'history.jsonl')).nlink > 1) fs.unlinkSync(path.join(dir, 'history.jsonl')); } catch { /* no estaba */ }
+      // Los archivos compartidos con el principal se sueltan antes; si uno no se puede soltar, no se
+      // borra nada (al borrar, removeTree podría quitarle la marca de solo lectura al del principal).
+      for (const name of ['history.jsonl', 'CLAUDE.md']) {
+        let st;
+        try { st = fs.lstatSync(path.join(dir, name)); } catch { continue; } // no estaba
+        if (st.nlink > 1) fs.unlinkSync(path.join(dir, name));
+      }
       fsTree.removeTree(dir);
     } catch (err) {
       // La tarjeta se queda para volver a probar: si no, una cuenta nueva podría acabar en esa carpeta a
@@ -459,6 +524,8 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
         : 'No se ha podido quitar: ni cerrar su sesión ni borrar su carpeta (puede que algo la esté usando). Vuelve a probar en un momento.' };
     }
     save(saved().filter((x) => x.id !== id));
+    const marks = { ...(store.get(SHARED_MARKS, {}) || {}) };
+    if (delete marks[path.resolve(dir).toLowerCase()]) store.set(SHARED_MARKS, marks);
     log(`perfil ${id} quitado`);
     return { ok: true, reason: null };
   }

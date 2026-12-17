@@ -1,7 +1,7 @@
 {
   "name": "claudes",
   "productName": "Claudes",
-  "version": "0.56.1",
+  "version": "0.56.2",
   "description": "Sesiones de Claude Code en pestañas, una por carpeta",
   "main": "src/main/main.js",
   "private": true,
@@ -27,7 +27,7 @@
   "devDependencies": {
     "@electron/packager": "^20.3.0",
     "@eslint/js": "^10.0.1",
-    "electron": "^45.2.3",
+    "electron": "^45.8.1",
     "eslint": "^10.15.0",
     "globals": "^17.14.0"
   },

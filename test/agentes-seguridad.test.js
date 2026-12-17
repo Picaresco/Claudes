@@ -19,12 +19,20 @@ const TOKEN = ['sk', 'or', 'v1', 'a1b2c3d4'.repeat(8)].join('-');
 const OTHER = ['sk', 'or', 'v1', 'f0e1d2c3'.repeat(8)].join('-');
 
 // Un safeStorage de mentira: «cifra» dándole la vuelta y añadiendo una marca, para ver que en el
-// disco no queda el token tal cual.
-function fakeSafeStorage({ available = true } = {}) {
+// disco no queda el token tal cual. Solo con la forma asíncrona (la de antes está obsoleta desde
+// Electron 45): si el código usara la otra, fallaría. rotated: Windows ha cambiado la clave y pide
+// volver a cifrar (shouldReEncrypt); lo cifrado con la clave nueva lleva otra marca.
+function fakeSafeStorage({ available = true, rotated = false } = {}) {
+  const mark = rotated ? 'CIFRADO2:' : 'CIFRADO:';
   return {
-    isEncryptionAvailable: () => available,
-    encryptString: (s) => Buffer.from(`CIFRADO:${[...s].reverse().join('')}`, 'utf8'),
-    decryptString: (b) => { const t = b.toString('utf8'); if (!t.startsWith('CIFRADO:')) throw new Error('no se puede descifrar'); return [...t.slice(8)].reverse().join(''); },
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (s) => Buffer.from(`${mark}${[...s].reverse().join('')}`, 'utf8'),
+    decryptStringAsync: async (b) => {
+      const t = b.toString('utf8');
+      const m = ['CIFRADO2:', 'CIFRADO:'].find((x) => t.startsWith(x));
+      if (!m) throw new Error('no se puede descifrar');
+      return { result: [...t.slice(m.length)].reverse().join(''), shouldReEncrypt: rotated && m !== mark };
+    },
   };
 }
 
@@ -48,54 +56,146 @@ test('solo se acepta algo con forma de token de OpenRouter, sin espacios, saltos
 });
 
 // ── Dónde se guarda ──────────────────────────────────────────────────
-test('el token se guarda cifrado en la carpeta de datos: en el disco no está tal cual', (t) => {
+test('el token se guarda cifrado en la carpeta de datos: en el disco no está tal cual', async (t) => {
   const dir = tempDir(t);
   const file = path.join(dir, 'openrouter.key');
   const keys = createGuardKey({ safeStorage: fakeSafeStorage(), file, legacyFile: path.join(dir, 'no-hay.env') });
+  await keys.ready();
   assert.equal(keys.has(), false);
   assert.equal(keys.get(), null);
-  keys.set(TOKEN);
+  await keys.set(TOKEN);
   assert.equal(keys.has(), true);
   assert.equal(keys.get(), TOKEN);
   assert.ok(!fs.readFileSync(file).toString('utf8').includes(TOKEN), 'el token no puede quedar en claro');
-  // Otro arranque lo lee del disco.
-  assert.equal(createGuardKey({ safeStorage: fakeSafeStorage(), file }).get(), TOKEN);
+  // Otro arranque lo lee del disco (se descifra una vez, al arrancar).
+  const again = createGuardKey({ safeStorage: fakeSafeStorage(), file });
+  assert.equal(await again.ready(), TOKEN);
+  assert.equal(again.get(), TOKEN);
   // Cambiarlo y quitarlo.
-  keys.set(OTHER);
+  await keys.set(OTHER);
   assert.equal(keys.get(), OTHER);
   keys.clear();
   assert.equal(keys.has(), false);
   assert.equal(fs.existsSync(file), false);
 });
 
-test('sin cifrado disponible no se guarda nada (y el escudo no se enciende)', (t) => {
+test('si Windows ha cambiado su clave, el token se vuelve a cifrar con la nueva', async (t) => {
   const dir = tempDir(t);
-  const keys = createGuardKey({ safeStorage: fakeSafeStorage({ available: false }), file: path.join(dir, 'k') });
-  assert.equal(keys.canStore(), false);
-  assert.throws(() => keys.set(TOKEN), /cifrar/);
-  assert.equal(fs.existsSync(path.join(dir, 'k')), false);
-  assert.throws(() => createGuardKey({ safeStorage: fakeSafeStorage(), file: path.join(dir, 'k2') }).set('basura'), /no tiene la forma/);
+  const file = path.join(dir, 'openrouter.key');
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith('CIFRADO:'));
+  const keys = createGuardKey({ safeStorage: fakeSafeStorage({ rotated: true }), file });
+  assert.equal(await keys.ready(), TOKEN);
+  assert.ok(fs.readFileSync(file, 'utf8').startsWith('CIFRADO2:'), 'cifrado otra vez con la clave nueva');
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(TOKEN));
+  // Si se quita mientras se vuelve a cifrar, no reaparece en el disco.
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
+  let sealed;
+  const rotated = fakeSafeStorage({ rotated: true });
+  const slow = { ...rotated, encryptStringAsync: (s) => new Promise((resolve) => { sealed = () => resolve(rotated.encryptStringAsync(s)); }) };
+  const keys2 = createGuardKey({ safeStorage: slow, file });
+  const loading = keys2.ready();
+  await waitFor(() => sealed, () => 'no ha empezado a cifrar otra vez');
+  keys2.clear();
+  sealed();
+  await loading;
+  assert.equal(fs.existsSync(file), false, 'el token quitado no vuelve al disco');
 });
 
-test('guardar no sigue un enlace puesto en su sitio: lo sustituye', (t) => {
+test('quitar o cambiar el token mientras aún se descifra el de antes no lo hace volver', async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'openrouter.key');
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
+  // Un descifrado que tarda: se quita el token antes de que acabe.
+  let go;
+  const slow = { ...fakeSafeStorage(), decryptStringAsync: (b) => new Promise((resolve) => { go = () => resolve(fakeSafeStorage().decryptStringAsync(b)); }) };
+  const keys = createGuardKey({ safeStorage: slow, file });
+  const loading = keys.ready();
+  await waitFor(() => go, () => 'no ha empezado a descifrar');
+  keys.clear();
+  go();
+  await loading;
+  assert.equal(keys.get(), null, 'el token quitado no vuelve');
+  assert.equal(fs.existsSync(file), false);
+  // Y si se quita mientras se cifra uno nuevo, tampoco se guarda ese.
+  let sealed;
+  const slowSeal = { ...fakeSafeStorage(), encryptStringAsync: (s) => new Promise((resolve) => { sealed = () => resolve(fakeSafeStorage().encryptStringAsync(s)); }) };
+  const other = createGuardKey({ safeStorage: slowSeal, file });
+  await other.ready();
+  const saving = other.set(OTHER);
+  await waitFor(() => sealed, () => 'no ha empezado a cifrar');
+  other.clear();
+  sealed();
+  assert.equal(await saving, false, 'dice que no se ha guardado');
+  assert.equal(other.get(), null);
+  assert.equal(fs.existsSync(file), false);
+  // Quitado justo después de pedir guardarlo, antes de que empiece a cifrar (lo vio Codex).
+  const quick = createGuardKey({ safeStorage: fakeSafeStorage(), file });
+  const p = quick.set(TOKEN);
+  quick.clear();
+  assert.equal(await p, false);
+  assert.equal(quick.get(), null);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(await quick.set(OTHER), true);
+});
+
+test('si se quita el token mientras se guarda, la rueda no dice que se ha guardado ni enciende nada', async (t) => {
+  const dir = tempDir(t);
+  let sealed;
+  const slow = { ...fakeSafeStorage(), encryptStringAsync: (s) => new Promise((resolve) => { sealed = () => resolve(fakeSafeStorage().encryptStringAsync(s)); }) };
+  const keys = createGuardKey({ safeStorage: slow, file: path.join(dir, 'k'), legacyFile: path.join(dir, 'no.env') });
+  const saved = {};
+  const ipc = fakeIpc();
+  const trusted = { frame: { url: 'file:///app/index.html' } };
+  createGuardIpc({ ipcMain: ipc, keys, store: { get: (k, d) => (k in saved ? saved[k] : d), set: (k, v) => { saved[k] = v; }, flush: () => {} }, isTrusted: (e) => e.sender === trusted, envKey: () => OTHER });
+  const saving = ipc.call('guard:setKey', trusted, TOKEN);
+  await waitFor(() => sealed, () => 'no ha empezado a cifrar');
+  await ipc.call('guard:clearKey', trusted);
+  sealed();
+  const res = await saving;
+  assert.equal(res.ok, false);
+  assert.equal(saved.guardEnabled, false, 'el escudo sigue apagado, aunque haya clave en la variable');
+  assert.equal(keys.has(), false);
+});
+
+test('sin cifrado disponible no se guarda nada (y el escudo no se enciende)', async (t) => {
+  const dir = tempDir(t);
+  const keys = createGuardKey({ safeStorage: fakeSafeStorage({ available: false }), file: path.join(dir, 'k') });
+  await keys.ready();
+  assert.equal(keys.canStore(), false);
+  await assert.rejects(() => keys.set(TOKEN), /cifrar/);
+  assert.equal(fs.existsSync(path.join(dir, 'k')), false);
+  await assert.rejects(() => createGuardKey({ safeStorage: fakeSafeStorage(), file: path.join(dir, 'k2') }).set('basura'), /no tiene la forma/);
+});
+
+test('al arrancar, un enlace puesto en el sitio del token no se lee', async (t) => {
+  const dir = tempDir(t);
+  const real = path.join(dir, 'de-verdad.key');
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file: real }).set(TOKEN);
+  const file = path.join(dir, 'openrouter.key');
+  try { fs.symlinkSync(real, file, 'file'); } catch { t.skip('este equipo no deja crear enlaces'); return; }
+  assert.equal(await createGuardKey({ safeStorage: fakeSafeStorage(), file }).ready(), null);
+});
+
+test('guardar no sigue un enlace puesto en su sitio: lo sustituye', async (t) => {
   const dir = tempDir(t);
   const target = path.join(dir, 'otro-sitio.txt');
   fs.writeFileSync(target, 'no tocar');
   const file = path.join(dir, 'openrouter.key');
   try { fs.symlinkSync(target, file, 'file'); } catch { t.skip('este equipo no deja crear enlaces'); return; }
-  createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
   assert.equal(fs.readFileSync(target, 'utf8'), 'no tocar');
   assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
 });
 
-test('la clave que ya había en .openrouter\\clave.env se puede importar, y la copia en claro borrar', (t) => {
+test('la clave que ya había en .openrouter\\clave.env se puede importar, y la copia en claro borrar', async (t) => {
   const dir = tempDir(t);
   const legacyFile = path.join(dir, 'clave.env');
   const keys = createGuardKey({ safeStorage: fakeSafeStorage(), file: path.join(dir, 'k'), legacyFile });
   assert.equal(keys.legacy(), null);
   fs.writeFileSync(legacyFile, `# comentario\nOPENROUTER_API_KEY=${TOKEN}\n`);
   assert.equal(keys.legacy(), TOKEN);
-  keys.set(keys.legacy());
+  await keys.set(keys.legacy());
   assert.equal(keys.get(), TOKEN);
   keys.removeLegacy();
   assert.equal(fs.existsSync(legacyFile), false);
@@ -123,6 +223,23 @@ function ipcFixture(t, { legacy = false, available = true } = {}) {
   createGuardIpc({ ipcMain: ipc, keys, store, isTrusted: (e) => e.sender === trusted, onOff: () => stopped.push(1), log: (s) => logs.push(s) });
   return { ipc, keys, saved, logs, stopped, trusted, legacyFile, flushed, failFlush: (v) => { flushFails = v; } };
 }
+
+test('la rueda no dice nada del token hasta haberlo leído: ni que no hay ni que no se puede cifrar', async (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'k');
+  await createGuardKey({ safeStorage: fakeSafeStorage(), file }).set(TOKEN);
+  let go;
+  const slow = { ...fakeSafeStorage(), isAsyncEncryptionAvailable: () => new Promise((resolve) => { go = () => resolve(true); }) };
+  const keys = createGuardKey({ safeStorage: slow, file, legacyFile: path.join(dir, 'no.env') });
+  const saved = { guardEnabled: true };
+  const ipc = fakeIpc();
+  const trusted = { frame: { url: 'file:///app/index.html' } };
+  createGuardIpc({ ipcMain: ipc, keys, store: { get: (k, d) => (k in saved ? saved[k] : d), set: (k, v) => { saved[k] = v; }, flush: () => {} }, isTrusted: (e) => e.sender === trusted });
+  const asked = ipc.call('guard:get', trusted);
+  await waitFor(() => go, () => 'no ha empezado a mirar el cifrado');
+  go();
+  assert.deepEqual(await asked, { enabled: true, hasKey: true, stored: true, legacy: false, legacySame: false, canStore: true });
+});
 
 test('apagado de serie; lo que ve la interfaz nunca lleva el token', async (t) => {
   const f = ipcFixture(t);
@@ -218,12 +335,13 @@ test('si no se puede borrar, se dice: ni el token ni la copia antigua se dan por
   const file = path.join(dir, 'k');
   const legacyFile = path.join(dir, 'clave.env');
   const keys = createGuardKey({ safeStorage: fakeSafeStorage(), file, legacyFile });
-  keys.set(TOKEN);
+  await keys.set(TOKEN);
   fs.writeFileSync(legacyFile, `OPENROUTER_API_KEY=${TOKEN}\n`);
   const realUnlink = fs.unlinkSync;
   t.after(() => { fs.unlinkSync = realUnlink; });
   fs.unlinkSync = () => { throw Object.assign(new Error('el archivo está en uso'), { code: 'EBUSY' }); };
   assert.throws(() => keys.clear(), /en uso/);
+  assert.equal(keys.get(), null, 'aunque siga en el disco, esta sesión ya no lo usa');
   assert.throws(() => keys.removeLegacy(), /en uso/);
   fs.unlinkSync = realUnlink;
   // Lo que ya no está no es un error.

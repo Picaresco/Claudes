@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.56.2 — 2026-12-17
+- Las cuentas de Claude añadidas vuelven a seguir tus instrucciones generales (el CLAUDE.md de tu cuenta principal y sus reglas). Desde Claude Code 2.1.347 las ignoraban sin avisar. Si una cuenta tiene sus propias instrucciones, no se tocan.
+- Más seguro: la app usa Electron 45.8.1, con los arreglos de seguridad de Chromium y Node.js de las últimas semanas.
+- El token de OpenRouter se guarda con la forma de cifrar nueva de Electron (la anterior va a desaparecer). El que ya tenías se sigue leyendo; si Windows cambia su clave, se vuelve a cifrar solo, y un token que quitas ya no puede volver aunque lo quites mientras se guarda.
+
 ## 0.56.1 — 2026-12-16
 - «Agentes de seguridad» en la rueda de opciones (sección Codex): enciende o apaga el escudo (DeepSeek y GLM). Viene apagado. Al encenderlo por primera vez pide tu token de OpenRouter, con los pasos para crearlo; si ya lo tenías en .openrouter\clave.env, ofrece usarlo y borrar esa copia sin cifrar. Apagado, no se envía nada a OpenRouter.
 - El token se guarda cifrado con el sistema de Windows, nunca en claro ni en el registro, y no se vuelve a enseñar. Antes estaba en un archivo de texto que cualquier programa podía leer.

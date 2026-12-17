@@ -244,6 +244,108 @@ test('una carpeta propia vacía se cambia por la unión; con algo dentro, no se 
   assert.ok(fs.existsSync(path.join(dir, 'skills', 'mia.md')));
 });
 
+// Desde la 2.1.347, con CLAUDE_CONFIG_DIR Claude Code no lee las instrucciones de ~/.claude: solo el
+// CLAUDE.md y las reglas de la carpeta de la cuenta.
+test('una cuenta añadida lee las instrucciones y las reglas del principal: el mismo archivo y la misma carpeta', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  fs.writeFileSync(path.join(s.principal, 'CLAUDE.md'), 'Responde en español.\n');
+  fs.mkdirSync(path.join(s.principal, 'rules'));
+  fs.writeFileSync(path.join(s.principal, 'rules', 'estilo.md'), 'Frases cortas.\n');
+  await s.profiles.add();
+  const dir = path.join(s.root, 'cuenta-2');
+  const mine = path.join(dir, 'CLAUDE.md');
+  assert.equal(fs.readFileSync(mine, 'utf8'), 'Responde en español.\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'rules', 'estilo.md'), 'utf8'), 'Frases cortas.\n');
+  // Es el mismo archivo: lo que se cambie en uno se ve en el otro, sin copias que se queden viejas.
+  fs.appendFileSync(path.join(s.principal, 'CLAUDE.md'), 'Sin tecnicismos.\n');
+  assert.equal(fs.readFileSync(mine, 'utf8'), 'Responde en español.\nSin tecnicismos.\n');
+  // Al quitar la cuenta, lo del principal sigue ahí.
+  await s.profiles.remove('cuenta-2');
+  assert.equal(fs.readFileSync(path.join(s.principal, 'CLAUDE.md'), 'utf8'), 'Responde en español.\nSin tecnicismos.\n');
+  assert.ok(fs.existsSync(path.join(s.principal, 'rules', 'estilo.md')));
+});
+
+test('las instrucciones del principal llegan a una cuenta que ya estaba, y nunca pisan las suyas', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid', 'cuenta-3': 'otra@ejemplo.invalid' } });
+  await s.profiles.add();
+  await s.profiles.add();
+  const two = path.join(s.root, 'cuenta-2', 'CLAUDE.md');
+  const three = path.join(s.root, 'cuenta-3', 'CLAUDE.md');
+  assert.equal(fs.existsSync(two), false); // sin instrucciones en el principal, no se crea nada
+  fs.writeFileSync(three, 'Lo mío.\n'); // escritas en la cuenta
+  fs.writeFileSync(path.join(s.principal, 'CLAUDE.md'), 'Globales.\n'); // las escribe después
+  s.profiles.ensure();
+  assert.equal(fs.readFileSync(two, 'utf8'), 'Globales.\n');
+  assert.equal(fs.readFileSync(three, 'utf8'), 'Lo mío.\n');
+  // Si el enlace se ha roto (un editor que guarda con otro archivo) y el contenido es el mismo, se
+  // vuelve a unir; si es distinto, no se toca.
+  fs.unlinkSync(two);
+  fs.writeFileSync(two, 'Globales.\n');
+  s.profiles.ensure();
+  fs.appendFileSync(path.join(s.principal, 'CLAUDE.md'), 'Más.\n');
+  assert.equal(fs.readFileSync(two, 'utf8'), 'Globales.\nMás.\n');
+  assert.equal(fs.readFileSync(three, 'utf8'), 'Lo mío.\n');
+});
+
+test('si el principal se guarda escribiendo otro archivo, la cuenta recibe lo nuevo; si la cuenta cambió lo suyo, no', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid', 'cuenta-3': 'otra@ejemplo.invalid' } });
+  const global = path.join(s.principal, 'CLAUDE.md');
+  fs.writeFileSync(global, 'Versión 1.\n');
+  await s.profiles.add();
+  await s.profiles.add();
+  const two = path.join(s.root, 'cuenta-2', 'CLAUDE.md');
+  const three = path.join(s.root, 'cuenta-3', 'CLAUDE.md');
+  // Un editor que guarda con un archivo nuevo: el enlace se rompe y las cuentas se quedan con la versión 1.
+  fs.unlinkSync(global);
+  fs.writeFileSync(global, 'Versión 2.\n');
+  // En la cuenta 3, el usuario cambia lo suyo (también con un archivo nuevo).
+  fs.unlinkSync(three);
+  fs.writeFileSync(three, 'Mi versión.\n');
+  s.profiles.ensure();
+  assert.equal(fs.readFileSync(two, 'utf8'), 'Versión 2.\n');
+  fs.appendFileSync(global, 'Y 3.\n');
+  assert.equal(fs.readFileSync(two, 'utf8'), 'Versión 2.\nY 3.\n', 'vuelve a ser el mismo archivo');
+  assert.equal(fs.readFileSync(three, 'utf8'), 'Mi versión.\n');
+});
+
+test('si no se puede volver a enlazar, la cuenta no se queda sin sus instrucciones', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  fs.writeFileSync(path.join(s.principal, 'CLAUDE.md'), 'Globales.\n');
+  await s.profiles.add();
+  const two = path.join(s.root, 'cuenta-2', 'CLAUDE.md');
+  fs.unlinkSync(two);
+  fs.writeFileSync(two, 'Globales.\n');
+  const realLink = fs.linkSync;
+  t.after(() => { fs.linkSync = realLink; });
+  fs.linkSync = () => { throw Object.assign(new Error('otro disco'), { code: 'EXDEV' }); };
+  s.profiles.ensure();
+  fs.linkSync = realLink;
+  assert.equal(fs.readFileSync(two, 'utf8'), 'Globales.\n');
+});
+
+test('una cuenta registrada con la carpeta del principal no se prepara: nada de uniones a sí misma', async (t) => {
+  const s = setup(t);
+  s.data.claudeProfiles = [{ id: 'cuenta-9', dir: s.principal, email: null }];
+  s.profiles.ensure();
+  assert.equal(fs.existsSync(path.join(s.principal, 'rules')), false);
+  for (const name of fs.readdirSync(s.principal)) assert.ok(!fs.lstatSync(path.join(s.principal, name)).isSymbolicLink(), name);
+});
+
+test('al quitar una cuenta, si no se puede soltar el CLAUDE.md compartido, no se borra nada', async (t) => {
+  const s = setup(t, { logins: { 'cuenta-2': 'techsupport@ejemplo.invalid' } });
+  fs.writeFileSync(path.join(s.principal, 'CLAUDE.md'), 'Globales.\n');
+  await s.profiles.add();
+  const dir = path.join(s.root, 'cuenta-2');
+  const realUnlink = fs.unlinkSync;
+  t.after(() => { fs.unlinkSync = realUnlink; });
+  fs.unlinkSync = (p) => { if (path.basename(p) === 'CLAUDE.md') throw Object.assign(new Error('en uso'), { code: 'EBUSY' }); return realUnlink(p); };
+  const res = await s.profiles.remove('cuenta-2');
+  fs.unlinkSync = realUnlink;
+  assert.equal(res.ok, false);
+  assert.ok(fs.existsSync(path.join(dir, 'CLAUDE.md')), 'la carpeta de la cuenta no se ha borrado a medias');
+  assert.equal(fs.readFileSync(path.join(s.principal, 'CLAUDE.md'), 'utf8'), 'Globales.\n');
+});
+
 // Pasó en la prueba real: el navegador tenía abierta la cuenta principal y la página no preguntó.
 test('si se entra con una cuenta que ya está, se cierra esa sesión y se explica cómo entrar con la otra', async (t) => {
   const s = setup(t, { logins: { 'cuenta-2': 'marketing@ejemplo.invalid' } });

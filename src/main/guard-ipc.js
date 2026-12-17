@@ -6,13 +6,17 @@
 // ipcMain · keys: guard-key.js · store: state.json · isTrusted(evento) · envKey(): la de la variable
 // OPENROUTER_API_KEY, si la hay (la misma regla que usa el escudo en main.js) · onOff(): corta las
 // delegaciones en marcha (review.stopGuard) · log: registro de la app.
+// Mientras se guardaba, se ha quitado el token o se ha puesto otro: manda lo último, y no se enciende nada.
+const SUPERSEDED = 'Mientras se guardaba, el token se ha quitado o se ha cambiado por otro: queda lo último que hiciste.';
+
 function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, onOff = () => {}, log = () => {} }) {
   const enabled = () => store.get('guardEnabled', false) === true;
   // hasKey: hay con qué trabajar (la guardada o la de la variable); stored: la guardada y cifrada.
   const hasKey = () => keys.has() || Boolean(envKey());
   // legacySame: la copia en claro de antes es el mismo token que el guardado (solo entonces se ofrece borrarla).
   const info = () => { const old = keys.legacy(); return { enabled: enabled() && hasKey(), hasKey: hasKey(), stored: keys.has(), legacy: Boolean(old), legacySame: Boolean(old && old === keys.get()), canStore: keys.canStore() }; };
-  const check = (e) => { if (!isTrusted(e)) throw new Error('no permitido'); };
+  // Antes de contestar, el token guardado ya leído (se descifra una vez, al arrancar: keys.ready).
+  const check = async (e) => { if (!isTrusted(e)) throw new Error('no permitido'); await keys.ready(); };
   // Devuelve si ha quedado guardado en disco: si no, vale para esta sesión, pero al reiniciar podría
   // volver lo de antes (y eso se dice).
   const turn = (on) => {
@@ -25,24 +29,26 @@ function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, 
   };
   const withSave = (saved, res) => (saved ? res : { ...res, saveError: true });
 
-  ipcMain.handle('guard:get', (e) => { check(e); return info(); });
+  ipcMain.handle('guard:get', async (e) => { await check(e); return info(); });
 
   // Encender sin token no enciende nada: la interfaz pide el token (needsKey).
-  ipcMain.handle('guard:set', (e, on) => {
-    check(e);
+  ipcMain.handle('guard:set', async (e, on) => {
+    await check(e);
     if (on && !hasKey()) return { ...info(), needsKey: true };
     return withSave(turn(Boolean(on)), info());
   });
 
   // Guardar el primer token enciende los agentes («Guardar y encender»); cambiarlo no toca el
   // interruptor. Un error dice por qué, sin repetir lo escrito.
-  ipcMain.handle('guard:setKey', (e, token) => {
-    check(e);
+  ipcMain.handle('guard:setKey', async (e, token) => {
+    await check(e);
     const first = !keys.has();
-    try { keys.set(typeof token === 'string' ? token : ''); } catch (err) {
+    let stored;
+    try { stored = await keys.set(typeof token === 'string' ? token : ''); } catch (err) {
       log('agentes de seguridad: no se ha guardado el token (forma o cifrado)');
       return { ...info(), ok: false, error: err.message };
     }
+    if (!stored) return { ...info(), ok: false, error: SUPERSEDED };
     log(`agentes de seguridad: token de OpenRouter ${first ? 'guardado' : 'cambiado'} (cifrado)`);
     const saved = first ? turn(true) : true;
     return withSave(saved, { ...info(), ok: true });
@@ -50,17 +56,19 @@ function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, 
 
   // La clave de antes, en claro en .openrouter\clave.env: se guarda cifrada (la copia en claro sigue
   // ahí hasta que se borre con guard:removeLegacy).
-  ipcMain.handle('guard:importLegacy', (e) => {
-    check(e);
+  ipcMain.handle('guard:importLegacy', async (e) => {
+    await check(e);
     const old = keys.legacy();
     if (!old) return { ...info(), ok: false, error: 'No hay ninguna clave en .openrouter\\clave.env.' };
-    try { keys.set(old); } catch (err) { return { ...info(), ok: false, error: err.message }; }
+    let stored;
+    try { stored = await keys.set(old); } catch (err) { return { ...info(), ok: false, error: err.message }; }
+    if (!stored) return { ...info(), ok: false, error: SUPERSEDED };
     log('agentes de seguridad: importada la clave de .openrouter\\clave.env (cifrada)');
     return withSave(turn(true), { ...info(), ok: true });
   });
 
-  ipcMain.handle('guard:removeLegacy', (e) => {
-    check(e);
+  ipcMain.handle('guard:removeLegacy', async (e) => {
+    await check(e);
     // Solo si es el mismo token que el guardado (comprobado ahora, por si el archivo ha cambiado mientras
     // se preguntaba): si no, borrarlo perdería una clave que ClaudHome no tiene.
     const old = keys.legacy();
@@ -74,8 +82,8 @@ function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, 
   });
 
   // Quitar el token apaga los agentes aunque el borrado falle (y entonces se dice).
-  ipcMain.handle('guard:clearKey', (e) => {
-    check(e);
+  ipcMain.handle('guard:clearKey', async (e) => {
+    await check(e);
     let error = null;
     try { keys.clear(); } catch (err) { error = err; }
     const saved = turn(false);
