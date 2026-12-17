@@ -231,9 +231,7 @@ test('antes de retomar, el arranque pasa por esa comprobación', () => {
   // …y antes de lanzar nada: después de mirar quién más tiene la conversación.
   assert.equal(launch.indexOf('handoff.gate(') > launch.indexOf('ptys.release('), true);
   assert.equal(launch.indexOf('handoff.gate(') < launch.indexOf('ptys.spawn(o.id, cmd.file'), true);
-  const main = read('main/main.js');
-  assert.match(main, /createHandoff\(\{/);
-  assert.match(main, /get handoff\(\) \{ return handoff; \}/);
+  // Que main.js lo cree y se lo pase al arranque: main-forma.test.js.
 });
 
 test('la pestaña lo explica en español: Intro la trae y N empieza otra', async () => {

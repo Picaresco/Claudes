@@ -337,5 +337,5 @@ test('la ventana ya no marca el ritmo de las pulsaciones: se lo pide al proceso 
   assert.match(exit, /api\.ptyLeave\(/);
   assert.doesNotMatch(exit, /\\x03|sleep\(|setTimeout/); // ni Ctrl+C ni esperas propias
   assert.match(read('src/preload/preload.js'), /ptyLeave: \(id\) => ipcRenderer\.invoke\('pty:leave'/);
-  assert.match(read('src/main/ipc.js'), /ipcMain\.handle\('pty:leave'/);
+  // Que el proceso principal atienda pty:leave lo prueba ipc-canales.test.js (cada canal del puente).
 });

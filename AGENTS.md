@@ -43,11 +43,14 @@ npm start                         # la app desde el código
   de Codex de mentira), `test/fake-window.js`.
 - **Nada de esperas fijas** (`setTimeout` de 200 ms y a ver): espera a la condición con `waitFor`.
   Las esperas fijas fallan en GitHub, que es más lento.
-- **Ojo: aún hay pruebas que leen el código como texto** (`assert.match(main, /…/)`), sobre todo de
-  cómo `main.js` une las piezas al arrancar. Si una reordenación sin cambio de comportamiento rompe
-  una, comprueba que el comportamiento sigue igual, ajusta la prueba y dilo. Las pruebas nuevas, del
-  comportamiento con `test/fakes.js`, como `avisos-reparto.test.js` (avisos de Claude Code),
-  `ipc-canales.test.js` (canales con la interfaz) y `arranque-sesion.test.js` (arranque de una sesión).
+- **Ojo: aún hay pruebas que leen el código como texto** (`assert.match(codigo, /…/)`), sobre todo
+  de la interfaz. Las de `main.js` están todas juntas en `main-forma.test.js`: solo el orden en que
+  crea y une las piezas, que no se puede probar sin arrancar Electron entero. Si una reordenación sin
+  cambio de comportamiento rompe una, comprueba que el comportamiento sigue igual, ajusta la prueba y
+  dilo. Las pruebas nuevas, del comportamiento con `test/fakes.js`, como `avisos-reparto.test.js`
+  (avisos de Claude Code), `ipc-canales.test.js` (canales con la interfaz), `arranque-sesion.test.js`
+  (arranque de una sesión) y `main-piezas.test.js` (lo que `main.js` une: git local, entorno de los
+  ayudantes, avisos de sesión y cierre).
 - `scripts/check.mjs` comprueba que cada `#id` de la interfaz existe en `index.html`, que cada
   `api.x()` existe en el puente, que cada canal tiene quien lo atienda y que la versión tiene su
   sección en `CHANGELOG.md`, y que la lista de piezas del README está al día. Avisa (sin fallar) de los archivos que llegan a 1 000 líneas: revisa
@@ -60,7 +63,7 @@ npm start                         # la app desde el código
 
 | Para… | Mira |
 | --- | --- |
-| Un canal nuevo entre la interfaz y el proceso principal | El manejador en `ipc.js` (o en su `*-ipc.js`, como `guard-ipc.js`), `preload.js` y el `api.x()` en `ui/` |
+| Un canal nuevo entre la interfaz y el proceso principal | El manejador en el `*-ipc.js` de su área (sesiones, cuentas, Codex, paneles, contexto, ajustes, escudo; lo común, en `ipc.js`, que los une), `preload.js` y el `api.x()` en `ui/`. `ipc-canales.test.js` falla si un canal del puente no tiene quien lo atienda o se registra dos veces |
 | Algo que pasa cuando Claude Code avisa (hooks) | `hooks.js` (servidor), `hook-routes.js` (qué se hace con cada aviso; sus pruebas, `avisos-reparto.test.js`), `stop-flow.js` (al pararse Claude) |
 | Cómo arranca una sesión (argumentos, `--settings`, variables) | `launch.js`, `ptys.js`, `sessions.js` |
 | Codex (segunda opinión, revisión, planes) | `review.js`, `codex.js`, `mcp.js`, `codex-refusal.js` (cuándo se ha negado) |

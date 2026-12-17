@@ -657,13 +657,8 @@ test('los ayudantes de una pestaña usan su cuenta aunque esté en uso otra; si 
   assert.equal(s.profiles.has('cuenta-9'), false);
 });
 
-test('en main.js: los ayudantes preguntan con la cuenta que se les dice, y un arranque en marcha cuenta como uso de su cuenta', () => {
-  const main = ['main.js', 'launch.js'].map((name) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', name), 'utf8')).join('\n').replace(/\r\n/g, '\n');
-  // Sin entorno (la cuenta ya no está), haikuEnv no inventa otro.
-  assert.match(main, /const haikuEnv = \(profile\) => \{\n\s+const own = profiles \? profiles\.envOf\(profile\) : \{\};\n\s+if \(!own\) return null;/);
-  // Que un arranque en marcha cuente como uso de su cuenta, y no arranque con otra, lo prueba arranque-sesion.test.js.
-  assert.match(main, /profiles\.inUse = \(id\) => \[\.\.\.startingWith\.values\(\)\]\.includes\(id\) \|\|/);
-});
+// Que los ayudantes pregunten con la cuenta que se les dice, y que una cuenta siga en uso mientras arranca:
+// main-piezas.test.js.
 
 // Para saber si Claude Code dejará seguir una conversación con una cuenta (sessions.owner) hace falta el
 // identificador de la cuenta de cada perfil: está en su .claude.json, junto al correo y el plan.

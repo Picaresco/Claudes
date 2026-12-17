@@ -66,7 +66,7 @@ test('«Crear git aquí» está en la ventanita de SuperPowers y llega al proces
   const html = read('renderer', 'index.html');
   assert.match(html, /<div id="sp-pop-git" class="sp-pop-git" hidden>[\s\S]*?<button id="sp-pop-git-go"[^>]*>Crear git aquí<\/button>/);
   assert.match(read('preload', 'preload.js'), /powerGit: \(tabId\) => ipcRenderer\.invoke\('superpowers:git', String\(tabId\)\)/);
-  assert.match(read('main', 'ipc.js'), /ipcMain\.handle\('superpowers:git', \(_e, tabId\) => gitHere\(String\(tabId\)\)\)/);
+  // Y que el canal llame a gitHere con la pestaña: ipc-canales.test.js.
   // Con Claude trabajando no se ofrece: la foto de partida se llevaría sus cambios a medias.
   assert.match(read('renderer', 'ui', 'superpowers.js'), /go\.disabled = gitBusy \|\| working;/);
 });

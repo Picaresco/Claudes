@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const path = require('path');
 const { NetLog, redact, isPublic, isPublicHost, externalTargets } = require('../src/main/netlog');
 const { toolInputSummary } = require('../src/main/hooks');
 const { tempDir } = require('./helpers');
@@ -175,10 +174,7 @@ test('la clave se tapa antes de recortar, y no sale ni en el destino ni en el ar
   assert.ok(log.entries().filter((e) => e.kind === 'mcp').every((e) => e.detail.length <= 200));
 });
 
-test('los registros viejos se borran también con la app abierta', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /setInterval\(\(\) => logger\.clean\(\), 6 \* 3600 \* 1000\)\.unref\(\)/);
-});
+// Que los registros viejos se borren también con la app abierta: main-forma.test.js.
 
 test('NetLog no retiene en memoria las entradas que ya han salido de la lista', (t) => {
   const { log } = makeLog(t);

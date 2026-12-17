@@ -17,7 +17,10 @@ const DEPS = ['store', 'wm', 'ptys', 'pasteboard', 'hookServer', 'contexts', 'lo
 function setup(t, { answers = {}, props = {}, deps = {} } = {}) {
   const handlers = new Map();
   const listeners = new Map();
-  const ipcMain = { handle: (channel, fn) => handlers.set(channel, fn), on: (channel, fn) => listeners.set(channel, fn) };
+  // Electron no deja registrar dos veces el mismo canal con handle; con on, el segundo se sumaría al
+  // primero. Aquí, cualquier repetición es un fallo (al partir ipc.js en áreas, un canal en dos sitios).
+  const once = (map, channel, fn) => { assert.ok(!map.has(channel), `el canal ${channel} se registra dos veces`); map.set(channel, fn); };
+  const ipcMain = { handle: (channel, fn) => once(handlers, channel, fn), on: (channel, fn) => once(listeners, channel, fn) };
   const f = fakes(DEPS, answers, props);
   const p = f.parts;
   const tabs = new Tabs();
@@ -44,6 +47,20 @@ function setup(t, { answers = {}, props = {}, deps = {} } = {}) {
   };
   return { ...f, tabs, dir, invoke, emit, handlers, listeners };
 }
+
+// ── Todos los canales ────────────────────────────────────────────────
+
+test('cada canal del puente tiene quien lo atienda al registrar los canales, y ninguno sobra', (t) => {
+  const s = setup(t, { deps: { DEV: true } });
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'preload.js'), 'utf8');
+  const wanted = { invoke: new Set(), send: new Set() };
+  for (const [, kind, channel] of preload.matchAll(/(invoke|send|sendSync)\('([\w:-]+)'/g)) wanted[kind === 'invoke' ? 'invoke' : 'send'].add(channel);
+  for (const channel of wanted.invoke) assert.ok(s.handlers.has(channel), `nadie contesta ${channel}`);
+  for (const channel of wanted.send) assert.ok(s.listeners.has(channel), `nadie escucha ${channel}`);
+  // Y lo registrado lo usa el puente (un canal que nadie llama es código muerto o un nombre mal escrito).
+  for (const channel of s.handlers.keys()) assert.ok(wanted.invoke.has(channel), `${channel} se atiende pero el puente no lo usa`);
+  for (const channel of s.listeners.keys()) assert.ok(wanted.send.has(channel), `${channel} se escucha pero el puente no lo usa`);
+});
 
 // ── Pestañas: abrir y cerrar pasan por su cola ───────────────────────
 
@@ -151,4 +168,34 @@ test('«abrir el Log»: el archivo de hoy si se puede abrir; si no, la carpeta d
   none.emit('netlog:openFile');
   assert.deepEqual(none.of('shell.openPath'), [[logs(none.dir)]]);
   assert.ok(fs.existsSync(logs(none.dir)), 'la carpeta se crea si no estaba');
+});
+
+// ── Cuentas y SuperPowers ────────────────────────────────────────────
+
+test('antes de cambiar de cuenta, solo cuentan las pestañas que la app conoce, y a la interfaz solo vuelve la respuesta', async (t) => {
+  let seen = null;
+  const sessions = { findClaude: () => null, standing: (list, owner, known) => { seen = { list, owner, known }; return { ask: ['t1'], free: [] }; } };
+  const saved = { tabs: [{ id: 't1', cwd: 'C:/p', sessionId: 's1' }, null] };
+  const s = setup(t, { answers: { 'store.get': (key, d) => (key === 'ui' ? saved : d), 'profiles.accountOf': 'uuid-2' }, deps: { sessions } });
+  Object.assign(s.tabs.ensure('t2'), { folder: 'C:/q', session: 's2' }); // con sesión abierta, sin guardar aún
+  const asked = [{ id: 't1', cwd: 'C:/p', sessionId: 's1' }];
+  assert.deepEqual(await s.invoke('profiles:crossing', 'cuenta-2', asked), { ask: ['t1'], free: [] });
+  assert.deepEqual(s.of('profiles.accountOf'), [['cuenta-2']]);
+  assert.equal(seen.list, asked);
+  assert.equal(seen.owner, 'uuid-2');
+  // Conocidas: la guardada (también dormida) y la que tiene sesión; una que la interfaz invente, no.
+  assert.equal(seen.known({ id: 't1', cwd: 'C:/p', sessionId: 's1' }), true);
+  assert.equal(seen.known({ id: 't2', cwd: 'C:/q', sessionId: 's2' }), true);
+  assert.equal(seen.known({ id: 't1', cwd: 'C:/otra', sessionId: 's1' }), false);
+  assert.equal(seen.known({ id: 't9', cwd: 'C:/p', sessionId: 's1' }), false);
+  // Un nombre de cuenta raro no llega a profiles.
+  await s.invoke('profiles:crossing', '../cuenta', asked);
+  assert.deepEqual(s.of('profiles.accountOf')[1], ['']);
+});
+
+test('«Crear git aquí» llama a gitHere con la pestaña como texto', async (t) => {
+  const asked = [];
+  const s = setup(t, { deps: { gitHere: async (tabId) => { asked.push(tabId); return { state: 'created' }; } } });
+  assert.deepEqual(await s.invoke('superpowers:git', 7), { state: 'created' });
+  assert.deepEqual(asked, ['7']);
 });

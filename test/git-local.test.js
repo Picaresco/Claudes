@@ -271,8 +271,7 @@ test('el aviso de las carpetas que se quedan fuera, con palabras sencillas', () 
   assert.equal(describeLeft(['scripts/build']), 'La carpeta «scripts/build» se ha quedado fuera porque por su nombre parece de resultados generados: Codex no revisará lo que cambie en ella.');
   assert.equal(describeLeft(['dist', 'scripts/build']), 'Las carpetas «dist» y «scripts/build» se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.');
   assert.equal(describeLeft(['a/build', 'b/build', 'c/dist', 'd/dist', 'e/coverage']), 'Las carpetas «a/build», «b/build», «c/dist» y 2 más se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.');
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /left: describeLeft\(git\.left\)/);
+  // Que crear el git local devuelva esta frase: main-piezas.test.js.
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'sessions.js'), 'utf8'), /git\.left \? ` \$\{git\.left\}` : ''/);
 });
 
@@ -311,9 +310,7 @@ test('se sabe si un archivo está en una carpeta que quedó fuera de la foto por
 
 test('al editar Claude en una carpeta que quedó fuera, se avisa a la ventana una vez por pestaña y carpeta', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
-  const main = read('main/main.js');
-  assert.match(main, /if \(told\.has\(out\.folder\)\) return;\s+told\.add\(out\.folder\);/);
-  assert.match(main, /send\('git:left', tabId, \{ folder: out\.folder \}\)/);
+  // Una vez por pestaña y carpeta, y solo si Codex revisa: main-piezas.test.js.
   // Que cada edición pase por tellLeftOut lo prueba avisos-reparto.test.js.
   assert.match(read('preload/preload.js'), /onGitLeft: on\('git:left'\)/);
   assert.match(read('renderer/renderer.js'), /api\.onGitLeft\(/);

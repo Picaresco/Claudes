@@ -223,21 +223,12 @@ test('al cerrar la pestaña se suelta su foto', async () => {
   shell.forget('t1');
   assert.equal(shell.size(), 0);
   // También cuando la cierra la app (entonces no llega el aviso de que su proceso ha salido): lo
-  // prueba ipc-canales.test.js. Y main.js le pasa shellChanges a los canales:
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /registerIpc\(\{[\s\S]{0,900}\bshellChanges,\s*\}\);/);
+  // prueba ipc-canales.test.js; que main.js le pase shellChanges a los canales, main-forma.test.js.
 });
 
 // ── Lo que se hace con cada cambio (main.js) ──
 // La foto al día antes de decidir y lo que llega a shellChanges con cada aviso: avisos-reparto.test.js.
-test('con lo que cambian las órdenes, se avisa con los archivos que cuentan', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  // A Codex, sin darlo por escrito por Claude; al recordatorio de pruebas, salvo con unas pruebas por medio; y al panel.
-  const found = main.slice(main.indexOf('found: (tabId, files, diffs'), main.indexOf('powerStats = createPowerStats'));
-  assert.match(found, /const mine = superpowers\.shellChanged\(tabId, files, diffs\);/);
-  assert.match(found, /for \(const \{ file \} of mine\) \{[\s\S]*review\.toolUsed\(tabId, 'Edit', file, folder, \{ inferred: true \}\);[\s\S]*if \(!tests\) testcheck\.toolUsed\(tabId, 'Edit', \{ file \}, \{ cwd: folder \}\);[\s\S]*\}\s+[^\n]*\n\s+if \(narrator\) narrator\.shellChanged\(tabId, mine\);/);
-  assert.doesNotMatch(found, /files\.slice\(0, 50\)/); // el tope, después de quitar lo que no cuenta
-});
+// Con lo que cambian las órdenes, a quién se avisa (Codex, las pruebas, el panel): main-piezas.test.js.
 
 test('el tope de 50 archivos se cuenta después de quitar lo que no es código', () => {
   const tabs = new Tabs();

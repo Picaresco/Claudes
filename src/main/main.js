@@ -1,10 +1,9 @@
-// Proceso principal de Claudes: arranque, sesiones de las pestañas y avisos de los hooks.
-// Cada pieza vive en su módulo: la ventana (window.js), los procesos de terminal (ptys.js), el
-// arranque de la sesión de cada pestaña (launch.js),
-// las consolas y su entorno (shells.js), el portapapeles (clipboard.js), el estilo de las
-// respuestas y los plugins (style.js), el registro de depuración (applog.js), lo que se
-// sabe de cada pestaña (tabs.js), lo que se sabe de Codex (codex-state.js) y los canales
-// con la interfaz (ipc.js).
+// Proceso principal de ClaudHome: crea las piezas en orden y las une. Cada pieza vive en su módulo:
+// la ventana (window.js), los procesos de terminal (ptys.js), el arranque de la sesión de cada pestaña
+// (launch.js), los avisos de Claude Code (hooks.js y hook-routes.js), lo que pasa a varias piezas a la
+// vez en una sesión (session-events.js), el git de SuperPowers (git-here.js), el entorno de los
+// ayudantes (account-env.js), el cierre (shutdown.js), lo que se sabe de cada pestaña (tabs.js) y de
+// Codex (codex-state.js), y los canales con la interfaz (ipc.js y los *-ipc.js de cada área).
 const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -27,14 +26,13 @@ const { createProfiles } = require('./profiles');
 const { SystemUsage } = require('./system-usage');
 const { Growth, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
-const { ensureRepo, describeLeft, outsidePhoto, unsuitable, networkDrives } = require('./git-init');
 const { createReviewGit } = require('./review-git');
 const { Secrets } = require('./secrets');
 const { createTestReminder, detectTests } = require('./testcheck');
 const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
-const { appCodexUpdate } = require('./codex-update');
+const { appCodexUpdate, updateEnabled } = require('./codex-update');
 const { createCodexMedia, electronPrepare, MEDIA_TOOL } = require('./codex-media');
 const { registerIpc } = require('./ipc');
 const { projectHead, prepState, saveState, startGit, gitExe } = require('./optimize');
@@ -76,6 +74,10 @@ const { createStyle } = require('./style');
 const { userSettings, configDir } = require('./claude-config');
 const { createThemes, ownTheme, modeOf } = require('./theme');
 const { createModels, probeClaude, probeCodex } = require('./models');
+const { createGitHere } = require('./git-here');
+const { createHelperEnv, createInUse } = require('./account-env');
+const { ptyEvents, shellFound, reviewEvents } = require('./session-events');
+const { quitApp, afterCrash } = require('./shutdown');
 
 // Permite probar la app con una carpeta de datos aparte, sin tocar la real.
 if (process.env.CLAUDES_USER_DATA) app.setPath('userData', path.resolve(process.env.CLAUDES_USER_DATA));
@@ -143,20 +145,11 @@ const turnsOpen = new Set();
 // Avisa a la interfaz por un canal (cuando ya hay ventana).
 const send = (channel, ...args) => { if (wm) wm.send(channel, ...args); };
 
-// Si el proceso de Claude de una pestaña termina sin avisar de que paraba, el panel
-// «Actividad» deja de decir que está trabajando.
+// Lo que se avisa a la interfaz desde los procesos: si el de Claude sale sin avisar, también lo saben
+// el panel «Actividad», el plan y los demás (session-events.js).
 const ptys = createPtys({
   pty,
-  send: (channel, ...args) => {
-    if (channel === 'pty:exit' && narrator && typeof args[0] === 'string' && !args[0].includes(':')) {
-      narrator.exited(args[0]);
-      planTracker.exited(args[0], turnsOpen.has(args[0])); // y el tiempo de su punto deja de correr (si el turno seguía abierto, quedó a medias)
-      turnsOpen.delete(args[0]); // ni trabaja ya (para «Optimiza»)
-      autoBackground.forget(args[0]); // ni tiene una orden en marcha
-      if (shellChanges) shellChanges.forget(args[0]); // ni hay que guardar la foto de su carpeta
-    }
-    send(channel, ...args);
-  },
+  send: ptyEvents({ send, turnsOpen, parts: () => ({ narrator, planTracker, autoBackground, shellChanges }) }),
   log: appLog,
   label: tabLabel,
 });
@@ -165,13 +158,6 @@ const autoBackground = createAutoBackground({
   write: (tabId, data) => ptys.write(tabId, data),
   log: (tabId) => appLog(`${tabLabel(tabId)}: has escrito con una orden en marcha; ClaudHome la pasa a segundo plano (Ctrl+B)`),
 });
-// Las preguntas a Haiku («Optimiza» y el panel «Actividad») van siempre con la cuenta de
-// Claude del usuario (su plan), nunca con una clave de API ni a través de Bedrock o Vertex,
-// que se cobran aparte: sin la cuenta, no se pregunta y la app sigue sin Haiku.
-// profile: la cuenta con la que se hizo aquello por lo que se pregunta («Actividad» e «Ideas» lo
-// apuntan al recogerlo: una sesión que trabaja al cambiar de cuenta sigue con la anterior hasta
-// terminar, y lo suyo no sale por la nueva). Sin decirla, la que está en uso. Si esa cuenta ya no
-// está, null: no se pregunta.
 // ¿Conoce Claude Code el hook Interrupt? Se mira al abrir la app y otra vez si cambia el ejecutable
 // (otra ruta, fecha o tamaño) o pasa una hora: una vuelta atrás a una versión anterior a la 2.1.335
 // bloquearía el arranque de las pestañas con un evento que no conoce. Se lanza desde la carpeta de la
@@ -193,14 +179,9 @@ function checkClaudeVersion() {
   return promise;
 }
 
-const haikuEnv = (profile) => {
-  const own = profiles ? profiles.envOf(profile) : {};
-  if (!own) return null;
-  // Como en claudeCommand: si Claude es un .cmd, no buscar «node» en la carpeta de trabajo.
-  const env = childEnv({ NoDefaultCurrentDirectoryInExePath: '1', ...own });
-  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[name];
-  return env;
-};
+// El entorno de las preguntas a Haiku y Sonnet: con la cuenta del usuario, nunca con una clave de API
+// (account-env.js). Si esa cuenta ya no está, null: no se pregunta.
+const haikuEnv = createHelperEnv({ profiles: () => profiles, childEnv });
 const pasteboard = createClipboard({ clipboard, dir: () => path.join(app.getPath('temp'), 'Claudes-pegado'), stamp: localStamp });
 // Plugins de las sesiones e interruptor «Resumido» (style.js).
 const style = createStyle({
@@ -243,7 +224,7 @@ const themes = createThemes({
 function sessionSettings(tabId, allow = [], launching = false) {
   const mine = userSettings();
   // Dictado activado y los plugins integrados que toquen (style.js).
-  // (El dictado arranca en modo «mantener»: el botón del micrófono decide si le llega la tecla; ipc.js.)
+  // (El dictado arranca en modo «mantener»: el botón del micrófono decide si le llega la tecla; settings-ipc.js.)
   const settings = { voice: { enabled: true, mode: 'hold' }, ...style.sessionSettings(mine) };
   // Sin idioma, Claude Code dicta en inglés. Ese mismo ajuste fija el idioma de las
   // respuestas; si el usuario ya ha elegido uno, se respeta el suyo.
@@ -275,6 +256,10 @@ function restartToUpdate() {
 // ¿Está guardando su estado para cerrarse? (lo dice la interfaz: ui/status.js)
 const isClosing = (tabId) => Boolean((tabs.get(tabId) || {}).closing);
 
+// El git local de SuperPowers y de «Codex asesora» (git-here.js): crearlo, si se puede, y el aviso de
+// los cambios en carpetas que quedaron fuera de su foto.
+const { powerGit, tellLeftOut, gitUnsuitable, gitHere } = createGitHere({ tabs, codexState, review: () => review, log: appLog, send, label: tabLabel });
+
 // El arranque de la sesión de una pestaña vive en launch.js. startingWith: la cuenta con la que
 // está arrancando cada pestaña (mientras arranca aún no hay proceso, y su cuenta no se puede quitar).
 const { createPty, startingWith } = createLauncher({
@@ -291,55 +276,14 @@ const { createPty, startingWith } = createLauncher({
   get optimizeHints() { return optimizeHints; },
 });
 
-// SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
-// pueda revisar (git-init.js). Devuelve { state, reason, excluded y unchecked (cuántos), left (la
-// frase de las carpetas que se quedan fuera por su nombre, o ''), repo }.
-// label: quién lo pide, para el registro ('SuperPowers' o 'Codex asesora').
-async function powerGit(folder, label = 'SuperPowers') {
-  const git = await ensureRepo(folder, { log: appLog, label });
-  if (git.state === 'skipped' || git.state === 'failed') appLog(`git local de ${label} en ${folder}: no se crea (${git.reason})`);
-  return { state: git.state, reason: git.reason || '', excluded: (git.excluded || []).length, unchecked: (git.unchecked || []).length, left: describeLeft(git.left), repo: isGitRepo(folder) };
-}
-
-// Claude ha cambiado un archivo: si está en una carpeta que quedó fuera de la foto del git local por
-// su nombre (dist, build…), Codex no revisará ese cambio. Se dice una vez por pestaña y carpeta, y
-// solo si a esa pestaña la revisa Codex.
-function tellLeftOut(tabId, file, cwd) {
-  const tab = tabs.get(tabId);
-  if (!tab || typeof file !== 'string' || !codexState.usable() || !(tab.superpowers || (review && review.enabled))) return;
-  outsidePhoto(path.resolve(cwd || tab.folder || '', file)).then((out) => {
-    if (!out) return;
-    const told = tab.leftTold || (tab.leftTold = new Set());
-    if (told.has(out.folder)) return;
-    told.add(out.folder);
-    appLog(`${tabLabel(tabId)}: Claude ha cambiado un archivo de «${out.folder}», que quedó fuera del git local por su nombre: Codex no lo revisará`);
-    send('git:left', tabId, { folder: out.folder });
-  }).catch(() => { /* sin saberlo, no se dice nada */ });
-}
-
-// ¿Por qué no se debe crear git en esa carpeta? (null si se puede.) Lo mismo que mirará git-init.js al
-// crearlo, sin tocar nada: para ofrecer «Crear git aquí» solo donde va a poder hacerse.
-async function gitUnsuitable(folder) {
-  const full = path.resolve(folder);
-  let real;
-  try { real = fs.realpathSync.native(full); } catch { return 'no se puede leer la carpeta'; }
-  const why = unsuitable(real) || unsuitable(full);
-  if (why) return why;
-  const drive = path.parse(full).root.slice(0, 2).toUpperCase();
-  return /^[A-Z]:$/.test(drive) && (await networkDrives()).includes(drive) ? 'es una unidad de red' : null;
-}
-
-// «Crear git aquí» (ventanita de SuperPowers): para una pestaña que se abrió con SuperPowers ya
-// encendido en una carpeta sin git. La interfaz solo lo ofrece con Claude parado: con Claude
-// trabajando, la foto de partida se llevaría cambios a medias que Codex ya no vería.
-async function gitHere(tabId) {
-  const tab = tabs.get(String(tabId));
-  if (!tab || !tab.superpowers || !tab.folder) return { state: 'failed', reason: 'la pestaña no tiene SuperPowers encendido' };
-  if (!codexState.usable()) return { state: 'failed', reason: 'Codex no está disponible con tu cuenta de ChatGPT' };
-  return powerGit(tab.folder);
-}
-
 // ── Arranque ───────────────────────────────────────────────────────
+
+// Lo que se para al cerrar o al caerse la interfaz (shutdown.js), al momento: lo que aún no se ha
+// creado llega como null.
+const shutdownParts = () => ({
+  app, ptys, profiles, codex, codexState, codexUpdate, optimizeChecker, optimizePrep, optimizeGuard, ideas,
+  stopCards, narrator, workflow, hookServer, limits, systemUsage, updater, store,
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -366,11 +310,7 @@ if (!app.requestSingleInstanceLock()) {
       dev: DEV,
       onCloseCancelled: () => { if (updater) updater.relaunch = false; }, // ya no se cierra: tampoco se reinicia
       // La interfaz se ha caído: las sesiones se retoman al recargarla.
-      onCrash: () => {
-        if (workflow) workflow.closeAll(); // los mapas que tenía abiertos ya no lo están
-        if (profiles) profiles.cancelAll(); // la interfaz nueva no sabría qué inicio de sesión era suyo
-        return ptys.closeAll();
-      },
+      onCrash: () => afterCrash(shutdownParts), // shutdown.js
     });
     appLog(`──── Claudes ${app.getVersion()} arranca (Electron ${process.versions.electron}, ${app.isPackaged ? 'ejecutable' : 'desde el código'}) ────`);
     process.on('uncaughtException', (err) => {
@@ -408,7 +348,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     codexUpdate = appCodexUpdate({
       app, codex, codexState, store, models: () => models, log: appLog,
-      enabled: () => (app.isPackaged ? !process.env.CLAUDES_NO_CODEX_UPDATE : process.env.CLAUDES_CODEX_UPDATE === '1'),
+      enabled: () => updateEnabled(app),
     });
     // El token de OpenRouter de los «Agentes de seguridad», cifrado en la carpeta de datos (guard-key.js).
     guardKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openrouter.key') });
@@ -427,14 +367,8 @@ if (!app.requestSingleInstanceLock()) {
       }),
       onGuard: (event) => codexState.guard(event),
       tabs, store, usable: codexState.advisorUsable, codex, log: appLog, logsDir,
-      // El resultado también le llega al panel «Actividad» (si no hay nada, la tarea termina ahí),
-      // en orden con los avisos de los hooks, que el panel también procesa con setImmediate.
-      send: (channel, ...args) => {
-        if (channel === 'review:result' && narrator) setImmediate(() => narrator.review(args[0], args[1]));
-        // Para medir lo que aporta SuperPowers (stop-flow.js).
-        if (channel === 'review:result') stopFlow.reviewResult(args[0], args[1]);
-        send(channel, ...args);
-      },
+      // El resultado también le llega al panel «Actividad» y a stop-flow.js (session-events.js).
+      send: reviewEvents({ send, parts: () => ({ narrator, stopFlow }) }),
       detailedLogs: () => logger.enabled, // la salida completa, solo con la depuración activada
       // Lo que lleve claves no se envía a Codex.
       checkSecrets: (cwd, signal) => (secrets ? secrets.reviewInput(cwd, signal) : { ok: false, files: [] }),
@@ -453,22 +387,7 @@ if (!app.requestSingleInstanceLock()) {
     shellChanges = createShellChanges({
       folderOf: (tabId) => (tabs.get(tabId) || {}).folder || null,
       wanted: (tabId) => superpowers.on(tabId),
-      found: (tabId, files, diffs, { tests = false } = {}) => {
-        const mine = superpowers.shellChanged(tabId, files, diffs); // lo que cuenta: código y lo que se ve
-        const folder = (tabs.get(tabId) || {}).folder;
-        if (!mine.length || !folder) return;
-        for (const { file } of mine) {
-          // Codex lo revisa, pero no se da por escrito por Claude: puede haberlo cambiado otro a la vez.
-          review.toolUsed(tabId, 'Edit', file, folder, { inferred: true });
-          // Para el recordatorio de pruebas es un cambio más, posterior a las que ya se hubieran
-          // pasado… salvo que entre esas órdenes fueran unas pruebas: entonces no se sabe si lo cambiado
-          // es de antes de pasarlas (un formateador y las pruebas en la misma orden) o lo dejan ellas
-          // (lo que construyen), y pedirle pasarlas otra vez sería un aviso de más en cada tarea.
-          if (!tests) testcheck.toolUsed(tabId, 'Edit', { file }, { cwd: folder });
-        }
-        // Y consta entre los archivos cambiados de la tarea (el contraste de lo que dice, panel «Actividad»).
-        if (narrator) narrator.shellChanged(tabId, mine);
-      },
+      found: shellFound({ tabs, parts: () => ({ superpowers, review, testcheck, narrator }) }), // session-events.js
       log: appLog,
     });
     powerStats = createPowerStats({ store });
@@ -664,10 +583,8 @@ if (!app.requestSingleInstanceLock()) {
     limits.setProfile(profiles.active(), accountInfo());
     profiles.refresh().then(() => { limits.setProfile(profiles.active(), accountInfo()); send('profiles:update', profiles.list()); }).catch((err) => appLog(`perfiles: ${err.message}`));
     profiles.accountInfo = accountInfo;
-    // ¿Sigue abierta alguna sesión que arrancó con ese perfil? (también una pestaña que se está
-    // cerrando, o una que no ha salido al pararla): mientras tanto, su carpeta no se borra.
-    profiles.inUse = (id) => [...startingWith.values()].includes(id) || [...tabs.map].some(([tabId, tab]) => tab.profile === id && ptys.has(tabId))
-      || ptys.lingering().some((held) => held.profile === id); // la de una pestaña ya cerrada cuyo proceso no ha salido
+    // ¿Sigue abierta alguna sesión que arrancó con ese perfil? Mientras tanto, su carpeta no se borra (account-env.js).
+    profiles.inUse = createInUse({ startingWith, tabs, ptys });
     systemUsage = new SystemUsage({ send });
     // Tras cada edición de Claude, los avisos de buenas prácticas (los da hook-routes.js): si el archivo
     // ha crecido hasta un escalón (growth.js) o si lleva una clave escrita (secrets.js).
@@ -770,26 +687,6 @@ if (!app.requestSingleInstanceLock()) {
   };
   app.whenReady().then(() => boot(start, { app, dialog, logsDir }));
 
-  app.on('window-all-closed', () => {
-    ptys.killAll();
-    if (profiles) profiles.cancelAll(); // no queda abierta la ventana de Claude Code de un inicio de sesión
-    codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
-    codexState.stop();
-    if (codexUpdate) codexUpdate.stop();
-    if (optimizeChecker) optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar
-    if (optimizePrep) optimizePrep.stop(); // ni la preparación de una mejora (la oferta lista se conserva)
-    if (optimizeGuard) optimizeGuard.stop();
-    if (ideas) ideas.stop(); // ni la de las ideas
-    stopCards(); // ni las de las fichas del contexto
-    if (narrator) narrator.stop();
-    if (workflow) workflow.stop(); // un mapa a medias no sigue tras cerrar
-    if (hookServer) hookServer.stop();
-    if (limits) limits.stop();
-    if (systemUsage) systemUsage.stop();
-    // Con una versión nueva lista, se instala ahora que Claudes se cierra.
-    const attempt = updater ? updater.installOnQuit() : null;
-    if (attempt && store) store.set('updateAttempt', attempt);
-    if (store) store.flush();
-    app.quit();
-  });
+  // Al cerrar la última ventana se para todo y se sale (shutdown.js).
+  app.on('window-all-closed', () => quitApp(shutdownParts));
 }

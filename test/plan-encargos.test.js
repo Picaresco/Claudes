@@ -297,7 +297,7 @@ test('si el proceso se cierra con el turno abierto, el plan quedó a medias', ()
   assert.deepEqual(after(true), ['Preparar', 'Publicar', 'Corregir la factura']); // retenido: se cortó a medias
   assert.deepEqual(after(false), ['Corregir la factura', 'Publicar']); // ya había terminado
   assert.deepEqual(after(undefined), ['Corregir la factura', 'Publicar']); // sin el dato, lo que el plan ha visto
-  assert.match(read('main/main.js'), /planTracker\.exited\(args\[0\], turnsOpen\.has\(args\[0\]\)\)/);
+  // Que al salir el proceso se le diga si el turno seguía abierto: main-piezas.test.js.
 });
 
 test('un plan que quedó abierto vuelve entero, haga Claude antes lo nuevo o lo que tenía', () => {
@@ -625,7 +625,7 @@ test('al reabrir la app, el plan es el del último encargo y lo de antes sigue a
   assert.deepEqual([tasks.length, tasks.slice(0, 3).map((task) => task.id), tasks.at(-1).id], [62, ['2', '5', '21'], '80']);
   assert.equal((await savedTasks('s-1', env)).length, 60);
   // main.js guarda esos números en el estado de la app, y al retomar se le piden al plan.
-  assert.match(read('main/main.js'), /createPlanTracker\(\{.*memory: planMemory\(store\)/);
+  // (Que main.js le pase planMemory(store): main-forma.test.js.)
   assert.match(read('main/launch.js'), /savedTasks\(chosen\.sessionId, process\.env, planTracker\.known\(chosen\.sessionId\)\)/);
 });
 

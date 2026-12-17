@@ -388,7 +388,17 @@ src/main/          proceso principal, una pieza por archivo
   main.js            crea y une las piezas
   launch.js          arranque de la sesión de una pestaña: conversación, cuenta, ajustes, plugins y herramientas
   stop-flow.js       qué se decide cuando Claude va a terminar (hook Stop), y en qué orden
-  ipc.js             canales con la interfaz (los que usa preload.js)
+  session-events.js  lo que llega a varias piezas a la vez: el proceso sale, una orden cambia archivos, resultado de Codex
+  account-env.js     el entorno de los ayudantes (con tu cuenta, sin claves de API) y si una cuenta sigue en uso
+  git-here.js        el git local de SuperPowers: crearlo, si se puede, y el aviso de lo que queda fuera de su foto
+  shutdown.js        cerrar la app sin dejar nada a medias, y qué se cierra si se cae la interfaz
+  ipc.js             canales con la interfaz (los que usa preload.js): une los de cada área y guarda lo común
+  session-ipc.js     los de las sesiones: abrir, escribir, cerrar y lo que la interfaz cuenta de cada una
+  accounts-ipc.js    los de las cuentas de Claude
+  advisor-ipc.js     los de Codex y SuperPowers: estado, «Codex asesora», «Crear git aquí» e ideas
+  panels-ipc.js      los de los paneles: «Actividad», plan, modelos, límites, «Optimiza» y «Workflow»
+  context-ipc.js     los del contexto del proyecto, las instrucciones y la vista previa
+  settings-ipc.js    los de los ajustes: depuración, micrófono, día y noche, «Resumido», modelo y actualización
   codex-state.js     lo que se sabe de Codex: si está, su uso, lo que hace ahora y las imágenes
   codex-api.js       Codex por su servidor (codex app-server), con la sesión de ChatGPT
   codex-gate.js      el paso a Codex: cuántos procesos suyos hay, para poder actualizarlo

@@ -278,9 +278,7 @@ test('los ajustes de red de Chromium van antes de que arranque', () => {
   hardenNetwork({ commandLine: { appendSwitch: (...args) => switches.push(args) } });
   // Ni consultas anticipadas al DNS ni marcos que arranquen antes de quitarles WebRTC.
   assert.deepEqual(switches, [['blink-settings', 'dnsPrefetchingEnabled=false'], ['disable-features', 'IsolateSandboxedIframes']]);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.ok(main.indexOf('hardenNetwork(app)') > 0 && main.indexOf('hardenNetwork(app)') < main.indexOf('app.whenReady()'));
-  assert.equal(main.split("'disable-features'").length, 1, 'el segundo «disable-features» sustituiría a este');
+  // Que main.js lo llame antes de arrancar Chromium, y una sola vez «disable-features»: main-forma.test.js.
   const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'capture.js'), 'utf8');
   assert.match(code, /setWebRTCIPHandlingPolicy\('disable_non_proxied_udp'\)/);
 });

@@ -861,8 +861,8 @@ function createNarrator({
     }
     changed(tabId);
   }
-  // Lo que ha cambiado una orden de la terminal en la carpeta de la pestaña (main.js, con
-  // SuperPowers): consta entre los archivos cambiados de la tarea. Sin esto, al contraste de lo que
+  // Lo que ha cambiado una orden de la terminal en la carpeta de la pestaña (session-events.js,
+  // con SuperPowers): consta entre los archivos cambiados de la tarea. Sin esto, al contraste de lo que
   // dice se le contaba «archivos cambiados: ninguno» de una tarea hecha con un `sed`.
   // changes: [{ file (dentro de la carpeta), diff: { add, del } o null }].
   function shellChanged(tabId, changes) {

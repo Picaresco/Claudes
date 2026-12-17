@@ -46,8 +46,7 @@ test('si el arranque falla, se dice y la app se cierra (no se queda abierta sin 
   seen.length = 0;
   await boot(async () => { throw new Error('x'); }, { ...deps, logsDir: () => { throw new Error('sin carpeta'); } });
   assert.deepEqual(seen.map(([what]) => what), ['aviso', 'sale']);
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /app\.whenReady\(\)\.then\(\(\) => boot\(start, \{/);
+  // Que main.js arranque por boot: main-forma.test.js.
 });
 
 test('si la interfaz se cae, se cierran las sesiones y después se recarga, con un aviso', async () => {
@@ -160,12 +159,11 @@ test('si la interfaz no se puede cargar, la app no arranca a medias', async () =
   early.win.close();
   reject(new Error('ERR_ABORTED'));
   await early.created;
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8'), /\n {4}await wm\.create\(\);/);
+  // Y que main.js espere a la ventana: main-forma.test.js.
 });
 
-test('la interfaz cuenta la recarga y main.js cierra las sesiones', () => {
+test('la interfaz cuenta la recarga', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
-  // …y cancela el inicio de sesión de una cuenta que estuviera abierto (la interfaz nueva no sabría cuál es).
-  assert.match(read('main/main.js'), /onCrash: \(\) => \{\s+if \(workflow\) workflow\.closeAll\(\);[^\n]*\n\s+if \(profiles\) profiles\.cancelAll\(\);[^\n]*\n\s+return ptys\.closeAll\(\);/);
+  // Qué se cierra al caerse (las sesiones, los mapas y el inicio de sesión en marcha): main-piezas.test.js.
   assert.match(read('renderer/renderer.js'), /info\.crashed/);
 });

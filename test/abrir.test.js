@@ -78,7 +78,9 @@ test('una pieza del mapa se enseña en el Explorador; nunca se abre y nunca fuer
 });
 
 test('los canales de la interfaz usan esas reglas y no abren nada por su cuenta', () => {
-  const ipc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'ipc.js'), 'utf8');
+  // ipc.js y los canales de cada área (*-ipc.js).
+  const dir = path.join(__dirname, '..', 'src', 'main');
+  const ipc = fs.readdirSync(dir).filter((f) => /(^|-)ipc\.js$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
   const opens = ipc.split('\n').filter((line) => /shell\.openPath\(/.test(line)).map((line) => line.trim());
   // Solo la carpeta de registros de la app y lo que openAction permite.
   assert.deepEqual(opens.filter((line) => !/logsDir\(\)/.test(line)), ["if (how === 'open') shell.openPath(target);"]);

@@ -148,7 +148,8 @@ test('mirar un proyecto grande no congela la app: nada de lecturas que la paren,
 
 test('arrancar una sesión y elegir carpetas tampoco esperan al disco parando la app', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', file), 'utf8');
-  assert.doesNotMatch(read('ipc.js'), /statSync/);
+  // Los canales con la interfaz: ipc.js y los de cada área (*-ipc.js).
+  for (const file of fs.readdirSync(path.join(__dirname, '..', 'src', 'main')).filter((f) => /(^|-)ipc\.js$/.test(f))) assert.doesNotMatch(read(file), /statSync/, file);
   assert.doesNotMatch(read('launch.js'), /statSync/); // el arranque de las sesiones
 });
 

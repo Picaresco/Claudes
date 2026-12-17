@@ -459,6 +459,10 @@ function createCodexUpdate({
   return { check, start, stop, info: () => ({ ...state, version: state.version || versionOn() }) };
 }
 
+// ¿Se actualiza Codex? En la app instalada, salvo que se apague con CLAUDES_NO_CODEX_UPDATE; desde el
+// código (las pruebas, que no tocan el Codex del equipo), solo si se pide con CLAUDES_CODEX_UPDATE=1.
+const updateEnabled = (app, env = process.env) => (app.isPackaged ? !env.CLAUDES_NO_CODEX_UPDATE : env.CLAUDES_CODEX_UPDATE === '1');
+
 // El de la app: con el Codex que usa, su npm y una carpeta neutra. Al cambiar Codex se vuelve a
 // preguntar lo que se sabe de él y qué modelos ofrece; y cada 6 horas se mira todo otra vez.
 // app: Electron · codex: codex.js · codexState: codex-state.js · store: los datos de la app (la nota
@@ -500,6 +504,6 @@ function appCodexUpdate({ app, codex, codexState, store, models, enabled, log, g
 }
 
 module.exports = {
-  createCodexUpdate, appCodexUpdate, locate, kitFor, packageVersion, platformOf, inUse, newer, runNpm, answers,
+  createCodexUpdate, appCodexUpdate, updateEnabled, locate, kitFor, packageVersion, platformOf, inUse, newer, runNpm, answers,
   PACKAGE, STABLE, RETRY, SOON, INSTALL_TIMEOUT, MAX_FAILS, MAX_REPAIRS,
 };

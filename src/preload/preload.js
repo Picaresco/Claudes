@@ -10,7 +10,7 @@ const on = (channel) => (fn) => {
 
 /* global document */
 // El modo (día o noche) se pide al proceso principal al abrir la interfaz, también si se recarga tras
-// una caída (ipc.js): se pone antes de que se pinte nada, para que no destelle el otro.
+// una caída (theme:now, en settings-ipc.js): se pone antes de que se pinte nada, para que no destelle el otro.
 const startTheme = ipcRenderer.sendSync('theme:now') === 'day' ? 'day' : 'night';
 if (document.documentElement) document.documentElement.dataset.theme = startTheme;
 else document.addEventListener('readystatechange', () => { document.documentElement.dataset.theme = startTheme; }, { once: true });

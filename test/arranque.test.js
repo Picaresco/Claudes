@@ -160,8 +160,7 @@ test('al salir de la app, los que no habían salido se fuerzan otra vez', async 
 test('quien cierra y quien arranca tienen en cuenta los procesos que no han salido', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'src', rel), 'utf8');
   // Que el arranque no abra otro Claude encima del que no salió, y su tag, lo prueba arranque-sesion.test.js.
-  const main = read('main/main.js');
-  assert.match(main, /ptys\.lingering\(\)\.some\(\(held\) => held\.profile === id\)/); // su cuenta sigue en uso
+  // Que su cuenta siga en uso mientras su proceso no sale lo prueba main-piezas.test.js.
   assert.match(read('preload/preload.js'), /onPtyStuck: on\('pty:stuck'\)/);
   assert.match(read('renderer/renderer.js'), /api\.onPtyStuck\(/);
 });

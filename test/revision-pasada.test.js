@@ -220,7 +220,7 @@ test('al parar a Claude mientras Codex revisa, lo que llegue tarde no cambia nad
   review.toolUsed('t1', 'Edit', path.join(dir, 'a.js'), dir);
   assert.equal(review.willReview('t1', { event: 'Stop' }), true);
   // Tanto con el hook Interrupt como con el apaño de interrupted.js, al parar se avisa a la revisión.
-  assert.match(MAIN, /stopped: \(tabId\) => userStopped\(tabId\)/);
+  // (Que main.js se lo pase al apaño: main-forma.test.js.)
   // Lo que hace userStopped, y que un agente parado no pare el turno, lo prueba avisos-reparto.test.js.
 });
 

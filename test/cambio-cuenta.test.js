@@ -318,12 +318,7 @@ test('al cambiar de cuenta se mira qué conversaciones no dejará seguir Claude 
 });
 
 test('el proceso principal contesta con las pestañas, sin sacar a la interfaz ninguna cuenta', () => {
-  const ipc = read('main/ipc.js');
-  const handler = /ipcMain\.handle\('profiles:crossing'[\s\S]*?\n {2}\}\);/.exec(ipc)[0];
-  assert.match(handler, /sessions\.standing\(list, profiles\.accountOf\(profileId\(id\)\), known\)/);
-  // Solo las pestañas que la app conoce: las guardadas (también las dormidas) y las que tienen sesión.
-  assert.match(handler, /store\.get\('ui', null\)/);
-  assert.match(handler, /tabs\.map/);
+  // Qué pestañas cuentan (las que la app conoce) y qué se le pasa a sessions.standing: ipc-canales.test.js.
   assert.match(read('preload/preload.js'), /profilesCrossing: \(id, tabs\) => ipcRenderer\.invoke\('profiles:crossing', String\(id\), tabs\)/);
 });
 

@@ -3,8 +3,6 @@
 // se mide la tarea.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 const { createStopFlow, REVIEW_FINAL } = require('../src/main/stop-flow');
 const { Tabs } = require('../src/main/tabs');
 
@@ -93,11 +91,7 @@ test('sin nada que pedirle: Codex revisa y la tarea se mide al saber lo que dice
   assert.deepEqual([...REVIEW_FINAL].sort(), ['aborted', 'blocked', 'clean', 'error', 'nothing', 'secret', 'skipped']);
 });
 
-test('main.js usa stop-flow para el Stop y para los resultados de Codex', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /if \(channel === 'review:result'\) stopFlow\.reviewResult\(args\[0\], args\[1\]\);/);
-  assert.match(main, /parts: \(\) => \(\{ superpowers, testcheck, claims, review, ideas, powerStats \}\)/);
-});
+// Que los resultados de Codex lleguen a stop-flow: main-piezas.test.js; con qué piezas lo crea main.js: main-forma.test.js.
 
 test('con las piezas aún sin crear (main.js las crea después), medir o recibir un resultado no falla; después se usan las de ahora', () => {
   const tabs = new Tabs();

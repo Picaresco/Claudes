@@ -509,15 +509,7 @@ test('en la app: al cambiar Codex se avisa y se pregunta todo otra vez; y cada p
   assert.equal(seen.length, count); // parado, ya no mira más
 });
 
-test('la app lo enlaza: mira al abrir la ventana y, desde el código, solo si se pide', () => {
-  const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
-  assert.match(main, /codexUpdate = appCodexUpdate\(\{/);
-  // El ejecutable se actualiza salvo que se apague; desde el código (las pruebas), solo si se pide.
-  assert.match(main, /enabled: \(\) => \(app\.isPackaged \? !process\.env\.CLAUDES_NO_CODEX_UPDATE : process\.env\.CLAUDES_CODEX_UPDATE === '1'\)/);
-  assert.match(main, /await wm\.create\(\);[\s\S]{0,400}codexUpdate\.start\(\);/);
-  assert.match(main, /if \(codexUpdate\) codexUpdate\.stop\(\);/);
-  assert.match(main, /appCodexUpdate\(\{\s*app, codex, codexState, store,/); // con los datos de la app, para la nota de «instalando»
-});
+// Cuándo se actualiza (updateEnabled) y el cierre: main-piezas.test.js; cómo lo enlaza main.js: main-forma.test.js.
 
 test('una carpeta es del PATH si está escrita en él con su ruta completa', { skip: process.platform !== 'win32' }, (t) => {
   const { inPath } = require('../src/main/programs');
