@@ -2,8 +2,25 @@
 // justos para el botón), cambios, lo que recibe Claude y el diálogo para añadir archivos o carpetas;
 // las instrucciones para todos los proyectos y la vista previa de los archivos de la terminal. Los
 // registra ipc.js.
+// @ts-check
 const { isFolder } = require('./open-file');
 
+/**
+ * Lo que usan estos canales de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * @typedef {object} ContextDeps
+ * @property {{ ipcMain: import('electron').IpcMain, dialog: Pick<import('electron').Dialog, 'showOpenDialog'> }} electron
+ * @property {Pick<ReturnType<typeof import('./window').createWindowManager>, 'win'>} wm
+ * @property {Pick<ReturnType<typeof import('./context').createContext>, 'describe' | 'look' | 'build' | 'update'>} contexts
+ * @property {Pick<ReturnType<typeof import('./ptys').createPtys>, 'has'>} ptys
+ * @property {Pick<InstanceType<typeof import('./hooks').HookServer>, 'settingsFile'>} hookServer
+ * @property {(tabId: string, allow?: string[]) => object} sessionSettings
+ * @property {Pick<ReturnType<typeof import('./web-page').createWeb>, 'linkInfo'>} web
+ * @property {Pick<ReturnType<typeof import('./instructions').createInstructions>, 'get' | 'set' | 'reset'>} instructions
+ * @property {Pick<ReturnType<typeof import('./preview').createPreview>, 'preview' | 'existing'>} previewer
+ * @property {(channel: string, ...args: any[]) => void} send
+ */
+
+/** @param {ContextDeps} deps */
 function registerContextIpc({ electron: { ipcMain, dialog }, wm, contexts, ptys, hookServer, sessionSettings, web, instructions, previewer, send }) {
   ipcMain.handle('context:describe', (_e, items) => contexts.describe(items));
   ipcMain.handle('context:look', (_e, items) => contexts.look(items));
@@ -19,7 +36,8 @@ function registerContextIpc({ electron: { ipcMain, dialog }, wm, contexts, ptys,
   ipcMain.handle('context:link', (_e, url) => web.linkInfo(url));
   ipcMain.handle('context:pick', async (_e, kind) => {
     const folder = kind === 'folder';
-    const result = await dialog.showOpenDialog(wm.win, {
+    // La ventana ya existe: es ella quien pide el diálogo.
+    const result = await dialog.showOpenDialog(/** @type {import('electron').BrowserWindow} */ (wm.win), {
       title: folder ? 'Añadir una carpeta al contexto del proyecto' : 'Añadir archivos al contexto del proyecto',
       properties: folder ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
     });

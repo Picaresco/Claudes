@@ -60,7 +60,7 @@ test('lo que solo sirve para desarrollar se queda fuera', async () => {
   const { ignoredFiles } = await load();
   const ignored = ignoredFiles();
   for (const file of [
-    'scripts/package.mjs', 'test/empaquetado.test.js', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/cabecera.jpg', 'eslint.config.mjs', '.gitattributes', '.gitignore',
+    'scripts/package.mjs', 'test/empaquetado.test.js', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/cabecera.jpg', 'eslint.config.mjs', 'tsconfig.json', '.gitattributes', '.gitignore',
     'build/icon.png', 'build/icon-fuente.png', 'node_modules/.package-lock.json', 'node_modules/node-addon-api/napi.h',
     'node_modules/node-pty/lib/windowsTerminal.test.js', 'node_modules/node-pty/lib/index.js.map', 'node_modules/node-pty/src/index.ts',
     'node_modules/@xterm/xterm/src/common/InputHandler.ts', 'node_modules/@xterm/xterm/typings/xterm.d.ts', 'node_modules/@xterm/xterm/lib/xterm.mjs',

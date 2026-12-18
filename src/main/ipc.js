@@ -5,6 +5,7 @@
 // la ventana, los diálogos, el portapapeles, las notificaciones, el «Log» y abrir archivos, con las
 // dos reglas que comparten (fromApp y openTarget). Cada canal hace poco: delega en el módulo de lo
 // suyo. Se registran una vez, al arrancar, con todo ya creado.
+// @ts-check
 const fs = require('fs');
 const os = require('os');
 const { openAction } = require('./open-file');
@@ -17,12 +18,41 @@ const { registerPanelsIpc } = require('./panels-ipc');
 const { registerContextIpc } = require('./context-ipc');
 const { registerSettingsIpc } = require('./settings-ipc');
 
+/**
+ * Lo que usa lo común de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * @typedef {object} CommonDeps
+ * @property {{ app: Pick<import('electron').App, 'getVersion'>, ipcMain: import('electron').IpcMain,
+ *   dialog: Pick<import('electron').Dialog, 'showOpenDialog' | 'showMessageBox'>, Notification: typeof import('electron').Notification,
+ *   clipboard: Pick<import('electron').Clipboard, 'writeText'>, shell: Pick<import('electron').Shell, 'openPath' | 'showItemInFolder' | 'openExternal'> }} electron
+ * @property {boolean} DEV
+ * @property {Pick<InstanceType<typeof import('./store').Store>, 'get' | 'set' | 'problem'>} store
+ * @property {Pick<ReturnType<typeof import('./window').createWindowManager>, 'takeCrash' | 'win' | 'setBusy' | 'show' | 'closeNow' | 'closeCancelled'>} wm
+ * @property {Pick<ReturnType<typeof import('./clipboard').createClipboard>, 'read'>} pasteboard
+ * @property {() => string} logsDir
+ * @property {(text: string) => void} appLog
+ * @property {(channel: string, ...args: any[]) => void} send
+ * @property {Pick<typeof import('./sessions'), 'findClaude'>} sessions
+ * @property {() => unknown} shellList
+ * @property {Pick<ReturnType<typeof import('./review').createReview>, 'stopGuard'>} review
+ * @property {Pick<InstanceType<typeof import('./netlog').NetLog>, 'entries' | 'todayFile'> | null} netlog
+ * @property {Parameters<typeof createGuardIpc>[0]['keys']} guardKeys el token de OpenRouter (guard-key.js)
+ */
+/**
+ * Todo lo que main.js le pasa a registerIpc: lo común y lo de cada área.
+ * @typedef {CommonDeps & import('./session-ipc').SessionDeps & import('./accounts-ipc').AccountsDeps
+ *   & import('./advisor-ipc').AdvisorDeps & import('./panels-ipc').PanelsDeps & import('./context-ipc').ContextDeps
+ *   & import('./settings-ipc').SettingsDeps} IpcDeps
+ */
+
 // deps: las piezas que crea main.js. Cada área toma de ahí lo suyo.
+/** @param {IpcDeps} deps */
 function registerIpc(deps) {
   const {
     electron: { app, ipcMain, dialog, Notification, clipboard, shell },
     DEV, store, wm, pasteboard, logsDir, appLog, send, sessions, shellList, review, netlog, guardKeys,
   } = deps;
+  // Los diálogos van sobre la ventana: ya existe, porque es ella quien los pide.
+  const win = () => /** @type {import('electron').BrowserWindow} */ (wm.win);
   // Abre una ruta solo si no puede ejecutar nada; si no, la enseña en el Explorador (open-file.js).
   const openTarget = (target) => {
     const how = openAction(target);
@@ -67,7 +97,7 @@ function registerIpc(deps) {
   // de su marco principal y de su página local; nunca vuelve a la interfaz (guard-ipc.js).
   const fromApp = (e) => Boolean(e && wm.win && !wm.win.isDestroyed() && e.sender === wm.win.webContents
     && e.senderFrame && e.senderFrame === e.sender.mainFrame && /^file:/i.test(e.senderFrame.url));
-  const envKey = () => (validKey(process.env.OPENROUTER_API_KEY) ? process.env.OPENROUTER_API_KEY.trim() : null);
+  const envKey = () => { const key = process.env.OPENROUTER_API_KEY; return key && validKey(key) ? key.trim() : null; };
   createGuardIpc({ ipcMain, keys: guardKeys, store, isTrusted: fromApp, envKey, onOff: () => review.stopGuard(), log: appLog });
 
   ipcMain.on('status:summary', (_e, value) => {
@@ -104,7 +134,7 @@ function registerIpc(deps) {
   });
 
   ipcMain.handle('dialog:pickFolder', async (_e, startAt) => {
-    const result = await dialog.showOpenDialog(wm.win, {
+    const result = await dialog.showOpenDialog(win(), {
       title: 'Elige la carpeta de la sesión',
       defaultPath: typeof startAt === 'string' && fs.existsSync(startAt) ? startAt : os.homedir(),
       properties: ['openDirectory'],
@@ -114,7 +144,7 @@ function registerIpc(deps) {
 
   ipcMain.handle('dialog:confirm', async (_e, o) => {
     if (DEV && process.env.CLAUDES_AUTO_CONFIRM) return true; // solo para pruebas automáticas
-    const result = await dialog.showMessageBox(wm.win, {
+    const result = await dialog.showMessageBox(win(), {
       type: 'question',
       message: String(o.message || ''),
       detail: String(o.detail || ''),
@@ -129,7 +159,7 @@ function registerIpc(deps) {
   ipcMain.handle('dialog:choose', async (_e, o) => {
     if (DEV && process.env.CLAUDES_AUTO_CONFIRM) return 0; // solo para pruebas automáticas
     const buttons = Array.isArray(o.buttons) ? o.buttons.map(String) : ['Aceptar', 'Cancelar'];
-    const result = await dialog.showMessageBox(wm.win, {
+    const result = await dialog.showMessageBox(win(), {
       type: 'question',
       message: String(o.message || ''),
       detail: String(o.detail || ''),

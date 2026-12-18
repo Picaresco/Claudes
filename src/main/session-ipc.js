@@ -1,7 +1,24 @@
 // Canales de las sesiones de las pestañas: abrir, escribir, cerrar y lo que la interfaz cuenta de cada
 // una (si Claude está quieto, si se ha podido parar, si se está cerrando). Los registra ipc.js.
+// @ts-check
 const { trackTitle } = require('./interrupted');
 
+/**
+ * Lo que usan estos canales de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * @typedef {object} SessionDeps
+ * @property {{ ipcMain: import('electron').IpcMain }} electron
+ * @property {Pick<ReturnType<typeof import('./ptys').createPtys>, 'inOrder' | 'write' | 'leave' | 'resize' | 'kill'>} ptys
+ * @property {(options: any) => Promise<any>} createPty
+ * @property {Pick<ReturnType<typeof import('./auto-background').createAutoBackground>, 'push'>} autoBackground
+ * @property {Pick<ReturnType<typeof import('./context').createContext>, 'hurry' | 'forget'>} contexts
+ * @property {Pick<InstanceType<typeof import('./hooks').HookServer>, 'forget'>} hookServer
+ * @property {Pick<ReturnType<typeof import('./shell-changes').createShellChanges>, 'forget'> | null} shellChanges
+ * @property {Pick<InstanceType<typeof import('./tabs').Tabs>, 'get' | 'forget'>} tabs
+ * @property {(tabId: string) => Promise<unknown>} maybeInterrupted
+ * @property {(text: string) => void} appLog
+ */
+
+/** @param {SessionDeps} deps */
 function registerSessionIpc({ electron: { ipcMain }, ptys, createPty, autoBackground, contexts, hookServer, shellChanges, tabs, maybeInterrupted, appLog }) {
   ipcMain.handle('pty:create', async (_e, options) => {
     try {

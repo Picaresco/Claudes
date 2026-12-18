@@ -3,7 +3,7 @@
 ClaudHome (nombre interno «Claudes») es una app de Electron para Windows que abre sesiones de
 Claude Code en pestañas y suma ayudas alrededor: Codex como asesor, SuperPowers, panel
 «Actividad», contexto del proyecto, cuentas, actualización desde GitHub. JavaScript sin
-empaquetador ni tipos. Lo que se ve está en español y es para gente no experta.
+empaquetador ni compilación (los tipos, con JSDoc y solo en parte). Lo que se ve está en español y es para gente no experta.
 
 El README explica qué hace la app (para quien la usa) y «Cómo funciona por dentro» (el porqué de
 cada decisión). Esta guía es lo mínimo para orientarse y no romper nada.
@@ -16,6 +16,10 @@ cada decisión). Esta guía es lo mínimo para orientarse y no romper nada.
 | Puente | `src/preload/preload.js` | `contextBridge` expone `window.api` |
 | Interfaz | `src/renderer/` | Módulos nativos (`<script type="module">`), sin empaquetador. Estado compartido en `ui/state.js` |
 
+- **Tipos:** los archivos con `// @ts-check` (los canales `*-ipc.js` y las piezas que une `main.js`)
+  dicen con JSDoc qué usan de cada pieza, con `Pick<…, 'metodo'>` (sin `Pick`, un método mal escrito
+  pasa sin aviso). Si usas un método nuevo de otra pieza, añádelo a su `Pick`. Las clases se nombran por
+  su valor: `InstanceType<typeof import('./tabs').Tabs>`. `main.js` y el resto aún no se comprueban.
 - **La primera línea de cada archivo dice para qué sirve** (`head -n 3 src/main/*.js
   src/renderer/ui/*.js`). El README tiene la lista de las piezas de `src/main` («Dónde está cada
   cosa»): `npm test` falla si falta una o nombra una que ya no existe, así que al crear, borrar o
@@ -28,7 +32,8 @@ cada decisión). Esta guía es lo mínimo para orientarse y no romper nada.
 ## Probar
 
 ```
-npm test                          # scripts/check.mjs, ESLint y todas las pruebas (unos 30-60 s)
+npm test                          # scripts/check.mjs, ESLint, tipos y todas las pruebas (unos 30-60 s)
+npm run types                     # solo los tipos (TypeScript, sin compilar)
 node --test test/<archivo>.test.js   # una sola
 npm start                         # la app desde el código
 ```

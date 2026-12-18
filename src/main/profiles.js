@@ -351,6 +351,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   // Un perfil nuevo y su inicio de sesión en la página de Anthropic (una ventana de Claude Code, por
   // si hay que pegar un código). email: para rellenarlo en la página. → { ok, reason, id, email }
   // key: el intento del asistente (para cancelarlo). Si no se puede preparar, sin id: se repite el alta.
+  /** @param {{ email?: string | null, key?: string | null }} [options] */
   async function add({ email = null, key = null } = {}) {
     if (attempt) return { ok: false, busy: true, reason: BUSY };
     const mine = { key, id: null, cancelled: false, kill: null };
@@ -382,6 +383,7 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
 
   // Iniciar sesión en un perfil (otra vez, si caducó). → { ok, reason, id, email, cancelled }
   // mine: el intento ya reservado por add.
+  /** @param {string} id @param {{ email?: string | null, key?: string | null, mine?: object | null }} [options] */
   async function login(id, { email = null, key = null, mine = null } = {}) {
     if (!mine && attempt) return { ok: false, busy: true, reason: BUSY, id };
     const own = mine || { key, id, cancelled: false, kill: null };

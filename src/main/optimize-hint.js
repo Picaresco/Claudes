@@ -359,6 +359,7 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
 
   // La respuesta a la tarjeta: 'si', 'guardar' (guardar el estado o activar git, con ese clic, y
   // preparar), 'ahora-no' o 'nunca'. → el estado, con `error` si no se ha podido guardar.
+  /** @param {string} tabId @param {string} answer @param {object | null} [expected] lo que decía la tarjeta */
   async function consent(tabId, answer, expected = null) {
     const key = keyOf(tabId);
     if (!key) return hint(tabId);
@@ -436,6 +437,7 @@ function createOptimizeHints({ store, tabs, send = () => {}, log = () => {}, now
 
   // «Aplicar» la mejora lista. → { ok, reason, moved, offer (lo ganado, para decirlo) }
   // expected: la oferta que el usuario ha visto (su id): si ha cambiado mientras, no se aplica.
+  /** @param {string} tabId @param {string | null} [expected] la mejora que vio el usuario */
   async function applyReady(tabId, expected = null) {
     const key = keyOf(tabId);
     const offer = key ? offers.get(key) : null;

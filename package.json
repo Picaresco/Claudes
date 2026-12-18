@@ -11,7 +11,8 @@
     "icon": "electron scripts/make-icon.js",
     "package": "node scripts/package.mjs",
     "check": "node scripts/check.mjs",
-    "test": "node scripts/check.mjs && eslint . && node --test",
+    "test": "node scripts/check.mjs && eslint . && tsc -p tsconfig.json && node --test",
+    "types": "tsc -p tsconfig.json",
     "lint": "eslint .",
     "revisado": "node scripts/sizes.mjs"
   },
@@ -27,9 +28,11 @@
   "devDependencies": {
     "@electron/packager": "^20.3.0",
     "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
     "electron": "^45.8.1",
     "eslint": "^10.15.0",
-    "globals": "^17.14.0"
+    "globals": "^17.14.0",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": "^22.13.0 || >=24"

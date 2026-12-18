@@ -128,6 +128,7 @@ class Limits {
   }
 
   // El perfil con el que trabajan las sesiones (al arrancar y al cambiar de cuenta).
+  /** @param {string} id @param {object | null} [account] { email, count, index } de la cuenta en uso */
   setProfile(id, account = null) {
     this.profile = id || 'principal';
     this.account = account;

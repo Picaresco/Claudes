@@ -1,8 +1,25 @@
 // Canales de los ajustes de la app: registro de depuración, micrófono para dictar, modo día o noche,
 // botón «Resumido», modelo predeterminado de Claude Code y actualización desde GitHub. Los registra ipc.js.
+// @ts-check
 const { saveDefaultModel } = require('./claude-config');
 const { modeOf } = require('./theme');
 
+/**
+ * Lo que usan estos canales de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * @typedef {object} SettingsDeps
+ * @property {{ ipcMain: import('electron').IpcMain }} electron
+ * @property {Pick<InstanceType<typeof import('./store').Store>, 'get' | 'set'>} store
+ * @property {Pick<ReturnType<typeof import('./window').createWindowManager>, 'setTheme'>} wm
+ * @property {Pick<ReturnType<typeof import('./applog').createAppLog>, 'enabled'>} logger
+ * @property {() => string} logsDir
+ * @property {(text: string) => void} appLog
+ * @property {Pick<ReturnType<typeof import('./style').createStyle>, 'brief'>} style
+ * @property {Pick<ReturnType<typeof import('./models').createModels>, 'claude'> | null} models
+ * @property {Pick<InstanceType<typeof import('./updater').Updater>, 'info' | 'changes' | 'start'>} updater
+ * @property {() => void} restartToUpdate
+ */
+
+/** @param {SettingsDeps} deps */
 function registerSettingsIpc({ electron: { ipcMain }, store, wm, logger, logsDir, appLog, style, models, updater, restartToUpdate }) {
   // Registro de depuración: estado e interruptor.
   const debugInfo = () => ({ enabled: logger.enabled, dir: logsDir() });

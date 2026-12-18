@@ -20,6 +20,7 @@ const NOT_NEEDED = [
   /^\/ejemplos-imagenes($|\/)/,
   /^\/build\/icon(-fuente)?\.png$/, // la app usa icon.ico
   /^\/eslint\.config\.mjs$/,
+  /^\/tsconfig\.json$/, // la comprobación de tipos (npm run types)
   /^\/\.git(ignore|attributes)$/,
   /^\/node_modules\/\.package-lock\.json$/,
   /^\/node_modules\/node-addon-api\//, // solo hace falta para compilar node-pty

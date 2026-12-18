@@ -242,6 +242,7 @@ const busy = new Map(); // una sola vez a la vez por carpeta
 // los que parecen llevar una clave; unchecked: los que no se han podido revisar; left: las carpetas
 // que se quedan fuera por llamarse dist, build o coverage (leftFolders). run: runGit.
 // message y label: el mensaje del commit y quién lo pide en el registro (por defecto, SuperPowers).
+/** @param {string} folder @param {{ run?: Function, log?: (text: string) => void, env?: object, home?: string, git?: string | null, drives?: Function, maxFiles?: number, maxTotal?: number, message?: string, label?: string }} [options] */
 function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL, message = MESSAGE, label = 'SuperPowers' } = {}) {
   const key = win ? String(folder).toLowerCase() : String(folder);
   const prev = busy.get(key) || Promise.resolve();

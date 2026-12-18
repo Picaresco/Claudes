@@ -1,13 +1,23 @@
 // El git local de SuperPowers y de «Codex asesora» (git-init.js lo crea): crearlo para una pestaña
 // («Crear git aquí»), saber si se puede crear en una carpeta y avisar cuando Claude cambia un archivo de
 // una carpeta que quedó fuera de su foto por su nombre (dist, build…). Lo crea main.js.
+// @ts-check
 const fs = require('fs');
 const path = require('path');
 const gitInit = require('./git-init');
 const { isGitRepo } = require('./review');
 
-// tabs · codexState · review(): el revisor (se crea después) · log · send: a la interfaz · label(tabId)
-// · git: git-init.js y la comprobación de repositorio (para las pruebas).
+/**
+ * @param {object} o
+ * @param {Pick<InstanceType<typeof import('./tabs').Tabs>, 'get'>} o.tabs
+ * @param {Pick<ReturnType<typeof import('./codex-state').createCodexState>, 'usable'>} o.codexState
+ * @param {() => Pick<ReturnType<typeof import('./review').createReview>, 'enabled'> | null} [o.review] el revisor (se crea después)
+ * @param {(text: string) => void} [o.log]
+ * @param {(channel: string, ...args: any[]) => void} [o.send] a la interfaz
+ * @param {(tabId: string) => string} [o.label] el nombre de la pestaña, para el registro
+ * @param {Pick<typeof gitInit, 'ensureRepo' | 'describeLeft' | 'outsidePhoto' | 'unsuitable' | 'networkDrives'> & { isGitRepo: (folder: string) => boolean }} [o.git]
+ *   git-init.js y la comprobación de repositorio (para las pruebas)
+ */
 function createGitHere({ tabs, codexState, review = () => null, log = () => {}, send = () => {}, label = (id) => id, git = { ...gitInit, isGitRepo } }) {
   // SuperPowers con Codex: git local con una foto de partida si la carpeta no tiene, para que Codex
   // pueda revisar. Devuelve { state, reason, excluded y unchecked (cuántos), left (la frase de las

@@ -1,7 +1,24 @@
 // Canales de las cuentas de Claude (profiles.js): la lista con los últimos límites de cada una, usar
 // una, añadir otra (su inicio de sesión lo hace Claude Code en la página de Anthropic) y quitarla. A la
 // interfaz solo van correo, plan y límites: nunca rutas ni claves. Los registra ipc.js.
+// @ts-check
 
+/**
+ * Lo que usan estos canales de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * main.js añade a los perfiles inUse (account-env.js) y accountInfo.
+ * @typedef {Pick<ReturnType<typeof import('./profiles').createProfiles>, 'list' | 'setActive' | 'active' | 'accountOf' | 'add' | 'login' | 'cancelLogin' | 'recheck' | 'remove'>
+ *   & { inUse?: (id: string) => boolean, accountInfo: () => object }} AccountProfiles
+ * @typedef {object} AccountsDeps
+ * @property {{ ipcMain: import('electron').IpcMain }} electron
+ * @property {AccountProfiles} profiles
+ * @property {Pick<InstanceType<typeof import('./limits').Limits>, 'planOf' | 'setProfile'> | null} limits
+ * @property {Pick<ReturnType<typeof import('./models').createModels>, 'publish' | 'refresh'> | null} models
+ * @property {Pick<InstanceType<typeof import('./store').Store>, 'get'>} store
+ * @property {Pick<InstanceType<typeof import('./tabs').Tabs>, 'map'>} tabs
+ * @property {Pick<typeof import('./sessions'), 'standing'>} sessions
+ */
+
+/** @param {AccountsDeps} deps */
 function registerAccountsIpc({ electron: { ipcMain }, profiles, limits, models, store, tabs, sessions }) {
   const accounts = () => profiles.list().map((p) => ({ ...p, limits: limits ? limits.planOf(p.id) : null }));
   const profileId = (id) => (typeof id === 'string' && /^[\w-]{1,40}$/.test(id) ? id : '');

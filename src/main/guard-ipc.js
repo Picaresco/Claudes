@@ -3,12 +3,21 @@
 // (guard-key.js) y nunca vuelve a la interfaz ni va al registro ni a state.json (ahí solo «guardEnabled»).
 // Solo se atiende a la ventana de ClaudHome (isTrusted), no a otra página que se cargara en la app.
 
-// ipcMain · keys: guard-key.js · store: state.json · isTrusted(evento) · envKey(): la de la variable
-// OPENROUTER_API_KEY, si la hay (la misma regla que usa el escudo en main.js) · onOff(): corta las
-// delegaciones en marcha (review.stopGuard) · log: registro de la app.
+// @ts-check
+
 // Mientras se guardaba, se ha quitado el token o se ha puesto otro: manda lo último, y no se enciende nada.
 const SUPERSEDED = 'Mientras se guardaba, el token se ha quitado o se ha cambiado por otro: queda lo último que hiciste.';
 
+/**
+ * @param {object} o
+ * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
+ * @param {Pick<ReturnType<typeof import('./guard-key').createGuardKey>, 'ready' | 'has' | 'get' | 'set' | 'clear' | 'canStore' | 'legacy' | 'removeLegacy'>} o.keys guard-key.js
+ * @param {Pick<InstanceType<typeof import('./store').Store>, 'get' | 'set'> & { flush?: () => boolean | void }} o.store state.json
+ * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
+ * @param {() => string | null} [o.envKey] la de la variable OPENROUTER_API_KEY, si la hay (la misma regla que usa el escudo en main.js)
+ * @param {() => void} [o.onOff] corta las delegaciones en marcha (review.stopGuard)
+ * @param {(text: string) => void} [o.log] registro de la app
+ */
 function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, onOff = () => {}, log = () => {} }) {
   const enabled = () => store.get('guardEnabled', false) === true;
   // hasKey: hay con qué trabajar (la guardada o la de la variable); stored: la guardada y cifrada.
@@ -84,6 +93,7 @@ function createGuardIpc({ ipcMain, keys, store, isTrusted, envKey = () => null, 
   // Quitar el token apaga los agentes aunque el borrado falle (y entonces se dice).
   ipcMain.handle('guard:clearKey', async (e) => {
     await check(e);
+    /** @type {any} */
     let error = null;
     try { keys.clear(); } catch (err) { error = err; }
     const saved = turn(false);

@@ -1,8 +1,25 @@
 // Canales de los paneles: «Actividad» y el plan de cada pestaña, la tarjeta del proyecto, los modelos,
 // los límites del plan, la CPU y la memoria, «Optimiza» y el mapa «Workflow». Los registra ipc.js.
+// @ts-check
 const { repoUrl } = require('./project-card');
 const { revealTarget, isFolder } = require('./open-file');
 
+/**
+ * Lo que usan estos canales de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
+ * @typedef {object} PanelsDeps
+ * @property {{ ipcMain: import('electron').IpcMain, shell: Pick<import('electron').Shell, 'showItemInFolder'> }} electron
+ * @property {Pick<InstanceType<typeof import('./store').Store>, 'get' | 'set'>} store
+ * @property {Pick<InstanceType<typeof import('./tabs').Tabs>, 'get'>} tabs
+ * @property {Pick<ReturnType<typeof import('./narrator').createNarrator>, 'isEnabled' | 'get' | 'forget' | 'setEnabled'>} narrator
+ * @property {Pick<ReturnType<typeof import('./plan').createPlanTracker>, 'forget' | 'get' | 'detail'>} planTracker
+ * @property {Pick<ReturnType<typeof import('./models').createModels>, 'snapshot' | 'seen'> | null} models
+ * @property {Pick<InstanceType<typeof import('./limits').Limits>, 'snapshot'> | null} limits
+ * @property {Pick<InstanceType<typeof import('./system-usage').SystemUsage>, 'snapshot'> | null} systemUsage
+ * @property {Pick<ReturnType<typeof import('./optimize-hint').createOptimizeHints>, 'hint' | 'consent' | 'setAllowed' | 'applyReady' | 'discard' | 'undoLast' | 'stop'>} optimizeHints
+ * @property {Pick<ReturnType<typeof import('./workflow').createWorkflow>, 'open' | 'close' | 'redo'>} workflow
+ */
+
+/** @param {PanelsDeps} deps */
 function registerPanelsIpc({ electron: { ipcMain, shell }, store, tabs, narrator, planTracker, models, limits, systemUsage, optimizeHints, workflow }) {
   const folderOf = (tabId) => (tabs.get(tabId) || {}).folder || null;
 

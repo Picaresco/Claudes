@@ -4,6 +4,7 @@
 // .openrouter\clave.env en claro lo lee cualquiera con un «type», también Codex en solo lectura.
 // Lo que no evita: un programa que corra con tu usuario puede pedir a Windows que lo descifre; pero ya
 // no basta con leer un archivo.
+// @ts-check
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -19,10 +20,18 @@ const validKey = (token) => typeof token === 'string' && KEY_FORMAT.test(token.t
 // ella se descifra igual). El token se descifra una vez, al arrancar (ready): get() y has() contestan
 // al momento con lo leído, y hasta entonces dicen que no hay (el escudo usa entonces la variable de
 // entorno, si la hay). La rueda espera a ready antes de contestar.
+/**
+ * @param {object} o
+ * @param {Pick<import('electron').SafeStorage, 'isAsyncEncryptionAvailable' | 'encryptStringAsync' | 'decryptStringAsync'>} o.safeStorage
+ * @param {string} o.file
+ * @param {string} [o.legacyFile]
+ */
 function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE }) {
+  /** @type {string | null} */
   let cached = null; // el token, o null si no hay
   let available = false; // si este equipo puede cifrar (sabido en ready)
   let changes = 0; // set y clear: un descifrado empezado antes no pisa lo de después
+  /** @type {Promise<string | null> | null} */
   let loading = null;
 
   // Sustituye lo que hubiera (también un enlace puesto en su sitio, que no se sigue): se escribe en un
@@ -93,7 +102,7 @@ function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE }) {
   // La clave de antes, en claro en .openrouter\clave.env (solo el archivo, no la variable de entorno).
   // Solo un archivo de verdad: un enlace no se lee (se podría borrar el enlace y quedar el original).
   const regular = () => { try { return fs.lstatSync(legacyFile).isFile(); } catch { return false; } };
-  const legacy = () => { if (!regular()) return null; const k = readKey({ env: {}, file: legacyFile }); return validKey(k) ? k.trim() : null; };
+  const legacy = () => { if (!regular()) return null; const k = readKey({ env: {}, file: legacyFile }); return k && validKey(k) ? k.trim() : null; };
   // Lo que ya no está no es un error; un enlace u otra cosa, o un permiso denegado, sí: no se da por borrado.
   function removeLegacy() {
     let st;

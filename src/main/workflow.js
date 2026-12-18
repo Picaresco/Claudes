@@ -460,6 +460,7 @@ function createWorkflow({ codexState, codex, model: codexModel = CODEX_MODEL, fi
   }
 
   // La ventana se abre para un proyecto: lo guardado al momento y, si hace falta, se rehace.
+  /** @param {string | null} folder @param {string | null} [tabId] */
   function open(folder, tabId = null) {
     if (!folder) return null;
     const p = project(folder);

@@ -2,9 +2,35 @@
 //
 // parts() da las piezas al momento: las que aún no se han creado (la app se cierra mientras arranca)
 // llegan como null y se saltan, y stopCards puede haber cambiado desde que se creó esto.
+// @ts-check
+
+/**
+ * Lo que se para; lo que aún no se ha creado llega como null.
+ * Cada una, con los métodos que se usan de la pieza de verdad: si una cambia de nombre uno, falla al comprobar tipos.
+ * @typedef {object} ShutdownParts
+ * @property {Pick<import('electron').App, 'quit'>} app
+ * @property {Pick<ReturnType<typeof import('./ptys').createPtys>, 'killAll' | 'closeAll'>} ptys
+ * @property {Pick<ReturnType<typeof import('./profiles').createProfiles>, 'cancelAll'> | null} profiles
+ * @property {Pick<typeof import('./codex'), 'stopReviews'>} codex
+ * @property {Pick<ReturnType<typeof import('./codex-state').createCodexState>, 'stop'>} codexState
+ * @property {Pick<ReturnType<typeof import('./codex-update').appCodexUpdate>, 'stop'> | null} codexUpdate
+ * @property {Pick<ReturnType<typeof import('./optimize-check').createChecker>, 'stop'> | null} optimizeChecker
+ * @property {Pick<ReturnType<typeof import('./optimize-prep').createPreparer>, 'stop'> | null} optimizePrep
+ * @property {Pick<ReturnType<typeof import('./optimize-guard').createGuardServer>, 'stop'> | null} optimizeGuard
+ * @property {Pick<ReturnType<typeof import('./ideas').createIdeas>, 'stop'> | null} ideas
+ * @property {() => void} stopCards
+ * @property {Pick<ReturnType<typeof import('./narrator').createNarrator>, 'stop'> | null} narrator
+ * @property {Pick<ReturnType<typeof import('./workflow').createWorkflow>, 'stop' | 'closeAll'> | null} workflow
+ * @property {Pick<InstanceType<typeof import('./hooks').HookServer>, 'stop'> | null} hookServer
+ * @property {Pick<InstanceType<typeof import('./limits').Limits>, 'stop'> | null} limits
+ * @property {Pick<InstanceType<typeof import('./system-usage').SystemUsage>, 'stop'> | null} systemUsage
+ * @property {Pick<InstanceType<typeof import('./updater').Updater>, 'installOnQuit'> | null} updater
+ * @property {Pick<InstanceType<typeof import('./store').Store>, 'set' | 'flush'> | null} store
+ */
 
 // Se ha cerrado la última ventana: se para todo lo que trabaja en segundo plano, se deja lista la
 // versión nueva para instalarla si la hay, se guarda el estado y se sale.
+/** @param {() => ShutdownParts} parts */
 function quitApp(parts) {
   const p = parts();
   p.ptys.killAll();
@@ -31,6 +57,7 @@ function quitApp(parts) {
 
 // La interfaz se ha caído: las sesiones se cierran (se retoman al recargarla). → lo que devuelva
 // ptys.closeAll(), que window.js espera antes de recargar.
+/** @param {() => Pick<ShutdownParts, 'workflow' | 'profiles' | 'ptys'>} parts */
 function afterCrash(parts) {
   const { workflow, profiles, ptys } = parts();
   if (workflow) workflow.closeAll(); // los mapas que tenía abiertos ya no lo están

@@ -15,6 +15,7 @@ const RELOAD_WINDOW = 10 * 60 * 1000; // …en este tiempo
 // onCrash(): la interfaz se ha caído: cierra las sesiones (devuelve una promesa).
 function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCrash = async () => {}, now = Date.now }) {
   const { app, BrowserWindow, dialog, screen } = electron;
+  /** @type {import('electron').BrowserWindow | null} */
   let win = null;
   let busy = 0; // sesiones trabajando o esperándote: se pregunta antes de cerrar
   let closeApproved = false; // el usuario ya ha decidido cerrar aunque haya sesiones trabajando
