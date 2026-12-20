@@ -273,6 +273,15 @@ test('de la pantalla se sacan la pregunta y las opciones tal como salen, con su 
   // El contenido del archivo («  1 hola») no es una opción, y sin opciones a la vista no hay nada.
   assert.equal(screenChoices(['  1 hola', '❯ Crea el archivo']), null);
   assert.equal(screenChoices(['1. Solo una']), null);
+  // Con la terminal estrecha, la opción larga sigue en la línea de abajo (sin más sangría): va entera.
+  const narrow = screenChoices([' Do you want to create index.html?', ' ❯ 1. Yes', '   2. Yes, and switch to accept edits (auto-approve file', 'edits and common file commands) for this session (shift+tab)', '   3. No', ' tab to amend · esc to cancel']);
+  assert.equal(narrow.options.length, 3);
+  assert.equal(narrow.options[1].text, 'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)');
+  // La de la prueba real, con el panel «Actividad» abierto: la opción 2 en dos líneas y «↑ 55 more lines»
+  // antes del pie (con eso no se veían las opciones).
+  const real = screenChoices([" Do you want to create juego-voz.html?"," ❯ 1. Yes","   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this","      session (shift+tab)","   3. No"," ↑ 55 more lines"," tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"]);
+  assert.equal(real.question, 'Do you want to create juego-voz.html?');
+  assert.deepEqual(real.options.map((o) => o.text), ['Yes', 'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this (session (shift+tab))', 'No']);
   // Una lista numerada de la salida de una orden, sin el pie de Claude Code debajo, no es una pregunta.
   assert.equal(screenChoices(['Pasos:', '1. Instalar', '2. Probar', '3. Publicar', '', '❯ ']), null);
   assert.equal(describeChoices(null), '');

@@ -133,7 +133,7 @@ test('si la ventana no lee la pantalla a tiempo, el compañero sabe del aviso ig
   assert.equal(v.needsYou('t1', 'sin llamada'), false); // sin llamada, nada
   await v.start('t1', 'A');
   v.needsYou('t1', 'Claude pregunta: «¿Qué color?»');
-  assert.equal(timers[0].ms, 2500);
+  assert.equal(timers[0].ms, 3500);
   timers[0].fn(); // la ventana no ha contestado
   assert.match(replies[replies.length - 1], /Claude pregunta: «¿Qué color\?»\n»»»$/);
 });

@@ -149,6 +149,9 @@ export const wantsScreen = (text) => { const t = String(text || '').normalize('N
 const OPTION = /^(\s*)(❯\s*)?(\d{1,2})\.\s+(.+?)\s*$/;
 const RULE = /^[\s─━╌┄═│╭╮╰╯▎●⎿]*$/;
 const FOOTER = /esc to cancel|enter to select|to navigate|tab to amend/i;
+// «↑ 55 more lines»: el resto de un archivo largo que no cabe, entre las opciones y el pie (visto con la
+// terminal estrecha, con el panel «Actividad» abierto). No es parte de ninguna opción.
+const MORE = /^\s*[↑↓]\s*\d+\s+more\s+lines?\s*$/i;
 export function screenChoices(lines) {
   const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));
   // El último bloque que empieza por «1.» y sigue con «2.».
@@ -163,14 +166,18 @@ export function screenChoices(lines) {
   let footer = false; // el pie de Claude Code («esc to cancel»…): sin él, es una lista cualquiera de la salida
   for (let i = start; i < rows.length; i += 1) {
     const row = rows[i];
+    if (MORE.test(row)) continue;
     if (!row.trim() || FOOTER.test(row)) { footer = FOOTER.test(row); break; }
     const m = row.match(OPTION);
     if (m && Number(m[3]) === options.length + 1) {
       indent = m[1].length + (m[2] ? m[2].length : 0);
       options.push({ n: options.length + 1, text: m[4], selected: Boolean(m[2]) });
     } else if (options.length && row.search(/\S/) > indent) {
-      // Una descripción o el resto de una opción larga.
+      // Una descripción (con más sangría).
       options[options.length - 1].text += ` (${row.trim()})`;
+    } else if (options.length && !OPTION.test(row)) {
+      // El resto de una opción larga que la terminal ha partido.
+      options[options.length - 1].text += ` ${row.trim()}`;
     } else break;
   }
   if (options.length < 2 || !footer) return null;

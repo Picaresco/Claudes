@@ -170,11 +170,17 @@ export function onVoiceSay(tabId, piece) {
 
 // ── Lo que Claude pone en la pantalla para elegir ──
 // Claude espera al usuario (voice:needs): se leen de la terminal la pregunta y las opciones tal como salen
-// y se le pasan al compañero. El aviso llega a la vez que el dibujo: se mira cada 200 ms, 2 s como mucho.
+// y se le pasan al compañero. El aviso llega a la vez que el dibujo: se mira cada 200 ms, 3 s como mucho.
+// Una línea que no cabe sigue en la de abajo (isWrapped): se juntan, para leer cada opción entera.
 const termTail = (view) => {
   const buffer = view.term.buffer.active;
   const lines = [];
-  for (let i = Math.max(0, buffer.length - 60); i < buffer.length; i += 1) { const line = buffer.getLine(i); lines.push(line ? line.translateToString(true) : ''); }
+  for (let i = Math.max(0, buffer.length - 80); i < buffer.length; i += 1) {
+    const line = buffer.getLine(i);
+    const text = line ? line.translateToString(true) : '';
+    if (line && line.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
   return lines;
 };
 export function onVoiceNeeds(tabId, need) {
@@ -184,7 +190,11 @@ export function onVoiceNeeds(tabId, need) {
   const look = () => {
     let choices = null;
     try { if (view && !view.exited) choices = screenChoices(termTail(view)); } catch { /* la pestaña se ha cerrado */ }
-    if (choices || tries >= 10) { api.voiceScreen(tabId, need.id, describeChoices(choices)).catch(() => {}); return; }
+    if (choices || tries >= 15) {
+      if (!choices) api.log('voz: no se ven las opciones en la pantalla; el compañero lo cuenta sin ellas');
+      api.voiceScreen(tabId, need.id, describeChoices(choices)).catch(() => {});
+      return;
+    }
     tries += 1;
     setTimeout(look, 200);
   };
