@@ -6,8 +6,8 @@
 //   - Con cada frase, a la vez: el compañero piensa su respuesta (Haiku) y el modelo de decisión dice si el
 //     usuario ha terminado y si es para Claude. El compañero solo habla si sí; lo dicho le llega a Claude
 //     con sus palabras tal cual cuando toca (voice-turns.js). El compañero nunca escribe en la sesión.
-//   - Habla con una voz de Windows en español, frase a frase según llega. Si el usuario habla encima, se
-//     calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
+//   - Habla con la voz de Piper en el equipo (src/main/piper-local.js; si no está, con una voz de Windows en
+//     español), frase a frase según llega. Si el usuario habla encima, se calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
 //   - Cuando Claude termina o pide permiso, el compañero lo cuenta, cuando el usuario no está hablando.
 // Una llamada a la vez; se cuelga sola si se cierra su pestaña o su sesión.
 import { $, api } from './dom.js';
@@ -17,11 +17,15 @@ import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer } from './v
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
 const ECHO_MS = 20000; // lo que ha dicho el compañero en estos segundos puede volver por el micrófono
+// Si el usuario empieza a hablar, la voz de Piper no se corta de golpe: baja hasta callarse en este tiempo,
+// como quien se calla para escuchar (lo pidió el usuario el 2026-12-20). La de Windows no se puede bajar.
+const FADE_S = 0.6;
 
 let call = null; // la llamada abierta (una a la vez)
 let progress = null; // lo que lleva descargado la preparación
 let voiceInstalling = false; // instalando la voz en español
 let voiceNote = ''; // lo que se dice de esa instalación
+let downloadError = ''; // por qué falló la última descarga
 
 const viewOf = (tabId) => views.get(tabId) || null;
 const live = (tabId) => { const view = viewOf(tabId); return Boolean(view && view.started && !view.exited); };
@@ -39,28 +43,73 @@ export function spanishVoice() {
 
 // ── Hablar ──
 const recentSpoken = (c) => c.spoken.filter((s) => Date.now() - s.at < ECHO_MS).map((s) => s.text);
+// El compañero empieza o deja de sonar: mientras suena, el detector pide más fuerza (su voz por el altavoz).
+function talkStarted(c) { if (call !== c) return; c.talking += 1; c.vad.loud = true; c.state = 'hablando'; paintVoice(); }
+function talkEnded(c) {
+  if (call !== c) return;
+  c.talking = Math.max(0, c.talking - 1);
+  if (!c.talking) { c.vad.loud = false; c.state = c.vad.speaking ? 'oyendo' : 'escuchando'; }
+  paintVoice();
+}
 function say(c, sentence) {
   const text = String(sentence || '').trim();
   if (!text || text === '-' || c !== call) return;
   c.caption = text;
   c.spoken = [...c.spoken.filter((s) => Date.now() - s.at < ECHO_MS), { at: Date.now(), text }].slice(-8);
   paintVoice();
+  if (c.piper) { sayPiper(c, text); return; }
+  sayWindows(c, text);
+}
+// Con una voz de Windows en español; sin ella, solo se lee bajo la barra. → done() al acabar.
+function sayWindows(c, text, done = () => {}) {
   const voice = spanishVoice();
-  if (!voice) return; // sin voz en español, solo se lee junto al botón
+  if (!voice) { done(); return; }
   const u = new SpeechSynthesisUtterance(text);
   u.voice = voice;
   u.lang = voice.lang;
   u.rate = 1.05;
-  u.onstart = () => { if (call !== c) return; c.talking += 1; c.vad.loud = true; c.state = 'hablando'; paintVoice(); };
-  const ended = () => {
-    if (call !== c) return;
-    c.talking = Math.max(0, c.talking - 1);
-    if (!c.talking) { c.vad.loud = false; c.state = c.vad.speaking ? 'oyendo' : 'escuchando'; }
-    paintVoice();
-  };
-  u.onend = ended;
-  u.onerror = ended;
+  let started = false;
+  u.onstart = () => { started = true; talkStarted(c); };
+  const finish = () => { if (started) talkEnded(c); done(); };
+  u.onend = finish;
+  u.onerror = finish;
   speechSynthesis.speak(u);
+}
+// Con Piper (src/main/piper-local.js): cada frase se pide en cuanto llega, para que la siguiente esté lista
+// al acabar la anterior, y suenan en orden. Si una no llega, esa se dice con la voz de Windows. Suena por
+// esta página: así la cancelación de eco del micrófono la conoce.
+function sayPiper(c, text) {
+  c.voiceQueue.push({ gen: c.voiceGen, text, wav: api.voiceSpeak(c.tabId, text).catch(() => null) });
+  if (!c.playing) playNext(c).catch(() => { c.playing = false; });
+}
+async function playNext(c) {
+  const item = c.voiceQueue.shift();
+  if (!item || call !== c) { c.playing = false; return; }
+  c.playing = true;
+  const bytes = await item.wav;
+  if (call !== c || item.gen !== c.voiceGen) { playNext(c).catch(() => {}); return; }
+  let buffer = null;
+  if (bytes && bytes.length > 44) {
+    const copy = new Uint8Array(bytes).buffer; // decodeAudioData se queda con el suyo
+    buffer = await c.out.decodeAudioData(copy).catch(() => null);
+  }
+  if (call !== c || item.gen !== c.voiceGen) { playNext(c).catch(() => {}); return; }
+  // Esa frase no ha llegado: con la voz de Windows, y la siguiente espera a que acabe (no se pisan).
+  if (!buffer) { sayWindows(c, item.text, () => { playNext(c).catch(() => {}); }); return; }
+  const source = c.out.createBufferSource();
+  source.buffer = buffer;
+  const gain = c.out.createGain(); // para bajar la voz poco a poco (hush)
+  source.connect(gain);
+  gain.connect(c.out.destination);
+  c.source = source;
+  c.gain = gain;
+  talkStarted(c);
+  source.onended = () => {
+    if (c.source === source) c.source = null;
+    talkEnded(c);
+    playNext(c).catch(() => {});
+  };
+  source.start();
 }
 // Lo que ya se puede decir de cada respuesta: si está permitida y el usuario no está hablando.
 function flushReplies(c = call) {
@@ -71,13 +120,34 @@ function flushReplies(c = call) {
     if (r.done) c.replies.delete(id);
   }
 }
-// El usuario habla encima: el compañero se calla y lo que tenía pendiente no se dice.
+// La frase de Piper que suena baja hasta callarse (FADE_S) y se para.
+function fadeOut(c) {
+  const src = c.source;
+  const gain = c.gain;
+  c.source = null;
+  c.gain = null;
+  c.playing = false;
+  src.onended = null;
+  const t = c.out.currentTime;
+  try {
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setValueAtTime(gain.gain.value, t);
+    gain.gain.linearRampToValueAtTime(0, t + FADE_S);
+    src.stop(t + FADE_S);
+  } catch { try { src.stop(); } catch { /* ya */ } }
+}
+// El usuario habla encima: el compañero se calla (la voz de Piper, bajando poco a poco) y lo que tenía
+// pendiente no se dice.
 function hush(c) {
-  if (!c.talking && !speechSynthesis.speaking && !speechSynthesis.pending) return;
+  if (!c.talking && !c.playing && !c.voiceQueue.length && !speechSynthesis.speaking && !speechSynthesis.pending) return;
   speechSynthesis.cancel();
+  c.voiceGen += 1; // lo de Piper que ya estaba pedido no suena
+  c.voiceQueue = [];
+  if (c.source) fadeOut(c);
   for (const r of c.replies.values()) if (r.allowed === true) { r.ready = []; r.allowed = false; }
   c.talking = 0;
-  c.vad.loud = false;
+  // La voz que baja aún suena un momento: hasta que se calla, el detector sigue pidiendo más fuerza.
+  setTimeout(() => { if (call === c && !c.talking) c.vad.loud = false; }, FADE_S * 1000);
 }
 
 // Lo que va diciendo el compañero (src/main/voice-call.js): a trozos, por frases.
@@ -163,7 +233,7 @@ async function startCall() {
   const tabId = view.tab.id;
   const c = {
     tabId, name: view.tab.name, token: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, mic: null, ctx: null, node: null, vad: null, turns: null, at: Date.now(), clock: null,
-    held: false, replies: new Map(), replyN: 0, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
+    held: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
     state: 'conectando', caption: '', heardText: '',
   };
   call = c;
@@ -174,6 +244,8 @@ async function startCall() {
   const res = await api.voiceStart(tabId, c.token).catch(() => null);
   if (call !== c) { api.voiceEnd(tabId, c.token).catch(() => {}); return; }
   if (!res || !res.ok) { hangUp(null); toast((res && res.error) || 'No se ha podido abrir la llamada.', 10000); return; }
+  c.piper = res.voice === true;
+  if (c.piper) c.out = new AudioContext(); // para la voz de Piper (22 050 Hz: lo convierte el navegador)
   let mic;
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -202,8 +274,8 @@ async function startCall() {
   c.state = 'escuchando';
   c.clock = setInterval(paintVoice, 1000);
   const voice = spanishVoice();
-  api.log(`voz: llamada abierta en «${c.name}» (${voice ? `voz ${voice.name}` : 'sin voz en español: solo subtítulos'})`);
-  toast(voice
+  api.log(`voz: llamada abierta en «${c.name}» (${c.piper ? 'voz de Piper' : voice ? `voz ${voice.name}` : 'sin voz en español: solo subtítulos'})`);
+  toast(c.piper || voice
     ? 'Llamada abierta: habla cuando quieras. Con auriculares no hay eco.'
     : 'Llamada abierta, pero Windows no tiene voz en español: las respuestas salen escritas bajo la barra. Añádela en Opciones › Conversación por voz.', 8000);
   paintVoice();
@@ -218,6 +290,7 @@ export function hangUp(message = 'Llamada colgada.') {
   try { speechSynthesis.cancel(); } catch { /* sin voz */ }
   try { if (was.node) was.node.disconnect(); } catch { /* ya */ }
   if (was.ctx) was.ctx.close().catch(() => {});
+  if (was.out) was.out.close().catch(() => {});
   if (was.mic) for (const track of was.mic.getTracks()) track.stop();
   api.voiceEnd(was.tabId, was.token).catch(() => {});
   // El resumen, en el registro: cuánto ha durado, cuánto tardan Whisper y la decisión, y quién decide.
@@ -263,27 +336,33 @@ export function paintVoice() {
   }
 }
 
-// ── Preparar: dos tarjetas, el reconocimiento de voz y la voz en español ──
+// ── Preparar: dos tarjetas, la descarga (Whisper y la voz de Piper) y la voz en español ──
+const PARTS = { programa: 'el reconocimiento de voz', modelo: 'el modelo del reconocimiento', voz: 'la voz del compañero' };
 function paintSetup(status) {
-  const ready = Boolean(status && status.installed);
-  const busy = !ready && (Boolean(progress) || Boolean(status && status.installing));
-  $('#vs-dl').hidden = ready || busy;
+  const ready = Boolean(status && status.installed); // Whisper: con él ya se puede llamar
+  const piper = Boolean(status && status.voice);
+  const all = ready && piper;
+  const busy = !all && (Boolean(progress) || Boolean(status && status.installing));
+  $('#vs-dl').hidden = all || busy;
+  $('#vs-dl').textContent = ready ? 'Descargar la voz' : 'Descargar';
   $('#vs-dl-bar').hidden = !busy;
   if (busy && progress) {
     $('#vs-dl-bar').value = Math.floor((progress.got / (progress.total || 1)) * 100);
-    $('#vs-dl-msg').textContent = `Descargando ${progress.part === 'modelo' ? 'el modelo' : 'el programa'}: ${Math.round(progress.got / 1048576)} de ${Math.round(progress.total / 1048576)} MB`;
-  } else if (ready) $('#vs-dl-msg').textContent = 'Listo: Whisper está en este equipo.';
-  else if (!busy) $('#vs-dl-msg').textContent = '';
-  $('#vs-step1').dataset.done = String(ready);
+    $('#vs-dl-msg').textContent = `Descargando ${PARTS[progress.part] || 'lo necesario'}: ${Math.round(progress.got / 1048576)} de ${Math.round(progress.total / 1048576)} MB`;
+  } else if (all) $('#vs-dl-msg').textContent = 'Listo: el reconocimiento de voz y la voz del compañero están en este equipo.';
+  else if (ready && !busy && !downloadError) $('#vs-dl-msg').textContent = 'El reconocimiento de voz está listo; falta la voz del compañero (unos 85 MB). Sin ella, habla con la de Windows.';
+  else if (!busy) $('#vs-dl-msg').textContent = downloadError;
+  $('#vs-step1').dataset.done = String(all);
   const voice = spanishVoice();
-  if (voice) $('#vs-voice-msg').textContent = `Lista: ${voice.name.replace(/\s*-\s*Spanish.*$/i, '')}.`;
+  if (piper) $('#vs-voice-msg').textContent = `Lista: la voz natural del compañero (Piper, en el equipo).${voice ? ` De reserva, ${voice.name.replace(/\s*-\s*Spanish.*$/i, '')}.` : ''}`;
+  else if (voice) $('#vs-voice-msg').textContent = `Lista: ${voice.name.replace(/\s*-\s*Spanish.*$/i, '')} (de Windows). La voz natural se descarga en el paso 1.`;
   else if (!voiceInstalling && !voiceNote) $('#vs-voice-msg').textContent = 'Windows no tiene ninguna voz en español: instálala con el botón (Windows te pedirá permiso de administrador; puedes cancelarlo) o desde sus ajustes. Hasta entonces, las respuestas se leen bajo la barra.';
   else if (voiceNote) $('#vs-voice-msg').textContent = voiceNote;
   $('#vs-voices').hidden = Boolean(voice);
   // El botón sale siempre: con la voz ya en Windows, deshabilitado y diciéndolo.
   $('#vs-voice-install').disabled = voiceInstalling || Boolean(voice);
   $('#vs-voice-install').textContent = voice ? 'Voz en español instalada' : voiceInstalling ? 'Instalando…' : 'Instalar la voz en español';
-  $('#vs-step2').dataset.done = String(Boolean(voice));
+  $('#vs-step2').dataset.done = String(piper || Boolean(voice));
   $('#vs-go').disabled = !ready;
 }
 
@@ -312,10 +391,11 @@ async function installVoice() {
 async function download() {
   progress = { part: 'programa', got: 0, total: 1 };
   paintSetup({ installed: false, installing: true });
+  downloadError = '';
   const res = await api.voiceInstall().catch(() => ({ ok: false, error: 'No se ha podido preparar el reconocimiento de voz.' }));
   progress = null;
+  downloadError = res.ok ? '' : res.error;
   paintSetup(await api.voiceCallStatus().catch(() => null));
-  if (!res.ok) $('#vs-dl-msg').textContent = res.error;
 }
 
 export function wireVoice() {

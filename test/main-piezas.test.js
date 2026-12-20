@@ -190,7 +190,7 @@ test('el resultado de una revisión de Codex llega a stop-flow al momento y al p
 // ── El cierre (shutdown.js) ──────────────────────────────────────────
 
 const PARTS = ['app', 'ptys', 'profiles', 'codex', 'codexState', 'codexUpdate', 'ideas',
-  'narrator', 'workflow', 'hookServer', 'limits', 'systemUsage', 'updater', 'store'];
+  'narrator', 'workflow', 'hookServer', 'limits', 'systemUsage', 'updater', 'store', 'voiceCall'];
 
 test('al cerrar se para todo, se deja lista la versión nueva, se guarda y se sale, en ese orden', () => {
   const f = fakes(PARTS, { 'updater.installOnQuit': { version: '9.9.9' } });
@@ -199,7 +199,7 @@ test('al cerrar se para todo, se deja lista la versión nueva, se guarda y se sa
   assert.equal(cards, 1);
   const order = f.order();
   assert.deepEqual(order.slice(0, 2), ['ptys.killAll', 'profiles.cancelAll']);
-  for (const key of ['codex.stopReviews', 'codexState.stop', 'codexUpdate.stop', 'ideas.stop', 'narrator.stop', 'workflow.stop', 'hookServer.stop', 'limits.stop', 'systemUsage.stop']) {
+  for (const key of ['voiceCall.endAll', 'codex.stopReviews', 'codexState.stop', 'codexUpdate.stop', 'ideas.stop', 'narrator.stop', 'workflow.stop', 'hookServer.stop', 'limits.stop', 'systemUsage.stop']) {
     assert.ok(order.includes(key), key);
   }
   assert.deepEqual(order.slice(-4), ['updater.installOnQuit', 'store.set', 'store.flush', 'app.quit']);

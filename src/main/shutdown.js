@@ -33,6 +33,7 @@ function quitApp(parts) {
   const p = parts();
   p.ptys.killAll();
   if (p.profiles) p.profiles.cancelAll(); // no queda abierta la ventana de Claude Code de un inicio de sesión
+  if (p.voiceCall) p.voiceCall.endAll(); // ni Whisper ni la voz de Piper se quedan abiertos
   p.codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
   p.codexState.stop();
   if (p.codexUpdate) p.codexUpdate.stop();

@@ -30,6 +30,7 @@ const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : te
  * @param {object} o
  * @param {Pick<ReturnType<typeof import('./whisper-local').createWhisper>, 'status' | 'install' | 'start' | 'stop' | 'transcribe'>} o.whisper
  * @param {Pick<ReturnType<typeof import('./voice-companion').createCompanion>, 'open' | 'close' | 'reply' | 'unsaid' | 'decide'>} o.companion
+ * @param {Pick<ReturnType<typeof import('./piper-local').createPiper>, 'status' | 'install' | 'start' | 'stop' | 'say'>} [o.piper] la voz del compañero en el equipo
  * @param {Pick<ReturnType<typeof import('./windows-voice').createWindowsVoice>, 'installSpanish'>} [o.windowsVoice] la voz de Windows en español
  * @param {(channel: string, ...args: any[]) => void} [o.send] a la ventana
  * @param {(line: string) => void} [o.log]
@@ -37,7 +38,7 @@ const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : te
  * @param {(tabId: string) => string} [o.projectOf] el nombre del proyecto de la pestaña
  * @param {() => number} [o.now]
  */
-function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now() }) {
+function createVoiceCall({ whisper, companion, piper, windowsVoice, send = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now() }) {
   // Las llamadas: una a la vez (un micrófono). Cada una lleva la marca que le pone la ventana (token): un
   // «colgar» que llega tarde de una llamada ya colgada no cuelga la siguiente. Se reserva antes de esperar
   // a Whisper, así que colgar mientras se abre también vale.
@@ -47,13 +48,23 @@ function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, lo
   let notes = 0;
   const live = (tabId) => { const c = calls.get(String(tabId || '')); return c && c.ready ? c : null; };
 
-  const status = async () => ({ ...(await whisper.status()), active: [...calls.keys()] });
-  const install = () => whisper.install((p) => send('voice:progress', p));
+  // installed: Whisper, lo que hace falta para llamar; voice: la voz de Piper (sin ella, la de Windows).
+  async function status() {
+    const [w, v] = await Promise.all([whisper.status(), piper ? piper.status() : Promise.resolve({ installed: false, installing: false, bytes: 0 })]);
+    return { ...w, installing: w.installing || v.installing, voice: v.installed, bytes: (w.installed ? 0 : w.bytes) + (v.installed ? 0 : v.bytes), active: [...calls.keys()] };
+  }
+  // Una sola descarga para todo: Whisper y después la voz. Si la voz falla, se puede llamar igual.
+  async function install() {
+    const progress = (p) => send('voice:progress', p);
+    const w = await whisper.install(progress);
+    if (!w.ok || !piper) return w;
+    return piper.install(progress);
+  }
   // La voz de Windows en español, con el botón de su tarjeta (windows-voice.js).
   const installVoice = () => (windowsVoice ? windowsVoice.installSpanish() : Promise.resolve({ ok: false, error: 'No se puede instalar desde aquí.' }));
 
-  // → { ok } o { ok: false, error }.
-  /** @param {string} tabId @param {string} [token] @returns {Promise<{ ok: boolean, error?: string }>} */
+  // → { ok, voice } (voice: la voz de Piper está en marcha) o { ok: false, error }.
+  /** @param {string} tabId @param {string} [token] @returns {Promise<{ ok: boolean, voice?: boolean, error?: string }>} */
   function start(tabId, token = '') {
     const id = String(tabId || '');
     const mark = String(token || '');
@@ -66,18 +77,19 @@ function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, lo
     const me = { at: now(), noted: false, said: 0, token: mark, ready: false, quickNoted: false, opening: null };
     calls.set(id, me);
     me.opening = (async () => {
-      const ready = await whisper.start();
+      // Whisper y la voz arrancan a la vez; sin la voz, se habla con la de Windows.
+      const [ready, voiced] = await Promise.all([whisper.start(), piper ? piper.start() : Promise.resolve({ ok: false })]);
       if (calls.get(id) !== me) {
-        if (!calls.size) whisper.stop(); // colgada mientras se abría, y no hay otra que lo use
+        if (!calls.size) { whisper.stop(); if (piper) piper.stop(); } // colgada mientras se abría, y no hay otra que lo use
         return { ok: false, error: 'La llamada se ha colgado mientras se abría.' };
       }
-      if (!ready.ok) { calls.delete(id); return ready; }
-      if (!companion.open(projectOf(id))) { calls.delete(id); whisper.stop(); return { ok: false, error: 'No se ha podido abrir el compañero de voz (Haiku): ¿está Claude Code con tu cuenta?' }; }
+      if (!ready.ok) { calls.delete(id); if (piper) piper.stop(); return ready; }
+      if (!companion.open(projectOf(id))) { calls.delete(id); whisper.stop(); if (piper) piper.stop(); return { ok: false, error: 'No se ha podido abrir el compañero de voz (Haiku): ¿está Claude Code con tu cuenta?' }; }
       me.ready = true;
       me.opening = null;
-      log(`voz: llamada abierta en ${id}`);
+      log(`voz: llamada abierta en ${id} (${voiced.ok ? 'voz de Piper' : 'sin Piper: voz de Windows'})`);
       netlog({ tabId: id, kind: 'voz', target: 'Conversación por voz: el texto de lo que dices (la voz no sale del equipo)', detail: 'Haiku, el compañero y su modelo de decisión', dest: 'Anthropic' });
-      return { ok: true };
+      return { ok: true, voice: voiced.ok };
     })();
     return me.opening;
   }
@@ -91,12 +103,18 @@ function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, lo
     calls.delete(id);
     companion.close();
     whisper.stop();
+    if (piper) piper.stop();
     log(`voz: llamada cerrada en ${id} tras ${Math.round((now() - call.at) / 1000)} s (${call.said} trozos de voz)`);
     return { ok: true };
   }
   const active = (tabId) => Boolean(live(tabId));
   // Si la ventana se cae y se recarga, sus llamadas ya no existen (shutdown.js, afterCrash).
   function endAll() { for (const id of [...calls.keys()]) end(id); }
+
+  // Lo que va a decir el compañero, frase a frase → su WAV con la voz de Piper, o null (entonces la
+  // ventana usa la de Windows).
+  /** @param {string} tabId @param {string} text @returns {Promise<Buffer | null>} */
+  const speak = (tabId, text) => (live(tabId) && piper ? piper.say(String(text || '')) : Promise.resolve(null));
 
   // Un trozo de voz (WAV) → { ok, text, ms }.
   async function heard(tabId, wav) {
@@ -161,7 +179,7 @@ function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, lo
     return PROMPT_NOTE;
   }
 
-  return { status, install, installVoice, start, end, endAll, active, heard, decide, talk, unsaid, turnDone, needsYou, promptNote };
+  return { status, install, installVoice, speak, start, end, endAll, active, heard, decide, talk, unsaid, turnDone, needsYou, promptNote };
 }
 
 module.exports = { createVoiceCall, PROMPT_NOTE, NOTE_INTRO };

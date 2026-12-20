@@ -60,6 +60,7 @@ const { createGuardKey, validKey } = require('./guard-key');
 const { createVoiceCall } = require('./voice-call');
 const { createWhisper } = require('./whisper-local');
 const { createWindowsVoice } = require('./windows-voice');
+const { createPiper } = require('./piper-local');
 const { createCompanion, openRouterDecider } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
@@ -352,11 +353,10 @@ if (!app.requestSingleInstanceLock()) {
     // La conversación por voz (voice-call.js): Whisper en el equipo, fuera de OneDrive (en pruebas, con
     // los datos aparte), y el compañero con Haiku y la cuenta del usuario, como los demás ayudantes.
     const voiceRecord = (entry) => { if (netlog) netlog.record(entry); };
+    const voiceRoot = () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz'));
     voiceCall = createVoiceCall({
-      whisper: createWhisper({
-        root: () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz')),
-        log: appLog, netlog: voiceRecord,
-      }),
+      whisper: createWhisper({ root: voiceRoot, log: appLog, netlog: voiceRecord }),
+      piper: createPiper({ root: voiceRoot, log: appLog, netlog: voiceRecord }), // la voz del compañero
       // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
       companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, quick: openRouterDecider({ key: () => (guardKeys ? guardKeys.get() : null) }) }),
       windowsVoice: createWindowsVoice({ log: appLog }),

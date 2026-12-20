@@ -172,6 +172,7 @@ contextBridge.exposeInMainWorld('api', {
   voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
   voiceTalk: (tabId, id, text) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || '')),
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
+  voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
   voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
   voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
   onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero

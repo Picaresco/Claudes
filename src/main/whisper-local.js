@@ -18,6 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn: nodeSpawn } = require('child_process');
 const { removeTree, removeTreeAsync, disk } = require('./fs-tree');
+const { sha256, download: fetchTo, runToEnd, onlyExpected } = require('./pinned-download');
 const { killTree } = require('./haiku');
 
 const RELEASE = 'b5907';
@@ -59,14 +60,6 @@ function cleanTranscript(text) {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
   if (!flat || HALLUCINATIONS.some((re) => re.test(flat))) return '';
   return flat.replace(/[[(](m[uú]sica|risas|aplausos|ruido)[\])]/gi, '').replace(/\s+/g, ' ').trim();
-}
-
-// La huella SHA-256 de un archivo, por trozos (el modelo pesa 190 MB).
-function sha256(file) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    disk.createReadStream(file).on('error', reject).on('data', (d) => hash.update(d)).on('end', () => resolve(hash.digest('hex')));
-  });
 }
 
 // Un puerto libre de 127.0.0.1 (el servidor lo coge enseguida; si otro se adelanta, no arranca y se
@@ -136,6 +129,7 @@ function createWhisper({ root, log = () => {}, fetch: doFetch = globalThis.fetch
   // solo es un dato que lee el programa y tarda en leerse: una vez por sesión.
   async function check() {
     try {
+      if (!onlyExpected(binDir(), pin.files)) return false; // nada de más junto al servidor (sus DLL)
       for (const [name, sha] of Object.entries(pin.files)) {
         const file = path.join(binDir(), name);
         if (!disk.lstatSync(file).isFile() || (await sha256(file)) !== sha) return false;
@@ -149,34 +143,8 @@ function createWhisper({ root, log = () => {}, fetch: doFetch = globalThis.fetch
   }
   const status = async () => ({ installed: await check(), installing: Boolean(installing), bytes: pin.modelBytes + 9168428, running: Boolean(server && !server.exited) });
 
-  // Descarga a un archivo, con un tope y avisando de cuánto lleva. → la huella de lo descargado.
-  async function download(url, file, max, onBytes) {
-    const res = await doFetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30 * 60 * 1000) });
-    if (!res.ok || !res.body) throw new Error(`la descarga ha fallado (${res.status})`);
-    if (res.url && !/^https:\/\//.test(res.url)) throw new Error('la descarga no va cifrada');
-    const hash = crypto.createHash('sha256');
-    const out = disk.createWriteStream(file, { flags: 'wx' });
-    let got = 0;
-    try {
-      for await (const chunk of /** @type {any} */ (res.body)) {
-        got += chunk.length;
-        if (got > max) throw new Error('la descarga es más grande de lo esperado');
-        hash.update(chunk);
-        if (!out.write(chunk)) await new Promise((r) => { out.once('drain', () => r(null)); });
-        onBytes(got);
-      }
-    } finally {
-      await new Promise((r) => { out.end(() => r(null)); });
-    }
-    return hash.digest('hex');
-  }
-
-  const run = (file, args, opts) => new Promise((resolve) => {
-    let child;
-    try { child = spawn(file, args, { windowsHide: true, ...opts }); } catch { resolve(-1); return; }
-    child.on('error', () => resolve(-1));
-    child.on('close', (code) => resolve(code));
-  });
+  const download = (url, file, max, onBytes) => fetchTo(doFetch, url, file, max, onBytes);
+  const run = (file, args, opts) => runToEnd(spawn, file, args, opts);
 
   // Instalar: progress({ part: 'programa' | 'modelo', got, total }). → { ok, error }
   /** @param {(p: { part: string, got: number, total: number }) => void} [progress] @returns {Promise<{ ok: boolean, error?: string }>} */

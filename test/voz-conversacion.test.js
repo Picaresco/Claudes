@@ -33,7 +33,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 test('la llamada: una a la vez; arranca Whisper y el compañero, y al colgar se paran los dos', async () => {
   const s = setup();
-  assert.deepEqual(await s.voice.start('t1'), { ok: true });
+  assert.deepEqual(await s.voice.start('t1'), { ok: true, voice: false });
   assert.equal(s.voice.active('t1'), true);
   assert.match((await s.voice.start('t2')).error, /otra pestaña/);
   assert.equal(s.net[0].dest, 'Anthropic');
@@ -66,7 +66,7 @@ test('colgar mientras se abre la llamada la cuelga, y un «colgar» atrasado no 
   assert.ok(slow.stopped >= 1); // y Whisper no se queda en marcha
   assert.equal(slow.voice.active('t1'), false);
   // Llamada B en la misma pestaña; el «colgar» de A que llega tarde no la cuelga.
-  assert.deepEqual(await s.voice.start('t1', 'B'), { ok: true });
+  assert.deepEqual(await s.voice.start('t1', 'B'), { ok: true, voice: false });
   s.voice.end('t1', 'A');
   assert.equal(s.voice.active('t1'), true);
   s.voice.end('t1', 'B');
@@ -90,6 +90,36 @@ test('la ventana sabe cuándo le llega a Claude un mensaje de la llamada, y lo q
   const out = q.net.filter((e) => e.dest === 'OpenRouter');
   assert.equal(out.length, 1); // una vez por llamada
   assert.equal(out[0].external, true);
+});
+
+test('la voz de Piper: se descarga con Whisper, arranca con la llamada, habla solo en ella y se para al colgar', async () => {
+  const log = [];
+  const piper = {
+    status: async () => ({ installed: log.includes('instala'), installing: false, bytes: 85 }),
+    install: async (progress) => { log.push('instala'); progress({ part: 'voz', got: 1, total: 2 }); return { ok: true }; },
+    start: async () => { log.push('arranca'); return { ok: true }; },
+    stop: () => { log.push('para'); },
+    say: async (text) => Buffer.from(`RIFF${text}`),
+  };
+  const sent = [];
+  const whisper = { status: async () => ({ installed: true, installing: false, bytes: 200 }), install: async () => { log.push('whisper'); return { ok: true }; }, start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({ ok: true, text: '', ms: 0 }) };
+  const companion = { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => null };
+  const v = createVoiceCall({ whisper, companion, piper, send: (...a) => sent.push(a) });
+  assert.equal((await v.status()).voice, false);
+  assert.equal((await v.status()).bytes, 85); // solo falta la voz
+  assert.deepEqual(await v.install(), { ok: true });
+  assert.deepEqual(log, ['whisper', 'instala']); // una sola descarga: primero Whisper, después la voz
+  assert.ok(sent.some((m) => m[0] === 'voice:progress' && m[1].part === 'voz'));
+  assert.equal((await v.status()).voice, true);
+  assert.equal(await v.speak('t1', 'hola'), null); // sin llamada, nada
+  assert.deepEqual(await v.start('t1', 'A'), { ok: true, voice: true });
+  assert.equal(String(await v.speak('t1', 'Hola.')), 'RIFFHola.');
+  v.end('t1', 'A');
+  assert.deepEqual(log.slice(-2), ['arranca', 'para']);
+  assert.equal(await v.speak('t1', 'hola'), null);
+  // Sin Piper (no instalado o no arranca), la llamada sigue: la ventana usa la voz de Windows.
+  const w = createVoiceCall({ whisper, companion, piper: { ...piper, start: async () => ({ ok: false }) } });
+  assert.deepEqual(await w.start('t1', 'B'), { ok: true, voice: false });
 });
 
 test('sin llamada no se transcribe, ni se decide, ni habla el compañero', async () => {
@@ -144,10 +174,10 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   const handlers = new Map();
   const opened = [];
   registerVoiceIpc({ ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, voice: s.voice, isTrusted: (e) => e && e.app === true, shell: { openExternal: (u) => opened.push(u) } });
-  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:start', 'voice:talk', 'voice:unsaid']);
+  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
   for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
   const ok = { app: true };
-  assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true });
+  assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true, voice: false });
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(3 * 1024 * 1024))).ok, false); // demasiado
   assert.equal((await handlers.get('voice:heard')(ok, 't1', 'no es audio')).ok, false);
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(44))).ok, true);
