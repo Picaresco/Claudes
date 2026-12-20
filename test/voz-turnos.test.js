@@ -647,3 +647,33 @@ test('una pregunta con muletillas delante también va al vuelo; una petición co
   for (const q of ['Vale, ¿qué... en el plan, cuántos pasos has acogido? Lístanme los pasos del plan.', 'Oye, Claude, ¿por qué tarda tanto?', 'Bueno, lístame los pasos', 'a ver, resúmeme lo que llevas']) assert.equal(isAside(q), true, q);
   for (const p of ['Vale, cambia el color', 'Me gustaría que fuera azul, ¿vale?', 'Ponlo más rápido, ¿no?', 'Oye, haz el coche rojo', 'Vale.']) assert.equal(isAside(p), false, p);
 });
+
+// Permiso de PowerShell con la 2.1.353 (2026-12-20, terminal de 104 columnas): fila en blanco antes del pie.
+const PERMISO_PS = [
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  " PowerShell command",
+  " Listar los tres primeros elementos de la carpeta docs",
+  "",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " │ Get-ChildItem C:\\Users\\usuario\\Documents\\CLAUDE\\Claudes\\docs | Select-Object -First 3",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  "",
+  " Do you want to proceed?",
+  " ❯ 1. Yes",
+  "   2. Yes, allow reading from /c/Users/usuario/Documents/CLAUDE/Claudes/docs from this project",
+  "   3. No",
+  "",
+  " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"
+];
+
+test('un permiso con una fila en blanco antes del pie se lee; una lista con el pie lejos, no', async () => {
+  const { screenChoices } = await load();
+  const c = screenChoices(PERMISO_PS);
+  assert.ok(c, 'se ven las opciones');
+  assert.equal(c.question, 'Do you want to proceed?');
+  assert.deepEqual(c.options.map((o) => o.n), [1, 2, 3]);
+  assert.equal(c.options[2].text, 'No');
+  // Con algo entre la fila en blanco y el pie, ya no es el permiso.
+  const far = [...PERMISO_PS.slice(0, -1), '  Otra cosa que ha escrito Claude.', PERMISO_PS[PERMISO_PS.length - 1]];
+  assert.equal(screenChoices(far), null);
+});

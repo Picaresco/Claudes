@@ -178,7 +178,15 @@ export function screenChoices(lines) {
   for (let i = start; i < rows.length; i += 1) {
     const row = rows[i];
     if (MORE.test(row)) continue;
-    if (!row.trim() || FOOTER.test(row)) { footer = FOOTER.test(row); break; }
+    // Entre la última opción y el pie puede haber una fila en blanco (permisos de la 2.1.353, visto el
+    // 2026-12-20 con Grep, Glob y PowerShell): se mira la siguiente con algo.
+    if (!row.trim()) {
+      let next = i + 1;
+      while (next < rows.length && !rows[next].trim()) next += 1;
+      footer = next < rows.length && FOOTER.test(rows[next]);
+      break;
+    }
+    if (FOOTER.test(row)) { footer = true; break; }
     const m = row.match(OPTION);
     if (m && Number(m[3]) === options.length + 1) {
       indent = m[1].length + (m[2] ? m[2].length : 0);
@@ -297,7 +305,8 @@ export function btwPanel(lines) {
   const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));
   // Solo cuenta lo que tiene forma de panel (la casilla tras su borde y un pie de los suyos; en línea, su
   // pie como última fila): si Claude escribe esas palabras al explicar /btw, no se le pulsa nada.
-  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 20); i -= 1) {
+  // La casilla puede quedar lejos del final si Claude pide un permiso debajo (visto el 2026-12-20).
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (!/│\s*❯\s*Ask a side question/.test(rows[i])) continue;
     const box = btwBox(rows, i);
     if (box.known) { delete box.known; return box; }

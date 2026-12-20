@@ -171,7 +171,10 @@ export function onVoiceSay(tabId, piece) {
 // ── Lo que Claude pone en la pantalla para elegir ──
 // Claude espera al usuario (voice:needs): se leen de la terminal la pregunta y las opciones tal como salen
 // y se le pasan al compañero. El aviso llega a la vez que el dibujo: se mira cada 200 ms, 3 s como mucho.
-// Una línea que no cabe sigue en la de abajo (isWrapped): se juntan, para leer cada opción entera.
+// Se leen las filas tal cual (screenRows): Claude Code 2.1.353 marca como continuación (isWrapped) filas que
+// no lo son, como «❯ 1. Yes» tras la pregunta, y al juntarlas no se veía ninguna opción (prueba del
+// 2026-12-20). Una opción partida de verdad la junta screenChoices.
+// termTail sí junta las filas partidas: para buscar en la pantalla un texto que pudo partirse.
 const termTail = (view) => {
   const buffer = view.term.buffer.active;
   const lines = [];
@@ -185,10 +188,12 @@ const termTail = (view) => {
 };
 // Las filas tal cual, sin juntar las partidas: el panel de /btw las pinta una a una, y al juntarlas la de
 // «/btw pregunta» se pegaba a la raya de encima y el panel en línea no se veía (prueba del 2026-12-20).
+// Solo la pantalla de ahora, sin el historial de arriba: un recuadro viejo que quedó en el historial no
+// es un panel abierto (lo vio Codex).
 const screenRows = (view) => {
   const buffer = view.term.buffer.active;
   const lines = [];
-  for (let i = Math.max(0, buffer.length - 80); i < buffer.length; i += 1) {
+  for (let i = Math.max(0, buffer.length - Math.max(1, view.term.rows || 80)); i < buffer.length; i += 1) {
     const line = buffer.getLine(i);
     lines.push(line ? line.translateToString(true) : '');
   }
@@ -200,7 +205,7 @@ export function onVoiceNeeds(tabId, need) {
   let tries = 0;
   const look = () => {
     let choices = null;
-    try { if (view && !view.exited) choices = screenChoices(termTail(view)); } catch { /* la pestaña se ha cerrado */ }
+    try { if (view && !view.exited) choices = screenChoices(screenRows(view)); } catch { /* la pestaña se ha cerrado */ }
     if (choices || tries >= 15) {
       if (!choices) api.log('voz: no se ven las opciones en la pantalla; el compañero lo cuenta sin ellas');
       api.voiceScreen(tabId, need.id, describeChoices(choices)).catch(() => {});
@@ -259,7 +264,13 @@ function deliver(text) {
     .then(() => (view && live() ? closeBtw(view, live).catch(() => false) : live()))
     .then((closed) => {
       if (!live()) return;
-      if (!closed) { btwStuck(); return; }
+      if (!closed) {
+        // Con Claude esperando al usuario no se cierra nada ni se pega (y no se sigue: al contestar él, el
+        // panel podría volver a quedarse lo dicho).
+        if (view.status === 'needs') api.log(`voz: lo dicho no se envía en «${view.tab.name}» (Claude pregunta algo)`);
+        else btwStuck();
+        return;
+      }
       screenFor(c, text).catch(() => []).then((files) => sendWithShots(c, text, files));
     });
 }
@@ -288,12 +299,14 @@ const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 // type here»): se vuelve al recuadro antes de cerrarlo. El de línea recibe un solo Esc: si la pantalla
 // tardara en quitarlo, un segundo Esc pararía a Claude. ok(): si la llamada sigue (colgada, no se pulsa nada
 // más). → true si ya no queda panel.
+// Con Claude esperando al usuario (un permiso, una pregunta) no se pulsa nada: Claude Code esconde el recuadro
+// y esas teclas irían al permiso (en la prueba del 2026-12-20, Ctrl+X Tab movió la opción marcada a «3. No»).
 export async function closeBtw(view, ok = () => true) {
   const now = () => { try { return btwPanel(screenRows(view)); } catch { return { open: true, kind: '' }; } };
   for (let i = 0; i < 2; i += 1) {
     const panel = now();
     if (!panel.open) return true;
-    if (!panel.kind || !ok() || (panel.kind === 'line' && i > 0)) return false;
+    if (!panel.kind || !ok() || view.status === 'needs' || (panel.kind === 'line' && i > 0)) return false;
     api.ptyWrite(view.tab.id, panel.kind === 'line' ? '\x1b' : panel.focused ? '\x18x' : '\x18\t\x18x');
     const until = Date.now() + 1500;
     while (Date.now() < until && now().open) await wait(150);
@@ -309,6 +322,7 @@ export async function readAll(c, view, first) {
   // contador cambia solo (lo vio Codex).
   const inside = (p) => JSON.stringify(p.lines || []);
   for (let page = 0; panel.more && page < ASIDE_PAGES && call === c; page += 1) {
+    if (view.status === 'needs') break; // un permiso tiene ahora el cursor: Av Pág iría a él
     const before = inside(panel);
     api.ptyWrite(view.tab.id, '\x1b[6~');
     const until = Date.now() + 2000;
@@ -356,6 +370,9 @@ export async function askAside(c, view, question) {
     let panel;
     try { panel = btwPanel(screenRows(view)); } catch { break; }
     if (panel.open) kind = panel.kind;
+    // Claude pide un permiso: Claude Code esconde el recuadro y las teclas irían al permiso (prueba del
+    // 2026-12-20). Se deja la pregunta con lo que ya se vea, sin pulsar nada; se mira antes que la respuesta.
+    if (view.status === 'needs') { answer = panel.ready ? panel.answer : ''; api.log('voz: Claude pide algo en la pantalla; se deja la pregunta al vuelo'); break; }
     if (panel.ready) { try { answer = await readAll(c, view, panel); } catch { answer = panel.answer; } break; }
   }
   // Se cierra el panel, si sigue ahí (y solo entonces: un Esc de más pararía a Claude).
@@ -369,6 +386,10 @@ function sendWithShots(c, text, files) {
   const view = viewOf(c.tabId);
   if (!view) return;
   const stillOk = () => call === c && canSend(c.tabId) && viewOf(c.tabId) === view;
+  // Justo antes de pegar: si ha vuelto a salir un panel de /btw (tras la foto de la pantalla o su permiso),
+  // se quedaría lo dicho.
+  const panelNow = (() => { try { return btwPanel(screenRows(view)).open; } catch { return true; } })();
+  if (panelNow) { btwStuck(); return; }
   // Si quedó algo escrito sin enviar (apareció una pregunta entre pegar e Intro), lo nuevo se escribe
   // detrás sin pulsar Intro: un Intro lo enviaría todo junto sin que el usuario lo haya visto. Vuelve a
   // enviarse solo en cuanto a Claude le llega un mensaje de la pestaña (onVoiceSubmitted).
