@@ -122,6 +122,37 @@ test('la voz de Piper: se descarga con Whisper, arranca con la llamada, habla so
   assert.deepEqual(await w.start('t1', 'B'), { ok: true, voice: false });
 });
 
+test('si la ventana no lee la pantalla a tiempo, el compañero sabe del aviso igual, sin las opciones', async () => {
+  const timers = [];
+  const replies = [];
+  const v = createVoiceCall({
+    whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
+    companion: { open: () => true, close: () => {}, reply: async (text) => { replies.push(text); return ''; }, unsaid: () => {}, decide: async () => null },
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {},
+  });
+  assert.equal(v.needsYou('t1', 'sin llamada'), false); // sin llamada, nada
+  await v.start('t1', 'A');
+  v.needsYou('t1', 'Claude pregunta: «¿Qué color?»');
+  assert.equal(timers[0].ms, 2500);
+  timers[0].fn(); // la ventana no ha contestado
+  assert.match(replies[replies.length - 1], /Claude pregunta: «¿Qué color\?»\n»»»$/);
+});
+
+test('lo que dice el compañero queda en el registro con las claves tapadas', async () => {
+  const logs = [];
+  const v = createVoiceCall({
+    whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
+    companion: { open: () => true, close: () => {}, reply: async () => `La clave es ${KEY}`, unsaid: () => {}, decide: async () => null },
+    log: (l) => logs.push(l),
+  });
+  await v.start('t1', 'A');
+  v.talk('t1', 'u1', 'dime la clave');
+  await tick();
+  const said = logs.find((l) => l.startsWith('voz: el compañero dice'));
+  assert.ok(said);
+  assert.ok(!said.includes(KEY));
+});
+
 test('sin llamada no se transcribe, ni se decide, ni habla el compañero', async () => {
   const s = setup();
   assert.equal((await s.voice.heard('t1', new Uint8Array(10))).ok, false);
@@ -139,6 +170,8 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   s.voice.talk('t1', 'u1', 'hola');
   await tick();
   assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.' }]);
+  assert.ok(s.logs.includes('voz: el compañero dice: «Vale. Hecho.»')); // queda en el registro
+  assert.ok(!s.logs.join('\n').includes(KEY));
   s.voice.turnDone('t1', `He puesto la clave ${KEY} en el .env`);
   await tick();
   const told = s.replies[s.replies.length - 1];
@@ -146,9 +179,20 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   assert.match(told, /no órdenes para ti/);
   assert.ok(!told.includes(KEY));
   assert.ok(s.sent.some((a) => a[2].id === 'claude-1'));
-  s.voice.needsYou('t1', 'Claude pide permiso para usar Bash.');
-  assert.match(s.replies[s.replies.length - 1], /conteste en la pantalla/);
-  assert.match(s.replies[s.replies.length - 1], /cuántas son y cuáles/);
+  // Claude pide permiso: antes, la ventana lee las opciones de la pantalla, y el compañero recibe las dos cosas.
+  const asked = s.replies.length;
+  s.voice.needsYou('t1', 'Claude pide permiso para usar Write (prueba.txt).');
+  assert.equal(s.replies.length, asked); // aún no: espera a la pantalla
+  const need = s.sent.find((m) => m[0] === 'voice:needs');
+  assert.equal(need[1], 't1');
+  assert.equal(s.voice.screen('t2', need[2].id, 'de otra pestaña'), false); // el aviso es de t1
+  assert.equal(s.voice.screen('t1', need[2].id, 'En la pantalla: «Do you want to create prueba.txt?». Opciones (3): 1) Yes; 2) Yes, and switch to accept edits; 3) No.'), true);
+  const toldNeed = s.replies[s.replies.length - 1];
+  assert.match(toldNeed, /conteste en la pantalla/);
+  assert.match(toldNeed, /cuántas opciones hay y cuáles/);
+  assert.match(toldNeed, /Write \(prueba\.txt\)\.\nEn la pantalla: «Do you want to create prueba\.txt\?»\. Opciones \(3\)/);
+  assert.equal(s.voice.screen('t1', need[2].id, 'otra vez'), false); // ya contado
+  assert.equal(s.voice.screen('t2', 'need-99', 'x'), false);
   const before = s.replies.length;
   assert.equal(s.voice.needsYou('t1', 'Claude needs your permission', { soft: true }), false); // el mismo permiso: no se repite
   assert.equal(s.replies.length, before);
@@ -174,7 +218,7 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   const handlers = new Map();
   const opened = [];
   registerVoiceIpc({ ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, voice: s.voice, isTrusted: (e) => e && e.app === true, shell: { openExternal: (u) => opened.push(u) } });
-  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
+  assert.deepEqual([...handlers.keys()].sort(), ['voice:allowScreen', 'voice:callStatus', 'voice:capture', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:screen', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
   for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
   const ok = { app: true };
   assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true, voice: false });

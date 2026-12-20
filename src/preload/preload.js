@@ -173,9 +173,13 @@ contextBridge.exposeInMainWorld('api', {
   voiceTalk: (tabId, id, text) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || '')),
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
   voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
+  voiceScreen: (tabId, id, text) => ipcRenderer.invoke('voice:screen', String(tabId), String(id || ''), String(text || '')),
+  voiceCapture: (tabId) => ipcRenderer.invoke('voice:capture', String(tabId)), // → { ok, files } o { ok: false, ask }
+  voiceAllowScreen: (on) => ipcRenderer.invoke('voice:allowScreen', on === true),
   voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
   voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
   onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero
+  onVoiceNeeds: on('voice:needs'), // (tabId, { id }): Claude espera al usuario; la ventana lee la pantalla
   onVoiceSubmitted: on('voice:submitted'), // (tabId): a Claude le ha llegado un mensaje de esa pestaña
   onVoiceProgress: on('voice:progress'), // ({ part, got, total }): la descarga de Whisper
 

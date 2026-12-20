@@ -4,7 +4,7 @@
 // vez en una sesión (session-events.js), el git de SuperPowers (git-here.js), el entorno de los
 // ayudantes (account-env.js), el cierre (shutdown.js), lo que se sabe de cada pestaña (tabs.js) y de
 // Codex (codex-state.js), y los canales con la interfaz (ipc.js y los *-ipc.js de cada área).
-const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage, desktopCapturer } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const pty = require('node-pty');
@@ -61,6 +61,7 @@ const { createVoiceCall } = require('./voice-call');
 const { createWhisper } = require('./whisper-local');
 const { createWindowsVoice } = require('./windows-voice');
 const { createPiper } = require('./piper-local');
+const { createScreenCapture } = require('./screen-capture');
 const { createCompanion, openRouterDecider } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
@@ -360,6 +361,9 @@ if (!app.requestSingleInstanceLock()) {
       // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
       companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, quick: openRouterDecider({ key: () => (guardKeys ? guardKeys.get() : null) }) }),
       windowsVoice: createWindowsVoice({ log: appLog }),
+      // La foto de la pantalla, con las imágenes pegadas; el permiso, en state.json (voiceScreen).
+      screenCapture: createScreenCapture({ desktopCapturer, screen, dir: () => path.join(app.getPath('temp'), 'Claudes-pegado'), stamp: localStamp }),
+      screenConsent: { get: () => { const v = store.get('voiceScreen'); return typeof v === 'boolean' ? v : undefined; }, set: (on) => store.set('voiceScreen', on) },
       send, log: appLog,
       netlog: voiceRecord,
       projectOf: (tabId) => { const tab = tabs.get(tabId) || {}; return tab.name || (tab.folder ? path.basename(tab.folder) : ''); },

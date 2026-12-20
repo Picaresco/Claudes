@@ -193,7 +193,7 @@ test('en una conversación por voz, el compañero sabe cuándo termina Claude de
   await s.post('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: {} });
   const told = s.of('voiceCall.needsYou');
   assert.equal(told.length, 3);
-  assert.match(told[0][1], /^Claude pide permiso para usar Bash \(Pasar las pruebas\)\. Opciones en la pantalla: 1\) Sí; 2\) Sí, y no volver a preguntar/);
+  assert.equal(told[0][1], 'Claude pide permiso para usar Bash (Pasar las pruebas).'); // las opciones, de la pantalla
   assert.deepEqual(told[1], ['t1', 'Claude needs your permission', { soft: true }]); // el aviso genérico, que la llamada no repite
   assert.equal(told[2][1], 'Claude pregunta: «¿Qué base de datos?» Opciones (2): 1) SQLite; 2) Postgres.');
   const said = await s.post('UserPromptSubmit', { prompt: 'hola' });

@@ -8,7 +8,7 @@ const MAX_WAV = 2 * 1024 * 1024; // un trozo nunca pasa de 18 s (unos 600 kB)
 /**
  * @param {object} o
  * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
- * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'installVoice' | 'speak' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
+ * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'installVoice' | 'speak' | 'screen' | 'capture' | 'allowScreen' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
  * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
  * @param {Pick<import('electron').Shell, 'openExternal'>} o.shell
  */
@@ -28,6 +28,11 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
   ipcMain.handle('voice:talk', (e, tabId, id, text) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000)); });
   // Una frase del compañero → su WAV con la voz de Piper (o null: la ventana usa la de Windows).
   ipcMain.handle('voice:speak', (e, tabId, text) => { check(e); return voice.speak(tab(tabId), String(text || '').slice(0, 600)); });
+  // La pregunta y las opciones que la ventana ha leído de la pantalla para un aviso de Claude (voice:needs).
+  ipcMain.handle('voice:screen', (e, tabId, id, text) => { check(e); return voice.screen(tab(tabId), String(id || '').slice(0, 40), String(text || '').slice(0, 2000)); });
+  // La foto de la pantalla (solo en la llamada y con permiso) y el permiso para hacerla.
+  ipcMain.handle('voice:capture', (e, tabId) => { check(e); return voice.capture(tab(tabId)); });
+  ipcMain.handle('voice:allowScreen', (e, on) => { check(e); return voice.allowScreen(on === true); });
   ipcMain.handle('voice:unsaid', (e, tabId) => { check(e); return voice.unsaid(tab(tabId)); });
   // La voz de Windows en español: instalarla (pide permiso de administrador; orden fija) o abrir sus ajustes.
   ipcMain.handle('voice:installVoice', (e) => { check(e); return voice.installVoice(); });

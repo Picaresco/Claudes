@@ -229,3 +229,56 @@ test('el compañero solo habla si has terminado y es para Claude; sin decisión,
   assert.equal(mayAnswer({ done: 'sí', forClaude: 1 }), false); // solo un sí de verdad
   assert.equal(mayAnswer(null), true); // la decisión no ha llegado: mejor contestar que callar
 });
+
+// Dos pantallas de Claude Code 2.1.353, tal cual (las de arriba, recortadas).
+const PERMISO = [
+  " prueba-voz.txt",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  "  1 hola",
+  "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+  " Do you want to create prueba-voz.txt?",
+  " ❯ 1. Yes",
+  "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+  "   3. No",
+  " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel"
+];
+const PREGUNTA = [
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  Ask · Color botón",
+  "  ¿De qué color quieres el botón?",
+  "  ❯ 1. Rojo",
+  "       Botón de color rojo",
+  "    2. Verde",
+  "       Botón de color verde",
+  "    3. Azul",
+  "       Botón de color azul",
+  "    4. Type something else",
+  "  ↑/↓ to navigate · enter to select · esc to cancel"
+];
+
+test('de la pantalla se sacan la pregunta y las opciones tal como salen, con su descripción', async () => {
+  const { screenChoices, describeChoices } = await load();
+  const p = screenChoices(['● Write(prueba-voz.txt)', ...PERMISO]);
+  assert.equal(p.question, 'Do you want to create prueba-voz.txt?');
+  assert.deepEqual(p.options.map((o) => o.n), [1, 2, 3]);
+  assert.equal(p.options[0].text, 'Yes');
+  assert.equal(p.options[0].selected, true);
+  assert.match(p.options[1].text, /^Yes, and switch to accept edits/);
+  assert.equal(p.options[2].text, 'No');
+  const q = screenChoices(PREGUNTA);
+  assert.equal(q.question, '¿De qué color quieres el botón?');
+  assert.equal(q.title, 'Ask · Color botón');
+  assert.deepEqual(q.options.map((o) => o.text), ['Rojo (Botón de color rojo)', 'Verde (Botón de color verde)', 'Azul (Botón de color azul)', 'Type something else']);
+  assert.equal(describeChoices(q), 'En la pantalla: «Ask · Color botón · ¿De qué color quieres el botón?». Opciones (4): 1) Rojo (Botón de color rojo) [marcada]; 2) Verde (Botón de color verde); 3) Azul (Botón de color azul); 4) Type something else.');
+  // El contenido del archivo («  1 hola») no es una opción, y sin opciones a la vista no hay nada.
+  assert.equal(screenChoices(['  1 hola', '❯ Crea el archivo']), null);
+  assert.equal(screenChoices(['1. Solo una']), null);
+  assert.equal(describeChoices(null), '');
+});
+
+
+test('se reconoce cuándo habla de su pantalla, con tildes y sin confundir otras palabras', async () => {
+  const { wantsScreen } = await load();
+  for (const yes of ['Mira mi pantalla, que esto sale mal', 'Fíjate aquí, en el botón', 'fijate en esto', '¿Ves lo que sale?', 'Hazme una captura', 'Mira esto.', 'En las pantallas de la app']) assert.equal(wantsScreen(yes), true, yes);
+  for (const no of ['Crea una app de tareas', 'Mira, quiero un Tetris', 'capturar errores en el log', 'Cambia el botón a verde', '']) assert.equal(wantsScreen(no), false, no);
+});

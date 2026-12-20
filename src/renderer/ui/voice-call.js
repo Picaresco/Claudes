@@ -13,7 +13,8 @@
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
-import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen } from './voice-turns.js';
+import { joinPaths } from './terminals.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
 const ECHO_MS = 20000; // lo que ha dicho el compañero en estos segundos puede volver por el micrófono
@@ -167,10 +168,57 @@ export function onVoiceSay(tabId, piece) {
   flushReplies(c);
 }
 
+// ── Lo que Claude pone en la pantalla para elegir ──
+// Claude espera al usuario (voice:needs): se leen de la terminal la pregunta y las opciones tal como salen
+// y se le pasan al compañero. El aviso llega a la vez que el dibujo: se mira cada 200 ms, 2 s como mucho.
+const termTail = (view) => {
+  const buffer = view.term.buffer.active;
+  const lines = [];
+  for (let i = Math.max(0, buffer.length - 60); i < buffer.length; i += 1) { const line = buffer.getLine(i); lines.push(line ? line.translateToString(true) : ''); }
+  return lines;
+};
+export function onVoiceNeeds(tabId, need) {
+  if (!need || typeof need.id !== 'string') return;
+  const view = viewOf(tabId);
+  let tries = 0;
+  const look = () => {
+    const choices = view ? screenChoices(termTail(view)) : null;
+    if (choices || tries >= 10) { api.voiceScreen(tabId, need.id, describeChoices(choices)).catch(() => {}); return; }
+    tries += 1;
+    setTimeout(look, 200);
+  };
+  look();
+}
+
 // ── A Claude: las palabras del usuario, en su sesión ──
+// Si habla de su pantalla, la captura va delante de sus palabras (como una imagen pegada). La primera vez se
+// le pregunta; mientras contesta, lo dicho espera.
+let screenAsk = null;
+function askScreen() {
+  if (screenAsk) return screenAsk;
+  screenAsk = new Promise((resolve) => {
+    const dlg = $('#dlg-voice-screen');
+    const done = (on) => { dlg.close(); api.voiceAllowScreen(on).catch(() => {}); screenAsk = null; resolve(on); };
+    $('#vsc-yes').onclick = () => done(true);
+    $('#vsc-no').onclick = () => done(false);
+    dlg.oncancel = () => done(false);
+    dlg.showModal();
+  });
+  return screenAsk;
+}
+async function screenFor(c, text) {
+  if (!wantsScreen(text)) return [];
+  let shot = await api.voiceCapture(c.tabId).catch(() => null);
+  if (shot && shot.ask && call === c && (await askScreen())) shot = await api.voiceCapture(c.tabId).catch(() => null);
+  return shot && shot.ok && Array.isArray(shot.files) ? shot.files : [];
+}
 function deliver(text) {
   const c = call;
   if (!c) return;
+  screenFor(c, text).then((files) => sendWithShots(c, text, files)).catch(() => sendWithShots(c, text, []));
+}
+function sendWithShots(c, text, files) {
+  if (call !== c) return;
   const view = viewOf(c.tabId);
   if (!view) return;
   const stillOk = () => call === c && canSend(c.tabId) && viewOf(c.tabId) === view;
@@ -180,7 +228,7 @@ function deliver(text) {
   const holding = c.held;
   sendSpoken({
     text: holding ? ` ${text}` : text, stillOk, delay: SEND_DELAY_MS,
-    paste: (t) => view.term.paste(t),
+    paste: (t) => { if (files.length) view.term.paste(joinPaths(files)); view.term.paste(t); },
     enter: () => { if (!holding) api.ptyWrite(view.tab.id, '\r'); },
     done: (sent, pasted) => {
       if (holding && sent) { api.log(`voz: lo dicho se escribe sin enviar en «${view.tab.name}» (queda algo pendiente de antes)`); return; }
@@ -190,7 +238,7 @@ function deliver(text) {
       }
       if (!sent) { api.log(`voz: lo dicho no se envía en «${view.tab.name}» (Claude pregunta algo o se ha colgado)`); return; }
       c.sent += 1;
-      api.log(`voz: se le pasa a Claude lo dicho en «${view.tab.name}» (${text.length} caracteres)`);
+      api.log(`voz: se le pasa a Claude lo dicho en «${view.tab.name}» (${text.length} caracteres${files.length ? `, con ${files.length} captura${files.length > 1 ? 's' : ''} de la pantalla` : ''})`);
       paintVoice();
     },
   });
@@ -364,6 +412,7 @@ function paintSetup(status) {
   $('#vs-voice-install').textContent = voice ? 'Voz en español instalada' : voiceInstalling ? 'Instalando…' : 'Instalar la voz en español';
   $('#vs-step2').dataset.done = String(piper || Boolean(voice));
   $('#vs-go').disabled = !ready;
+  $('#vs-screen').checked = Boolean(status && status.screen === true);
 }
 
 export async function openVoiceSetup() {
@@ -402,12 +451,14 @@ export function wireVoice() {
   $('#btn-voice').addEventListener('click', toggleCall);
   $('#vs-dl').addEventListener('click', () => { download().catch(() => {}); });
   $('#vs-voices').addEventListener('click', () => { api.voiceOpenVoices().catch(() => {}); });
+  $('#vs-screen').addEventListener('change', () => { api.voiceAllowScreen($('#vs-screen').checked).catch(() => {}); });
   $('#vs-voice-install').addEventListener('click', () => { if (!voiceInstalling) installVoice().catch(() => {}); });
   $('#vs-close').addEventListener('click', () => $('#dlg-voice-setup').close());
   $('#vs-go').addEventListener('click', () => { $('#dlg-voice-setup').close(); if (!call) toggleCall(); });
   $('#voice-setup-btn').addEventListener('click', () => { openVoiceSetup().catch(() => {}); });
   if (typeof speechSynthesis !== 'undefined') speechSynthesis.addEventListener('voiceschanged', () => { if ($('#dlg-voice-setup').open) api.voiceCallStatus().then(paintSetup).catch(() => {}); });
   api.onVoiceSay(onVoiceSay);
+  api.onVoiceNeeds(onVoiceNeeds);
   api.onVoiceSubmitted((tabId) => { if (call && call.tabId === tabId) call.held = false; });
   api.onVoiceProgress(onVoiceProgress);
   window.addEventListener('beforeunload', () => hangUp(null));

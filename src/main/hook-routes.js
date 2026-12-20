@@ -22,8 +22,8 @@ const NOTICE_LIMIT = 1700;
 //   review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator,
 //   planTracker, limits, growth, secrets, style, stopFlow, voiceCall }.
 // Lo que el compañero de voz cuenta cuando Claude espera al usuario en la pantalla. → { text, soft } o null.
-// Las opciones de un permiso son las de siempre de Claude Code: sí, sí y no volver a preguntar, o no y
-// decirle qué hacer (sin comprobar si cambian con cada versión: lo de la pantalla manda).
+// Las opciones de un permiso no se dicen aquí: cambian con cada versión de Claude Code (la 2.1.353 da tres
+// para crear un archivo y otras para una orden), así que la ventana las lee de la pantalla (voice-call.js).
 function voiceNeed(event) {
   if (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion' && Array.isArray(event.ask)) {
     const text = event.ask.map((q) => {
@@ -38,7 +38,7 @@ function voiceNeed(event) {
     if (!event.toolName) return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: false };
     const input = (event.narr && event.narr.input) || {};
     const what = String(input.description || input.file || input.command || input.url || input.summary || '').slice(0, 160);
-    return { text: `Claude pide permiso para usar ${event.toolName}${what ? ` (${what})` : ''}. Opciones en la pantalla: 1) Sí; 2) Sí, y no volver a preguntar por esto; 3) No, y decirle qué hacer.`, soft: false };
+    return { text: `Claude pide permiso para usar ${event.toolName}${what ? ` (${what})` : ''}.`, soft: false };
   }
   if (event.event === 'Notification' && ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(event.notificationType)) {
     return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: true };

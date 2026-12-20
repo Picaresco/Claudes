@@ -127,3 +127,64 @@ export function createSentences() {
     end() { const rest = buf.trim(); buf = ''; return rest ? [rest] : []; },
   };
 }
+
+// ¿Habla el usuario de lo que tiene en la pantalla? Entonces ClaudHome le pasa a Claude una captura (con
+// su permiso). Palabras claras, para no hacer fotos de más: «pantalla», «captura», «mira esto», «fíjate
+// en esto», «lo que ves / sale / se ve».
+// Sin \b: no entiende las tildes («aquí» no acabaría en límite de palabra); se mira que no haya letras al lado.
+const SCREEN_WORDS = /(?<!\p{L})(pantallas?|pantallazo|captura|f[ií]jate (en )?(esto|eso|aqu[ií]|lo que)|mira (esto|eso|aqu[ií]|lo que)|lo que (ves|veo|sale|se ve|tengo delante))(?!\p{L})/iu;
+export const wantsScreen = (text) => SCREEN_WORDS.test(String(text || '').normalize('NFC'));
+
+// ── Lo que Claude Code pone en la pantalla para que el usuario elija ──
+// De las últimas líneas de la terminal: el título, la pregunta y las opciones numeradas, tal cual salen
+// (con la descripción que llevan debajo). Visto con la 2.1.353: un permiso («Create file · prueba.txt ·
+// Do you want to create prueba.txt? · ❯ 1. Yes · 2. Yes, and switch to accept edits… · 3. No») y una
+// pregunta («Ask · Color botón · ¿De qué color…? · ❯ 1. Rojo / Botón de color rojo · … · 4. Type something
+// else»). → { title, question, options: [{ n, text, selected }] } o null si no hay opciones a la vista.
+const OPTION = /^(\s*)(❯\s*)?(\d{1,2})\.\s+(.+?)\s*$/;
+const RULE = /^[\s─━╌┄═│╭╮╰╯▎●⎿]*$/;
+const FOOTER = /esc to cancel|enter to select|to navigate|tab to amend/i;
+export function screenChoices(lines) {
+  const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));
+  // El último bloque que empieza por «1.» y sigue con «2.».
+  let start = -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const m = rows[i].match(OPTION);
+    if (m && m[3] === '1' && rows.slice(i + 1).some((r) => { const o = r.match(OPTION); return o && o[3] === '2'; })) { start = i; break; }
+  }
+  if (start < 0) return null;
+  const options = [];
+  let indent = 0;
+  for (let i = start; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row.trim() || FOOTER.test(row)) break;
+    const m = row.match(OPTION);
+    if (m && Number(m[3]) === options.length + 1) {
+      indent = m[1].length + (m[2] ? m[2].length : 0);
+      options.push({ n: options.length + 1, text: m[4], selected: Boolean(m[2]) });
+    } else if (options.length && row.search(/\S/) > indent) {
+      // Una descripción o el resto de una opción larga.
+      options[options.length - 1].text += ` (${row.trim()})`;
+    } else break;
+  }
+  if (options.length < 2) return null;
+  // Encima: la pregunta y, más arriba, el título (lo que va a hacer), hasta una raya.
+  const above = [];
+  for (let i = start - 1; i >= 0 && above.length < 4; i -= 1) {
+    const row = rows[i].trim();
+    if (!row) continue;
+    if (RULE.test(row) || /^[╌─]{3,}/.test(row)) break;
+    above.unshift(row.replace(/^[│▎●⎿]\s*/, ''));
+  }
+  const question = above.length ? above[above.length - 1] : '';
+  const title = above.slice(0, -1).join(' · ');
+  return { title, question, options: options.map((o) => ({ ...o, text: o.text.slice(0, 200) })) };
+}
+
+// Lo que se le cuenta al compañero de esas opciones, en texto.
+export function describeChoices(choices) {
+  if (!choices) return '';
+  const head = [choices.title, choices.question].filter(Boolean).join(' · ');
+  const opts = choices.options.map((o) => `${o.n}) ${o.text}${o.selected ? ' [marcada]' : ''}`).join('; ');
+  return `En la pantalla${head ? `: «${head}»` : ''}. Opciones (${choices.options.length}): ${opts}.`;
+}

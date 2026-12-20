@@ -1905,6 +1905,9 @@ dialog.wz { width: 780px; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .voice-btn svg { animation: none !important; } }
 /* Las dos tarjetas de preparación, una al lado de la otra; la hecha, con su número en verde. */
 dialog.vk { width: 760px; }
+dialog.vk.vk-ask { width: 520px; }
+.vk-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--txt); margin: 4px 0 0; }
+.vk-check input { margin-top: 3px; }
 .vk-box { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; }
 .vk-top { display: flex; align-items: center; justify-content: space-between; }
 .vk-top h1 { font-size: 18px; font-weight: 600; }
