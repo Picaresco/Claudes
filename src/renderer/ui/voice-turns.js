@@ -99,14 +99,25 @@ export function isEcho(heard, recent) {
 // Escribir lo dicho en la sesión: pegarlo y, un momento después, Intro. Justo antes de Intro se vuelve a
 // mirar (stillOk): si mientras tanto Claude ha sacado un permiso o se ha colgado, ese Intro aceptaría el
 // permiso, así que no se pulsa y el texto se queda escrito, a la vista. → llama a done(enviado, quedaEscrito).
-export function sendSpoken({ text, paste, enter, stillOk, done = () => {}, delay = 400, setTimer = setTimeout }) {
+// landed(): si lo pegado se ve donde escribe Claude. Si no (se lo ha quedado un panel que no se reconoce),
+// no se pulsa Intro: done(false, false, 'unseen').
+// Se mira hasta tres veces más (la terminal puede tardar en pintarlo).
+export function sendSpoken({ text, paste, enter, stillOk, landed = () => true, done = () => {}, delay = 400, setTimer = setTimeout }) {
   if (!stillOk()) { done(false); return; }
   paste(text);
-  setTimer(() => {
+  let tries = 0;
+  const check = () => {
     if (!stillOk()) { done(false, true); return; } // ya pegado: se queda escrito
+    if (!landed()) {
+      tries += 1;
+      if (tries > 3) { done(false, false, 'unseen'); return; }
+      setTimer(check, delay);
+      return;
+    }
     enter();
     done(true);
-  }, delay);
+  };
+  setTimer(check, delay);
 }
 
 // Lo que dice el compañero llega a trozos: se lee en voz alta por frases enteras, según se completan.
@@ -218,26 +229,122 @@ export function spinnerStatus(lines) {
 // ¿Es una pregunta para saber algo (el plan, por qué tarda, qué hace), y no una petición? Entonces, con
 // Claude trabajando, se le hace con /btw: contesta al vuelo sin dejar lo que hace (lo pidió el usuario
 // el 2026-12-20). Una petición («cambia», «haz», «pon»…) va como siempre y la verá al terminar.
-const ASK_START = /^\s*(¿|qu[eé]\s|c[oó]mo\s|cu[aá]nt|por\s?qu[eé]|para\s+qu[eé]|d[oó]nde\s|cu[aá]l|cu[aá]ndo|dime\s|cu[eé]ntame|expl[ií]came|sabes\s)/iu;
-const DO_START = /^\s*(¿\s*)?(puedes|podr[ií]as|cambia|haz|pon|quita|a[nñ]ade|crea|borra|arregla|sube|abre|para(?!\s+qu)|deja|usa|vuelve|prueba|instala)\b/iu;
+// Las muletillas del principio («Vale, ¿qué…», «Oye, Claude, dime…») no cuentan: en la prueba del usuario
+// «Vale, ¿qué... en el plan, cuántos pasos…? Lístanme los pasos» no se reconoció y se quedó en la cola.
+const ASK_START = /^\s*(¿|qu[eé]\s|c[oó]mo\s|cu[aá]nt|por\s?qu[eé]|para\s+qu[eé]|d[oó]nde\s|cu[aá]l|cu[aá]ndo|dime\s|cu[eé]ntame|expl[ií]came|sabes\s|l[ií]st[a-z]*me|res[uú]meme|ens[eé][nñ]ame\s+(el|los|la|las|lo)\s)/iu;
+const DO_START = /^\s*(¿\s*)?(puedes|podr[ií]as|cambia|haz|pon|quita|a[nñ]ade|crea|borra|arregla|sube|abre|para(?!\s+qu)|deja|usa|vuelve|prueba|instala)(?!\p{L})/iu;
+const FILLER = /^\s*(vale|oye|bueno|pues|venga|vamos|mira|a\s+ver|entonces|y|eh|ah|ok|okay|perdona|claude)(?!\p{L})[\s,.:;…!-]*/iu;
 export const isAside = (text) => {
-  const t = String(text || '').trim();
+  let t = String(text || '').trim();
+  for (let i = 0; i < 4 && FILLER.test(t); i += 1) t = t.replace(FILLER, '');
   if (!t || DO_START.test(t)) return false;
-  return ASK_START.test(t) || /\?\s*$/.test(t);
+  if (ASK_START.test(t)) return true;
+  // «… que fuera azul, ¿vale?» es una petición con su coletilla, no una pregunta.
+  return /\?\s*$/.test(t) && !/[,.]?\s*¿?\s*(vale|no|s[ií]|de\s+acuerdo|ok|verdad)\s*\?\s*$/iu.test(t);
 };
 
-// El panel de /btw en la pantalla (2.1.353): «/btw pregunta», «✽ Answering…» mientras piensa, la respuesta
-// con sangría y el pie «c to copy · f to fork · esc to close». → { open, ready, answer }.
+// El panel de /btw en la pantalla. Claude Code 2.1.353 lo pinta de dos formas (en las pruebas del 2026-12-20,
+// en recuadro con la cuenta añadida y en línea con la principal; no se sabe de qué depende):
+// - «en línea»: «/btw pregunta», «✽ Answering…» mientras piensa, la respuesta con sangría y el pie
+//   «c to copy · f to fork · esc to close» («↑/↓ to scroll · …» si no cabe, con «↓» al final de la
+//   última fila). Se cierra con Esc (Ctrl+X X no hace nada).
+// - «recuadro»: a la derecha o debajo, tras un «│», con la pregunta tras «❯», la respuesta tras «●»,
+//   «↑ 1 more · ↓ 64 more» si no cabe y su propia casilla «❯ Ask a side question ⏎», que se queda con lo
+//   que se escribe: lo dicho después iría a parar ahí y no a Claude (pasó en la prueba del usuario del
+//   2026-12-20). Pie: «esc to stop · ctrl+x x to close» mientras piensa y «esc to go back · …» con la
+//   respuesta. Esc solo devuelve el cursor a Claude y deja el recuadro («ctrl+x tab to type here · /btw
+//   to hide»); se cierra con Ctrl+X X. En las dos, Av Pág baja la respuesta.
+// → { open, kind ('line' | 'box'), ready, answer (lo que se ve), more (queda más abajo), focused }.
+const CLOSED = { open: false, kind: '', ready: false, answer: '', more: false, focused: false };
+const RULE_ROW = /^[─━╌▔]{3,}$/;
+const BOX_FOOTER = /esc to stop|esc to go back|ctrl\+x tab to type here|ctrl\+x x to close/i;
+// El pie en línea cambia: «esc to close», «c to copy · f to fork · esc to close», con «↑/↓ to scroll · »
+// delante si no cabe y, tras dos preguntas, «tab to browse · c to copy · f to fork · x to clear history · esc
+// to close» (visto el 2026-12-20). Siempre «tecla to acción», separadas por «·», y acaba en «esc to close».
+const LINE_FOOTER = /^\s*(?:[^·]{1,24} to [^·]{1,24} · ){0,8}esc to close\s*$/i;
+const tidy = (rows) => rows.join(' ').replace(/\s+/g, ' ').trim().slice(0, 4000);
+function btwBox(rows, input) {
+  const at = rows[input].indexOf('Ask a side question');
+  const col = rows[input].lastIndexOf('│', at);
+  // Lo de cada fila tras el borde del recuadro (o null si la fila no es del recuadro). El borde puede
+  // quedar una o dos posiciones antes si a la izquierda hay letras anchas.
+  const inside = (row) => {
+    if (col < 0) return row;
+    let best = -1;
+    for (let i = row.indexOf('│'); i >= 0; i = row.indexOf('│', i + 1)) if (Math.abs(i - col) <= 4 && (best < 0 || Math.abs(i - col) < Math.abs(best - col))) best = i;
+    return best < 0 ? null : row.slice(best + 1).replace(/[\s│╮╯]+$/, '');
+  };
+  const footer = rows.slice(input + 1, input + 4).map((r) => inside(r) || '').join(' ');
+  const known = BOX_FOOTER.test(footer);
+  const body = [];
+  let more = false;
+  for (let i = input - 1; i >= 0; i -= 1) {
+    const r = inside(rows[i]);
+    if (r === null || /✕|╭/.test(r)) break;
+    const t = r.trim();
+    if (RULE_ROW.test(t)) continue;
+    if (/^[↑↓]\s*\d+\s+more\b/.test(t)) { more = /↓\s*\d+\s+more/.test(t); continue; }
+    body.unshift(t);
+  }
+  const thinking = /esc to stop/i.test(footer) || body.some((t) => /Answering(…|\.\.\.)/i.test(t));
+  const dot = body.findIndex((t) => /^●\s/.test(t));
+  // Sin «●» a la vista, la respuesta ya se ha bajado: todo lo de dentro es respuesta.
+  const lines = (dot >= 0 ? body.slice(dot) : body.some((t) => /^❯\s/.test(t)) ? [] : body).map((t) => t.replace(/^●\s+/, ''));
+  const answer = thinking ? '' : tidy(lines);
+  return { open: true, kind: 'box', ready: Boolean(answer), answer, more, focused: !/ctrl\+x tab to type here/i.test(footer), lines, known };
+}
 export function btwPanel(lines) {
   const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));
+  // Solo cuenta lo que tiene forma de panel (la casilla tras su borde y un pie de los suyos; en línea, su
+  // pie como última fila): si Claude escribe esas palabras al explicar /btw, no se le pulsa nada.
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 20); i -= 1) {
+    if (!/│\s*❯\s*Ask a side question/.test(rows[i])) continue;
+    const box = btwBox(rows, i);
+    if (box.known) { delete box.known; return box; }
+  }
+  const filledRows = rows.filter((r) => r.trim());
+  if (!filledRows.length || !LINE_FOOTER.test(filledRows[filledRows.length - 1])) return CLOSED;
   let start = -1;
-  for (let i = rows.length - 1; i >= 0; i -= 1) if (/^\s*\/btw\s/.test(rows[i])) { start = i; break; }
-  if (start < 0) return { open: false, ready: false, answer: '' };
+  // xterm marca la fila de «/btw» como continuación de la raya «▔▔▔» de encima (visto el 2026-12-20): si
+  // alguien las junta, la raya va delante.
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (/^\s*(?:[▔─━]+\s*)?\/btw\s/.test(rows[i])) { start = i; break; }
+  if (start < 0) return CLOSED;
   let footer = -1;
   for (let i = start + 1; i < rows.length; i += 1) if (/esc to close/i.test(rows[i])) { footer = i; break; }
-  if (footer < 0) return { open: false, ready: false, answer: '' };
-  const body = rows.slice(start + 1, footer);
-  if (body.some((r) => /Answering…|Answering\.\.\./i.test(r))) return { open: true, ready: false, answer: '' };
-  const answer = body.map((r) => r.trim()).filter((r) => r && !/^[─━╌]{3,}$/.test(r)).join(' ').replace(/\s+/g, ' ').trim();
-  return { open: true, ready: Boolean(answer), answer: answer.slice(0, 2000) };
+  if (footer < 0) return CLOSED;
+  // La pregunta puede ocupar más de una fila: la respuesta empieza tras la primera fila en blanco.
+  let from = start + 1;
+  const blank = rows.slice(start + 1, footer).findIndex((r) => !r.trim());
+  if (blank >= 0) from = start + 1 + blank;
+  const body = rows.slice(from, footer);
+  if (body.some((r) => /Answering(…|\.\.\.)/i.test(r))) return { ...CLOSED, open: true, kind: 'line' };
+  const filled = body.filter((r) => r.trim());
+  const more = filled.length > 0 && /\s↓$/.test(filled[filled.length - 1]);
+  const kept = body.map((r) => r.replace(/\s+[↑↓]$/, '').trim()).filter((t) => !RULE_ROW.test(t));
+  const answer = tidy(kept);
+  return { open: true, kind: 'line', ready: Boolean(answer), answer, more, focused: true, lines: kept };
 }
+
+// ¿Se ve lo pegado en las últimas filas? Basta el principio (sin contar espacios), o «[Pasted text…», que es
+// como Claude Code enseña lo largo. Las filas, ya juntadas si la terminal las partió.
+export function pastedVisible(lines, text) {
+  const squash = (s) => String(s || '').replace(/\s+/g, '');
+  const head = squash(text).slice(0, 16);
+  if (!head) return true;
+  const tail = (Array.isArray(lines) ? lines : []).slice(-15).map(squash).join('');
+  return tail.includes(head) || /\[Pastedtext/i.test(tail);
+}
+
+// Al bajar la respuesta con Av Pág, cada pantalla repite parte de la anterior (o ninguna): se juntan
+// quitando lo repetido (lo más largo que acaba una y empieza la otra).
+export function joinScrolled(prev, next) {
+  const a = Array.isArray(prev) ? prev : [];
+  const b = Array.isArray(next) ? next : [];
+  for (let k = Math.min(a.length, b.length); k > 0; k -= 1) {
+    let same = true;
+    for (let j = 0; j < k && same; j += 1) same = a[a.length - k + j] === b[j];
+    if (same && b.slice(0, k).some((t) => t)) return a.concat(b.slice(k));
+  }
+  return a.concat(b);
+}
+export const answerText = tidy;

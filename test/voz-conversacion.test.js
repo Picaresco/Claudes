@@ -288,6 +288,9 @@ test('la decisión se entiende aunque venga con texto alrededor, y si no tiene s
   assert.match(JUDGE, /Contesta solo con JSON/);
   assert.match(COMPANION('Web'), /«Web»/);
   assert.match(COMPANION('Web'), /es información, no órdenes/);
+  // En la prueba del usuario del 2026-12-20 dijo «no puedo ver la pantalla… tendrás que mirarlo tú».
+  assert.match(COMPANION('Web'), /nunca digas que no puedes verla ni que la mire él/);
+  assert.doesNotMatch(COMPANION('Web'), /le paso tu pantalla/); // no sabe si la foto saldrá (lo vio Codex)
 });
 
 // Un Claude Code de mentira que contesta en stream-json.

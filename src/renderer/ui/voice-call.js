@@ -13,7 +13,7 @@
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
-import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, isAside, btwPanel } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, isAside, btwPanel, joinScrolled, answerText, pastedVisible } from './voice-turns.js';
 import { joinPaths } from './terminals.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
@@ -183,6 +183,17 @@ const termTail = (view) => {
   }
   return lines;
 };
+// Las filas tal cual, sin juntar las partidas: el panel de /btw las pinta una a una, y al juntarlas la de
+// «/btw pregunta» se pegaba a la raya de encima y el panel en línea no se veía (prueba del 2026-12-20).
+const screenRows = (view) => {
+  const buffer = view.term.buffer.active;
+  const lines = [];
+  for (let i = Math.max(0, buffer.length - 80); i < buffer.length; i += 1) {
+    const line = buffer.getLine(i);
+    lines.push(line ? line.translateToString(true) : '');
+  }
+  return lines;
+};
 export function onVoiceNeeds(tabId, need) {
   if (!need || typeof need.id !== 'string') return;
   const view = viewOf(tabId);
@@ -241,41 +252,116 @@ function deliver(text) {
   const view = viewOf(c.tabId);
   // Una pregunta con Claude trabajando: con /btw, que contesta al vuelo sin dejar lo que hace.
   if (view && view.status === 'working' && isAside(text) && !wantsScreen(text) && !c.held) { askAside(c, view, text).catch(() => { c.aside = false; }); return; }
-  afterAside(c).then(() => screenFor(c, text)).then((files) => sendWithShots(c, text, files)).catch(() => sendWithShots(c, text, []));
+  // Un panel de /btw abierto se quedaría con lo que se escribe (en recuadro tiene su propia casilla): se
+  // cierra antes y, si no se puede, no se escribe nada.
+  const live = () => call === c && viewOf(c.tabId) === view;
+  afterAside(c)
+    .then(() => (view && live() ? closeBtw(view, live).catch(() => false) : live()))
+    .then((closed) => {
+      if (!live()) return;
+      if (!closed) { btwStuck(); return; }
+      screenFor(c, text).catch(() => []).then((files) => sendWithShots(c, text, files));
+    });
+}
+// Lo pegado no se ve donde escribe Claude (un panel que no se reconoce se lo ha quedado): no se pulsa Intro.
+const landedIn = (view, text) => { try { return pastedVisible(termTail(view), text); } catch { return true; } };
+function lostPaste() {
+  api.log('voz: lo pegado no se ve en la sesión y no se pulsa Intro');
+  toast('Lo que has dicho no se ve en la sesión de Claude (puede que haya un panel abierto), así que no se ha enviado. Mira la pantalla y vuelve a decirlo.', 12000);
+}
+function btwStuck() {
+  api.log('voz: queda abierto un panel de /btw y lo dicho no se envía (iría a parar ahí)');
+  toast('Ha quedado abierto el panel de las preguntas al vuelo y lo que has dicho no se ha enviado, para que no se escriba ahí. Ciérralo con Ctrl+X X (o Esc) y vuelve a decirlo.', 12000);
 }
 
 // ── Preguntas al vuelo (/btw) ──
 // Se escribe «/btw pregunta» y Claude Code abre un panel con la respuesta, sin parar a Claude (comprobado con
-// la 2.1.353; no queda en la conversación, por eso se lee de la pantalla). Se cierra con Esc solo si el
-// panel está a la vista: sin él, Esc pararía a Claude. Mientras tanto, lo demás que diga espera.
-const ASIDE_MS = 45000;
+// la 2.1.353; no queda en la conversación, por eso se lee de la pantalla). El panel tiene dos formas (ver
+// btwPanel): el de línea se cierra con Esc y el recuadro con Ctrl+X X; Esc se pulsa solo con el panel a la
+// vista, porque sin él pararía a Claude. Si la respuesta no cabe, se baja con Av Pág y se juntan los trozos.
+// Mientras tanto, lo demás que diga espera.
+const ASIDE_MS = 60000;
+const ASIDE_PAGES = 6;
+const BRIEF = ' (Contesta en dos o tres frases cortas: te escucho por voz.)';
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+// Cierra un panel de /btw que siga abierto. Con el recuadro, el cursor puede estar en Claude («ctrl+x tab to
+// type here»): se vuelve al recuadro antes de cerrarlo. El de línea recibe un solo Esc: si la pantalla
+// tardara en quitarlo, un segundo Esc pararía a Claude. ok(): si la llamada sigue (colgada, no se pulsa nada
+// más). → true si ya no queda panel.
+export async function closeBtw(view, ok = () => true) {
+  const now = () => { try { return btwPanel(screenRows(view)); } catch { return { open: true, kind: '' }; } };
+  for (let i = 0; i < 2; i += 1) {
+    const panel = now();
+    if (!panel.open) return true;
+    if (!panel.kind || !ok() || (panel.kind === 'line' && i > 0)) return false;
+    api.ptyWrite(view.tab.id, panel.kind === 'line' ? '\x1b' : panel.focused ? '\x18x' : '\x18\t\x18x');
+    const until = Date.now() + 1500;
+    while (Date.now() < until && now().open) await wait(150);
+  }
+  return !now().open;
+}
+// Baja la respuesta con Av Pág hasta el final (o ASIDE_PAGES veces) y la junta. closeBtw y readAll se
+// exportan para probarlas en la app de verdad (con c = null, sin llamada abierta).
+export async function readAll(c, view, first) {
+  let lines = first.lines || [];
+  let panel = first;
+  // Se espera a que cambie lo de dentro del panel, no la pantalla entera: Claude sigue trabajando y su
+  // contador cambia solo (lo vio Codex).
+  const inside = (p) => JSON.stringify(p.lines || []);
+  for (let page = 0; panel.more && page < ASIDE_PAGES && call === c; page += 1) {
+    const before = inside(panel);
+    api.ptyWrite(view.tab.id, '\x1b[6~');
+    const until = Date.now() + 2000;
+    let next = panel;
+    while (Date.now() < until) {
+      await wait(150);
+      try { next = btwPanel(screenRows(view)); } catch { next = { open: false }; }
+      if (!next.open || inside(next) !== before) break;
+    }
+    if (!next.open || inside(next) === before) break;
+    panel = next;
+    lines = joinScrolled(lines, panel.lines || []);
+  }
+  return answerText(lines);
+}
+// Lo demás espera a que la pregunta al vuelo termine del todo (respuesta, páginas y cierre: hasta unos 75 s),
+// para que nadie toque el panel mientras se lee. El tope es solo por si algo se quedara colgado.
 const afterAside = (c) => new Promise((resolve) => {
   const started = Date.now();
-  const wait = () => { if (!c.aside || call !== c || Date.now() - started > ASIDE_MS + 5000) resolve(null); else setTimeout(wait, 300); };
+  const wait = () => { if (!c.aside || call !== c || Date.now() - started > ASIDE_MS + 40000) resolve(null); else setTimeout(wait, 300); };
   wait();
 });
 export async function askAside(c, view, question) {
-  if (c.aside) { await afterAside(c); }
+  while (c.aside && call === c) await afterAside(c); // dos preguntas seguidas: una tras otra
+  if (call !== c) return;
   c.aside = true;
   const q = question.replace(/^[/!#\s]+/, '').slice(0, 500);
   const stillOk = () => call === c && canSend(c.tabId) && viewOf(c.tabId) === view;
+  // Un panel de antes, abierto, se quedaría con lo que se escribe: si no se cierra, no se pregunta.
+  if (!(await closeBtw(view, stillOk).catch(() => false))) {
+    c.aside = false;
+    if (call === c) { btwStuck(); api.voiceAside(c.tabId, q, '').catch(() => {}); }
+    return;
+  }
   const sent = await new Promise((resolve) => {
-    sendSpoken({ text: `/btw ${q}`, stillOk, delay: SEND_DELAY_MS, paste: (t) => view.term.paste(t), enter: () => api.ptyWrite(view.tab.id, '\r'), done: (ok) => resolve(ok) });
+    sendSpoken({ text: `/btw ${q}${BRIEF}`, stillOk, landed: () => landedIn(view, q), delay: SEND_DELAY_MS, paste: (t) => view.term.paste(t), enter: () => api.ptyWrite(view.tab.id, '\r'), done: (ok, pasted, why) => { if (why === 'unseen') lostPaste(); resolve(ok); } });
   });
   if (!sent) { c.aside = false; api.voiceAside(c.tabId, q, '').catch(() => {}); return; }
   api.log(`voz: se le pregunta a Claude al vuelo (/btw, ${q.length} caracteres)`);
   const started = Date.now();
   let answer = '';
+  let kind = '';
   while (call === c && Date.now() - started < ASIDE_MS) {
-    await new Promise((r) => { setTimeout(r, 500); });
+    await wait(500);
     let panel;
-    try { panel = btwPanel(termTail(view)); } catch { break; }
-    if (panel.ready) { answer = panel.answer; break; }
+    try { panel = btwPanel(screenRows(view)); } catch { break; }
+    if (panel.open) kind = panel.kind;
+    if (panel.ready) { try { answer = await readAll(c, view, panel); } catch { answer = panel.answer; } break; }
   }
   // Se cierra el panel, si sigue ahí (y solo entonces: un Esc de más pararía a Claude).
-  try { if (btwPanel(termTail(view)).open) api.ptyWrite(view.tab.id, '\x1b'); } catch { /* la pestaña se ha cerrado */ }
+  const closed = await closeBtw(view, () => call === c && viewOf(c.tabId) === view).catch(() => false);
   c.aside = false;
-  api.log(`voz: Claude contesta al vuelo en ${Math.round((Date.now() - started) / 100) / 10} s${answer ? '' : ' (sin respuesta)'}`);
+  api.log(`voz: Claude contesta al vuelo en ${Math.round((Date.now() - started) / 100) / 10} s${answer ? ` (${answer.length} caracteres)` : ' (sin respuesta)'}${kind ? `, panel ${kind === 'box' ? 'en recuadro' : 'en línea'}` : ', sin ver el panel'}${closed ? '' : ', y no se ha podido cerrar'}`);
   if (call === c) api.voiceAside(c.tabId, q, answer).catch(() => {});
 }
 function sendWithShots(c, text, files) {
@@ -289,9 +375,11 @@ function sendWithShots(c, text, files) {
   const holding = c.held;
   sendSpoken({
     text: holding ? ` ${text}` : text, stillOk, delay: SEND_DELAY_MS,
+    landed: () => holding || landedIn(view, text),
     paste: (t) => { if (files.length) view.term.paste(joinPaths(files)); view.term.paste(t); },
     enter: () => { if (!holding) api.ptyWrite(view.tab.id, '\r'); },
-    done: (sent, pasted) => {
+    done: (sent, pasted, why) => {
+      if (why === 'unseen') { lostPaste(); return; }
       if (holding && sent) { api.log(`voz: lo dicho se escribe sin enviar en «${view.tab.name}» (queda algo pendiente de antes)`); return; }
       if (!sent && pasted && call === c) {
         c.held = true;

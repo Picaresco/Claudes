@@ -161,6 +161,26 @@ test('si Claude saca un permiso entre pegar lo dicho e Intro, ese Intro no se pu
   assert.deepEqual(log, ['false']); // ya había una pregunta: ni se pega
 });
 
+test('si lo pegado no se ve en la sesión (se lo ha quedado un panel), no se pulsa Intro; si tarda en verse, se espera', async () => {
+  const { sendSpoken, pastedVisible } = await load();
+  const c = clock();
+  const run = (seenAfter) => {
+    const log = [];
+    let checks = 0;
+    sendSpoken({ text: 'hola', paste: () => log.push('pega'), enter: () => log.push('intro'), stillOk: () => true, landed: () => { checks += 1; return checks > seenAfter; }, done: (sent, left, why) => log.push(sent ? 'enviado' : why || 'sin enviar'), setTimer: c.setTimer });
+    c.advance(5000);
+    return log;
+  };
+  assert.deepEqual(run(0), ['pega', 'intro', 'enviado']);
+  assert.deepEqual(run(2), ['pega', 'intro', 'enviado']); // tardó un poco en pintarse
+  assert.deepEqual(run(99), ['pega', 'unseen']); // no aparece: ni Intro
+  // Lo que se mira en la pantalla: el principio de lo dicho (aunque la terminal lo parta), o lo largo pegado.
+  assert.equal(pastedVisible(['❯ Cambia el botón de enviar', ' a verde'], 'Cambia el botón de enviar a verde'), true);
+  assert.equal(pastedVisible(['❯ [Image #1] Cambia el botón de', 'enviar a verde'], 'Cambia el botón de enviar a verde'), true);
+  assert.equal(pastedVisible(['❯ [Pasted text #1 +3 lines]'], 'Un texto muy largo dictado'), true);
+  assert.equal(pastedVisible(['  /btw di solo hola', '    Hola.', '  esc to close'], 'Cambia el botón de enviar a verde'), false);
+});
+
 test('con la decisión: si ha terminado, sale enseguida; si va a seguir, se espera; si no es para Claude, se tira', async () => {
   const { GRACE_MS, LONG_MS } = await load();
   const s = await setup();
@@ -326,15 +346,18 @@ test('mientras Claude trabaja: el contador de la pantalla y el panel de /btw, pe
   const { spinnerStatus, btwPanel } = await load();
   assert.equal(spinnerStatus(BTW_PENSANDO), '10s · 1.1k tokens');
   assert.equal(spinnerStatus(['❯ hola', '  ⏸ manual mode on']), '');
-  assert.deepEqual(btwPanel(BTW_PENSANDO), { open: true, ready: false, answer: '' });
+  const thinking = btwPanel(BTW_PENSANDO);
+  assert.deepEqual([thinking.open, thinking.kind, thinking.ready, thinking.answer], [true, 'line', false, '']);
   const p = btwPanel(BTW_LISTO);
   assert.equal(p.open, true);
+  assert.equal(p.kind, 'line');
   assert.equal(p.ready, true);
+  assert.equal(p.more, false);
   assert.match(p.answer, /^No estoy haciendo nada en este momento\./);
   assert.ok(!/esc to close|\/btw/.test(p.answer));
-  assert.deepEqual(btwPanel(['❯ ', '  ⏸ manual mode on · esc to interrupt']), { open: false, ready: false, answer: '' }); // sin panel: no se pulsa Esc
+  assert.equal(btwPanel(['❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // sin panel: no se pulsa Esc
   // Lo de un /btw ya cerrado que siga arriba, sin el pie del panel, tampoco es un panel abierto.
-  assert.deepEqual(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '❯ ', '  ⏸ manual mode on · esc to interrupt']), { open: false, ready: false, answer: '' });
+  assert.equal(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false);
 });
 
 test('una pregunta va al vuelo (/btw); una petición, como siempre', async () => {
@@ -343,3 +366,284 @@ test('una pregunta va al vuelo (/btw); una petición, como siempre', async () =>
   for (const p of ['Cambia el color a rojo', '¿Puedes cambiar el color?', 'Haz el juego más rápido', 'vale', 'para un momento', '']) assert.equal(isAside(p), false, p);
 });
 
+
+// ── El panel de /btw en recuadro y las respuestas que no caben (Claude Code 2.1.353) ──
+// Recuadro a la derecha (cuenta 2, 2.1.353, 2026-12-20): pensando.
+const BOX_PENSANDO = [
+  "                                                                                  │                                                               ✕",
+  " ▐▛███▛█   Claude Code v2.1.353                                                   │",
+  "▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra                            │ ❯ Explícame con detalle, en unos diez párrafos, qué vas a",
+  " ▝▝   ▝▝   ~\\proyecto                                                             │   contar en el cuento y por qué.",
+  "                                                                                  │",
+  "  Updated: 50 features, 263 fixes, 99 other changes                               │ ✢ Answering…",
+  "  /changelog for details                                                          │",
+  "                                                                                  │",
+  "▎ Talk with Claude out loud · /voice call                                         │",
+  "                                                                                  │",
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000        │",
+  "  palabras sobre un faro.                                                         │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "                                                                                  │ ❯ Ask a side question ⏎",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "✢ Crystallizing… (21s · ↓ 2.5k tokens)                                            │   esc to stop · ctrl+x x to close",
+  "                                                                                  │",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "",
+  "  ⏸ manual mode on"
+];
+// El mismo, con la respuesta y más abajo («↓ 87 more»), el cursor en su casilla.
+const BOX_LISTO = [
+  "                                                                                  │                                                               ✕",
+  " ▐▛███▛█   Claude Code v2.1.353                                                   │ ❯ Explícame con detalle, en unos diez párrafos, qué vas a",
+  "▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra                            │   contar en el cuento y por qué.",
+  " ▝▝   ▝▝   ~\\proyecto                                                             │",
+  "                                                                                  │ ● Voy a explicar el plan del cuento, pero no lo he escrito",
+  "▎ Talk with Claude out loud · /voice call                                         │   aquí: tu pregunta pide la explicación, no el texto. Si",
+  "                                                                                  │   quieres el relato completo, puedo escribirlo en la",
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000        │   conversación principal.",
+  "  palabras sobre un faro.                                                         │",
+  "                                                                                  │   El cuento se llama «La luz que no se apaga» y transcurre en",
+  "                                                                                  │   un faro sobre un islote rocoso de la costa gallega, en una",
+  "                                                                                  │   noche de niebla de noviembre. Su protagonista es Marcos",
+  "                                                                                  │   Ibáñez, fareo desde hace treinta y un años, el último que",
+  "                                                                                  │   vive en la isla antes de que el faro pase a funcionar de",
+  "                                                                                  │   forma automática.",
+  "                                                                                  │",
+  "                                                                                  │   La historia empieza con una carta del Ministerio que",
+  "                                                                                  │   anuncia la automatización. Marcos la lee dos veces en la",
+  "                                                                                  │   cocina y después sube a la linterna, como cada noche, a",
+  "                                                                                  │   revisar el mecanismo de relojería que hace girar la lente.",
+  "                                                                                  │   Esa rutina cotidiana es el punto de partida: quiero que el",
+  "                                                                                  │   lector vea primero el trabajo minucioso, casi ceremonial,",
+  "                                                                                  │ ↑ 1 more · ↓ 87 more",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "                                                                                  │ ❯ Ask a side question ⏎",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "✽ Cogitating… (26s · ↓ 3.3k tokens)                                               │   esc to go back · ctrl+x c/f/s to copy/fork/send",
+  "                                                                                  │",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "",
+  "  ⏸ manual mode on"
+];
+// Tras Av Pág: ya no se ve ni la pregunta ni el «●».
+const BOX_BAJADO = [
+  "                                                                                  │                                                               ✕",
+  " ▐▛███▛█   Claude Code v2.1.353                                                   │   antes de que se le quite sentido.",
+  "▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra                            │",
+  " ▝▝   ▝▝   ~\\proyecto                                                             │   La estructura va en tres movimientos que se alternan. El",
+  "                                                                                  │   presente ocurre durante una sola noche, desde el crepúsculo",
+  "▎ Talk with Claude out loud · /voice call                                         │   hasta el amanecer. Los recuerdos aparecen en fragmentos",
+  "                                                                                  │   breves, y el más importante es el de un temporal de 1989 en",
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000        │   el que Marcos mantuvo encendida la luz durante cuarenta",
+  "  palabras sobre un faro.                                                         │   horas porque el motor del generador de reserva había",
+  "                                                                                  │   fallado. Ese episodio le da a la historia su peso moral: la",
+  "                                                                                  │   luz importaba entonces porque había barcos en la",
+  "                                                                                  │   oscuridad.",
+  "                                                                                  │",
+  "                                                                                  │   El otro personaje relevante es Lucía, la hija de Marcos,",
+  "                                                                                  │   que vive en Vigo y lo llama cada domingo. No aparece en",
+  "                                                                                  │   escena más que por teléfono, y decidí así porque quiero que",
+  "                                                                                  │   la tensión entre el deber y la familia se sienta a",
+  "                                                                                  │   distancia, en las pausas de la conversación y en lo que",
+  "                                                                                  │   Marcos no dice. Hay también un ayudante joven, Tomás, que",
+  "                                                                                  │   ha venido a sustituirlo durante el traspaso y que",
+  "                                                                                  │   representa el futuro sin ser un villano: es competente y",
+  "                                                                                  │   amable, y su mundo funciona con sensores y paneles.",
+  "                                                                                  │ ↑ 22 more · ↓ 66 more",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "                                                                                  │ ❯ Ask a side question ⏎",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "· Cogitating… (27s · ↓ 3.4k tokens)                                               │   esc to go back · ctrl+x c/f/s to copy/fork/send",
+  "                                                                                  │",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "",
+  "  ⏸ manual mode on"
+];
+// Tras Esc: el recuadro sigue, pero el cursor ha vuelto a Claude.
+const BOX_FUERA = [
+  "                                                                                  │                                                               ✕",
+  " ▐▛███▛█   Claude Code v2.1.353                                                   │   lector entienda que el faro es un oficio y también una",
+  "▝▜██████▀  Haiku 5.5 with medium effort · Claude Ultra                            │   forma de vivir, así que los detalles técnicos (el mecanismo",
+  " ▝▝   ▝▝   ~\\proyecto                                                             │   de relojería, el recambio de la mecha, el tañido de la",
+  "                                                                                  │   campana de niebla) tienen que estar integrados en su vida",
+  "  Updated: 50 features, 263 fixes, 99 other changes                               │   diaria.",
+  "  /changelog for details                                                          │",
+  "                                                                                  │   En la segunda sección llega la carta del Ministerio. Elías",
+  "▎ Talk with Claude out loud · /voice call                                         │   la lee dos veces y la guarda en el cajón de la mesa, sin",
+  "                                                                                  │   contárselo a nadie. Me interesa esta negación silenciosa",
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000        │   porque hace que el lector sospeche antes que el personaje",
+  "  palabras sobre un faro.                                                         │   lo admita.",
+  "                                                                                  │",
+  "                                                                                  │   La tercera sección será la visita de Marta, su hija, que",
+  "                                                                                  │   viene a pasar unos días y trae una propuesta: quedarse en",
+  "                                                                                  │   tierra, venderse la casa y volver a la ciudad con él. Marta",
+  "                                                                                  │   no es una villana. Quiero que tenga razón en muchas cosas,",
+  "                                                                                  │   para que el conflicto entre los dos no tenga un bando",
+  "                                                                                  │   claro.",
+  "                                                                                  │",
+  "                                                                                  │   En la cuarta sección llega la tormenta, y con ella el",
+  "                                                                                  │   momento central: una luz que parece de un barco pequeño que",
+  "                                                                                  │ ↑ 22 more · ↓ 43 more",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "                                                                                  │ ❯ Ask a side question",
+  "                                                                                  │─────────────────────────────────────────────────────────────────",
+  "✢ Crystallizing… (41s · ↓ 4.6k tokens)                                            │   ctrl+x tab to type here · /btw to hide",
+  "                                                                                  │",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯",
+  "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "",
+  "  ⏸ manual mode on · esc to interrupt"
+];
+// En línea (cuenta principal, 2.1.353), con la respuesta y más abajo (la flecha al final).
+const LINEA_MAS = [
+  "  /btw Explícame con detalle, en unos diez párrafos, qué vas a contar en el cuento y por qué.",
+  "",
+  "    Todavía no he escrito el cuento: en esta respuesta solo describo el plan. Lo que quiero contar es la última noche de un farero en un islote de",
+  "    la costa cantábrica, el día antes de que la automatización apague para siempre la lámpara que él ha cuidado durante cuarenta años.",
+  "",
+  "    Elijo ese momento porque concentra la historia en una sola noche. El cuento puede avanzar a ritmo lento, con el tiempo dentro de la torre: las",
+  "    escaleras, el reloj de cuerda, el cristal de la lente que hay que limpiar, el aceite que ya no hace falta.",
+  "",
+  "    El protagonista se llama Anselmo Ruiz, tiene sesenta y tantos años y vive solo desde que su mujer murió hace tres inviernos. Su hija, Marta,",
+  "    vino el verano pasado con la idea de llevárselo a tierra, pero él no ha querido hablar del asunto. Prefiero que el conflicto sea íntimo y",
+  "    concreto y no una tragedia grande, porque así la emoción sale de los pequeños gestos.",
+  "",
+  "    El faro funciona como metáfora sin que el cuento lo subraye. Durante décadas ha emitido una señal que casi nadie agradece: los barcos pasan,",
+  "    la gente duerme en tierra y nadie piensa en quien mantiene la luz encendida. Esa invisibilidad es lo que quiero que el lector sienta, y",
+  "    prefiero mostrarla con hechos (un pescador que saluda desde lejos, una carta sin firma) que con reflexiones explícitas.",
+  "",
+  "    La estructura será lineal y dividida en secciones cortas, una por cada hora importante de la noche: el encendido al atardecer, la visita del",
+  "    relevo técnico que trae el nuevo sistema, la cena, el recuerdo de la mujer, la tormenta que llega hacia medianoche y la guardia final al",
+  "    amanecer. Cada sección tendrá una tarea concreta que da ritmo al texto y sostiene la tensión sin necesidad de giros.",
+  "",
+  "    El tono será sobrio, en primera persona cercana o en tercera muy pegada al protagonista; todavía no he decidido cuál. Usaré frases largas para ↓",
+  "",
+  "  ↑/↓ to scroll · c to copy · f to fork · esc to close"
+];
+// El mismo, bajado hasta el final.
+const LINEA_FIN = [
+  "  /btw Explícame con detalle, en unos diez párrafos, qué vas a contar en el cuento y por qué.",
+  "",
+  "    La estructura será lineal y dividida en secciones cortas, una por cada hora importante de la noche: el encendido al atardecer, la visita del   ↑",
+  "    relevo técnico que trae el nuevo sistema, la cena, el recuerdo de la mujer, la tormenta que llega hacia medianoche y la guardia final al",
+  "    amanecer. Cada sección tendrá una tarea concreta que da ritmo al texto y sostiene la tensión sin necesidad de giros.",
+  "",
+  "    El tono será sobrio, en primera persona cercana o en tercera muy pegada al protagonista; todavía no he decidido cuál. Usaré frases largas para",
+  "    los momentos de rutina y frases cortas para los de emoción, de modo que el ritmo del texto refleje el del propio faro.",
+  "",
+  "    Quiero evitar los clichés habituales del género: no habrá un naufragio heroico ni una revelación sobre el pasado del protagonista. Tampoco",
+  "    habrá un final de reconciliación obligada con la hija. Lo que sí habrá es una decisión pequeña y cargada de sentido, como dejar la lámpara",
+  "    encendida una última vez antes de que el relevo la apague.",
+  "",
+  "    El cierre será una imagen: el haz girando sobre el mar al amanecer, la lente vacía después, y una llamada de Marta que él deja sonar mientras",
+  "    mira el agua. Es un final abierto pero no ambiguo, porque el lector sabrá qué ha decidido Anselmo aunque no lo diga.",
+  "",
+  "    Por eso el cuento tiene unas 4000 palabras: es lo que hace falta para que la rutina pese lo suficiente y el final se gane sin prisas. Un",
+  "    relato más corto obligaría a resumir la vida del farero, y uno más largo se alargaría sin aportar nada.",
+  "",
+  "    Si quieres, lo escribo en la conversación principal, donde puedo ajustar el punto de vista, el nombre del faro o la longitud antes de darlo",
+  "    por bueno.",
+  "",
+  "  ↑/↓ to scroll · c to copy · f to fork · esc to close"
+];
+// El recuadro debajo, con la terminal estrecha, como salió en la prueba del usuario (2026-12-20, cuenta 2):
+// copiado de su captura, con el borde a los dos lados.
+const BOX_ESTRECHO = [
+  "+ Deciphering… (2m 3s · ↓ 11.3k tokens · deep in thought with xhigh effort)",
+  "  └ Next: Escribir el juego de coches estilo OutRun",
+  " ╭──────────────────────────────────────────────────────────────────────────────────────────────── ✕ ╮",
+  " │ ❯ ¿Y qué está haciendo ahora? Porque tarda mucho.                                                │",
+  " │                                                                                                  │",
+  " │ ● Ahora mismo está a punto de escribir el código del juego, o ya ha empezado. Va lento porque    │",
+  " │   escribe el juego entero, en un solo archivo, antes de guardarlo, y mientras tanto no se ve     │",
+  " │ ↓ 14 more                                                                                        │",
+  " │ ──────────────────────────────────────────────────────────────────────────────────────────────── │",
+  " │ ❯ Ask a side question ⏎                                                                          │",
+  " │   esc to go back · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close                            │",
+  " ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
+  "",
+  "  Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 5000 palabras sobre un coche de … ─",
+  "❯ Press up to edit queued messages",
+  "──────────────────────────────────────────────────────────────────────────────────────────────────────",
+  "  ⏸ manual mode on · ctrl+t to show tasks",
+];
+
+test('el recuadro de /btw: pensando, con la respuesta, bajado y con el cursor fuera', async () => {
+  const { btwPanel } = await load();
+  const t = btwPanel(BOX_PENSANDO);
+  assert.deepEqual([t.open, t.kind, t.ready, t.focused], [true, 'box', false, true]);
+  const p = btwPanel(BOX_LISTO);
+  assert.deepEqual([p.open, p.kind, p.ready, p.more, p.focused], [true, 'box', true, true, true]);
+  assert.match(p.answer, /^Voy a explicar el plan del cuento/); // sin el «●» ni la pregunta
+  assert.ok(!/Explícame|Ask a side|esc to|more|│|Claude Code|Haiku/.test(p.answer), p.answer);
+  const down = btwPanel(BOX_BAJADO);
+  assert.equal(down.ready, true);
+  assert.match(down.answer, /^antes de que se le quite sentido\./);
+  const out = btwPanel(BOX_FUERA);
+  assert.deepEqual([out.open, out.kind, out.focused], [true, 'box', false]); // se vuelve a él antes de cerrarlo
+  // Lo que solo nombra el panel (Claude explicando /btw) no es un panel: no se le pulsa nada.
+  assert.equal(btwPanel(['● En el recuadro sale «❯ Ask a side question» y abajo «esc to go back».', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false);
+  assert.equal(btwPanel(['  │ ❯ Ask a side question', '  │   (ejemplo copiado en un mensaje)', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // sin pie del panel
+  assert.equal(btwPanel(['  Así se ve: ❯ Ask a side question', '    esc to go back · ctrl+x c/f/s to copy/fork/send', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // sin el borde
+  assert.equal(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '  c to copy · f to fork · esc to close', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // el pie, pero no al final
+  // El de la prueba del usuario, debajo y con borde a los dos lados: antes no se reconocía.
+  const narrow = btwPanel(BOX_ESTRECHO);
+  assert.deepEqual([narrow.open, narrow.kind, narrow.ready, narrow.more, narrow.focused], [true, 'box', true, true, true]);
+  assert.equal(narrow.answer, 'Ahora mismo está a punto de escribir el código del juego, o ya ha empezado. Va lento porque escribe el juego entero, en un solo archivo, antes de guardarlo, y mientras tanto no se ve');
+});
+
+test('el panel en línea dice si queda más abajo; al bajar se juntan los trozos sin repetir', async () => {
+  const { btwPanel, joinScrolled, answerText } = await load();
+  const first = btwPanel(LINEA_MAS);
+  assert.deepEqual([first.kind, first.ready, first.more], ['line', true, true]);
+  assert.ok(!/[↑↓]/.test(first.answer), first.answer);
+  const last = btwPanel(LINEA_FIN);
+  assert.deepEqual([last.ready, last.more], [true, false]);
+  const all = answerText(joinScrolled(first.lines, last.lines));
+  assert.match(all, /Usaré frases largas para/);
+  assert.match(all, /por bueno\.$/);
+  // Tras dos preguntas, el pie cambia y se ven las dos (prueba real del 2026-12-20): vale la última.
+  const two = btwPanel([
+    '✻ Unfurling… (31s · ↓ 4.0k tokens)',
+    '▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔',
+    '  /btw ¿Qué plan estás siguiendo ahora mismo? (Contesta en dos o tres frases cortas: te escucho por',
+    '  /btw di solo hola',
+    '',
+    '    Hola.',
+    '',
+    '  tab to browse · c to copy · f to fork · x to clear history · esc to close',
+  ]);
+  assert.deepEqual([two.open, two.kind, two.ready, two.answer], [true, 'line', true, 'Hola.']);
+  // La fila de «/btw» viene marcada como continuación de la raya: juntas, el panel se sigue viendo.
+  assert.match(LINEA_FIN[0], /^\s*\/btw /);
+  const glued = [`${'▔'.repeat(148)}${LINEA_FIN[0]}`, ...LINEA_FIN.slice(1)];
+  assert.deepEqual([btwPanel(glued).open, btwPanel(glued).ready], [true, true]);
+  assert.deepEqual(joinScrolled(['a', 'b', 'c'], ['b', 'c', 'd']), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(joinScrolled(['a', 'b'], ['c', 'd']), ['a', 'b', 'c', 'd']); // una página entera, sin repetir nada
+  assert.deepEqual(joinScrolled(['a', ''], ['', 'c']), ['a', '', '', 'c']); // dos filas en blanco no cuentan como repetidas
+});
+
+test('una pregunta con muletillas delante también va al vuelo; una petición con coletilla, no', async () => {
+  const { isAside } = await load();
+  // Las de la prueba del usuario del 2026-12-20.
+  for (const q of ['Vale, ¿qué... en el plan, cuántos pasos has acogido? Lístanme los pasos del plan.', 'Oye, Claude, ¿por qué tarda tanto?', 'Bueno, lístame los pasos', 'a ver, resúmeme lo que llevas']) assert.equal(isAside(q), true, q);
+  for (const p of ['Vale, cambia el color', 'Me gustaría que fuera azul, ¿vale?', 'Ponlo más rápido, ¿no?', 'Oye, haz el coche rojo', 'Vale.']) assert.equal(isAside(p), false, p);
+});
