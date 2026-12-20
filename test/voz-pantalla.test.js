@@ -40,7 +40,7 @@ test('la captura solo se hace en la llamada y con permiso; sin respuesta, se pre
   const net = [];
   const v = createVoiceCall({
     whisper: { status: async () => ({ installed: true }), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
-    companion: { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async () => ({ action: 'conversar', say: '', task: '' }), unsaid: () => {}, decide: async () => null },
     screenCapture: { capture: async () => { shots.push(1); return ['C:\\pegado\\pantalla.png']; } },
     screenConsent: { get: () => consent, set: (on) => { consent = on; } },
     netlog: (e) => net.push(e),
@@ -69,7 +69,7 @@ test('si se cuelga o se quita el permiso mientras se hace la foto, se borra y no
   const file = path.join(dir, 'pantalla.png');
   const v = createVoiceCall({
     whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
-    companion: { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async () => ({ action: 'conversar', say: '', task: '' }), unsaid: () => {}, decide: async () => null },
     screenCapture: { capture: () => new Promise((resolve) => { release = () => { fs.writeFileSync(file, 'PNG'); resolve([file]); }; }) },
     screenConsent: { get: () => consent, set: (on) => { consent = on; } },
   });

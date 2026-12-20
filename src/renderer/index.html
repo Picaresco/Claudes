@@ -66,10 +66,11 @@
       <span id="codex-job-draw" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g class="cx-brush"><path d="M20.5 3.5 11.5 12.5"/><path d="M11.5 12.5c-2.3-.5-4.6.9-5.1 3.3-.3 1.4-1.1 2.4-2.4 2.9 2.9 1.6 7.3.8 8.5-2.6.5-1.3.1-2.7-1-3.6z"/></g><path class="cx-stroke" d="M3 22h9"/></svg><span class="cx-time"></span></span>
       <span id="codex-job-map" class="cx-work" aria-hidden="true" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h8M6.5 8.5l4 7M17.5 8.5l-4 7"/><circle class="cx-node" cx="5" cy="6" r="2.5"/><circle class="cx-node cx-node2" cx="19" cy="6" r="2.5"/><circle class="cx-node cx-node3" cx="12" cy="18" r="2.5"/></svg><span class="cx-time"></span></span>
     </button>
-    <!-- Los cascos (ui/voice-call.js): abren la conversación por voz en la pestaña de delante; en llamada dicen
-         su estado y su tiempo, y al pulsarlos se cuelga. -->
-    <button id="btn-voice" class="icon-btn gear-btn voice-btn" type="button" data-state="off" aria-pressed="false" aria-label="Conversación por voz" hidden>
+    <!-- Los cascos con el nombre de Amancio, el compañero de voz (ui/voice-call.js): abren la conversación por
+         voz en la pestaña de delante; en llamada dicen su estado y su tiempo, y al pulsarlos se cuelga. -->
+    <button id="btn-voice" class="icon-btn gear-btn voice-btn" type="button" data-state="off" aria-pressed="false" aria-label="Hablar con Amancio, el compañero de voz" hidden>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.5v-1a5.5 5.5 0 0 1 11 0v1"/><rect x="1.5" y="9" width="3" height="4.5" rx="1"/><rect x="11.5" y="9" width="3" height="4.5" rx="1"/></svg>
+      <span class="voice-name">Amancio</span>
       <span id="btn-voice-label" class="voice-label" hidden></span>
     </button>
     <!-- Modo día o noche (ui/theme.js): el icono es el del modo al que se pasa. -->
@@ -194,7 +195,7 @@
       <span id="btn-split-label">Dividir</span>
     </button>
   </div>
-  <!-- Conversación por voz: lo último que has dicho y lo que dice el compañero (ui/voice-call.js). -->
+  <!-- Conversación por voz: lo último que has dicho y lo que dice Amancio (ui/voice-call.js). -->
   <div id="voice-caption" class="voice-caption" aria-live="polite" hidden><span id="voice-caption-you"></span><span id="voice-caption-it"></span></div>
 </div>
 
@@ -536,12 +537,12 @@
       <h1 id="vs-title">Conversación por voz</h1>
       <button id="vs-close" type="button" class="icon-btn" aria-label="Cerrar"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
     </div>
-    <p class="vk-intro">Hablas con un compañero sin pulsar nada, y lo que dices le llega a Claude cuando terminas. Antes hay que preparar dos cosas, solo una vez.</p>
+    <p class="vk-intro">Hablas con Amancio, tu compañero de voz, sin pulsar nada: te escucha, entiende lo que quieres y se lo pide a Claude por ti, y te cuenta lo que hace Claude. Antes hay que preparar dos cosas, solo una vez.</p>
     <ol class="vk-cards">
       <li id="vs-step1" class="vk-card" data-done="false">
         <span class="vk-num" aria-hidden="true">1</span>
-        <h2>Reconocimiento de voz y voz del compañero</h2>
-        <p>Whisper pasa tu voz a texto y Piper pone la voz del compañero, los dos aquí mismo: el audio no sale del equipo. Se descargan una vez (unos 280 MB, de GitHub y Hugging Face) y se comprueba que son los originales.</p>
+        <h2>Reconocimiento de voz y voz de Amancio</h2>
+        <p>Whisper pasa tu voz a texto y Piper pone la voz de Amancio, los dos aquí mismo: el audio no sale del equipo. Se descargan una vez (unos 280 MB, de GitHub y Hugging Face) y se comprueba que son los originales.</p>
         <button id="vs-dl" type="button" class="btn btn-primary">Descargar</button>
         <progress id="vs-dl-bar" class="vk-bar" max="100" value="0" hidden></progress>
         <span id="vs-dl-msg" class="vk-state" role="status"></span>
@@ -549,13 +550,13 @@
       <li id="vs-step2" class="vk-card" data-done="false">
         <span class="vk-num" aria-hidden="true">2</span>
         <h2>Una voz en español</h2>
-        <p>La voz natural del compañero llega con el paso 1. De reserva, si falta, habla con una voz de Windows en español.</p>
+        <p>La voz natural de Amancio llega con el paso 1. De reserva, si falta, habla con una voz de Windows en español.</p>
         <span id="vs-voice-msg" class="vk-state" role="status"></span>
         <div class="vk-row"><button id="vs-voice-install" type="button" class="btn btn-primary">Instalar la voz en español</button><button id="vs-voices" type="button" class="btn">Abrir los ajustes de voz</button></div>
       </li>
     </ol>
-    <label class="vk-check"><input id="vs-screen" type="checkbox"> Cuando hable de mi pantalla («mira mi pantalla», «esto sale mal»), pasarle a Claude una captura. Sale del equipo hacia Anthropic con todo lo que se vea en ese momento.</label>
-    <p class="vk-note">Lo que dices, ya en texto, lo leen el compañero (Haiku, con tu cuenta de Claude), el modelo que decide si has terminado (DeepSeek por OpenRouter si tienes su token; si no, Haiku) y Claude. Tu voz no sale del equipo. Mejor con auriculares: así el compañero no se oye a sí mismo.</p>
+    <label class="vk-check"><input id="vs-screen" type="checkbox"> Cuando hable de mi pantalla («mira mi pantalla», «esto sale mal»), hacer una captura para Amancio y para Claude (también cuando Amancio necesite verla). Sale del equipo hacia OpenAI (Amancio, si va con Codex) y Anthropic (Claude) con todo lo que se vea en ese momento.</label>
+    <p class="vk-note">Lo que dices, ya en texto, lo leen Amancio (GPT-6 Luna por tu plan de ChatGPT si tienes Codex; si no, Haiku con tu cuenta de Claude), el modelo que decide si has terminado (Haiku, con tu cuenta de Claude) y Claude, que recibe el encargo de Amancio con tus palabras. Tu voz no sale del equipo. Mejor con auriculares: así Amancio no se oye a sí mismo.</p>
     <div class="vk-acts"><button id="vs-go" type="button" class="btn btn-primary" disabled>Empezar a hablar</button></div>
   </div>
 </dialog>

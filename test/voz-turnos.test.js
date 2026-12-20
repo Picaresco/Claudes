@@ -360,11 +360,6 @@ test('mientras Claude trabaja: el contador de la pantalla y el panel de /btw, pe
   assert.equal(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false);
 });
 
-test('una pregunta va al vuelo (/btw); una petición, como siempre', async () => {
-  const { isAside } = await load();
-  for (const q of ['¿Qué plan estás siguiendo?', 'dime el plan que sigue Claude', 'Por qué tarda tanto', 'cómo va', '¿para qué sirve ese archivo?', 'y eso es seguro?']) assert.equal(isAside(q), true, q);
-  for (const p of ['Cambia el color a rojo', '¿Puedes cambiar el color?', 'Haz el juego más rápido', 'vale', 'para un momento', '']) assert.equal(isAside(p), false, p);
-});
 
 
 // ── El panel de /btw en recuadro y las respuestas que no caben (Claude Code 2.1.353) ──
@@ -661,12 +656,6 @@ test('el panel en línea dice si queda más abajo; al bajar se juntan los trozos
   assert.deepEqual(joinScrolled(['a', ''], ['', 'c']), ['a', '', '', 'c']); // dos filas en blanco no cuentan como repetidas
 });
 
-test('una pregunta con muletillas delante también va al vuelo; una petición con coletilla, no', async () => {
-  const { isAside } = await load();
-  // Las de la prueba del usuario del 2026-12-20.
-  for (const q of ['Vale, ¿qué... en el plan, cuántos pasos has acogido? Lístanme los pasos del plan.', 'Oye, Claude, ¿por qué tarda tanto?', 'Bueno, lístame los pasos', 'a ver, resúmeme lo que llevas']) assert.equal(isAside(q), true, q);
-  for (const p of ['Vale, cambia el color', 'Me gustaría que fuera azul, ¿vale?', 'Ponlo más rápido, ¿no?', 'Oye, haz el coche rojo', 'Vale.']) assert.equal(isAside(p), false, p);
-});
 
 // Permiso de PowerShell con la 2.1.353 (2026-12-20, terminal de 104 columnas): fila en blanco antes del pie.
 const PERMISO_PS = [
@@ -696,4 +685,19 @@ test('un permiso con una fila en blanco antes del pie se lee; una lista con el p
   // Con algo entre la fila en blanco y el pie, ya no es el permiso.
   const far = [...PERMISO_PS.slice(0, -1), '  Otra cosa que ha escrito Claude.', PERMISO_PS[PERMISO_PS.length - 1]];
   assert.equal(screenChoices(far), null);
+});
+
+test('el turno se cierra diciendo por qué: ha terminado, iba a seguir o sin decisión', async () => {
+  const { createTurns, GRACE_MS, LONG_MS, QUIET_MS } = await load();
+  const c = clock();
+  const closed = [];
+  const turns = createTurns({ deliver: (text, why) => closed.push([text, why]), setTimer: c.setTimer, clearTimer: c.clearTimer });
+  const say = (id, text, verdict) => { turns.speechStarted(id); turns.speechStopped(0); turns.heard(id, text); if (verdict !== undefined) turns.decided(turns.snapshot().version, verdict); };
+  say(1, 'hazme un juego', { done: true, forClaude: true });
+  c.advance(GRACE_MS + 10);
+  say(2, 'quiero que', { done: false, forClaude: true });
+  c.advance(LONG_MS + 10);
+  say(3, 'sin decisión');
+  c.advance(QUIET_MS + 10);
+  assert.deepEqual(closed, [['hazme un juego', 'done'], ['quiero que', 'long'], ['sin decisión', 'quiet']]);
 });

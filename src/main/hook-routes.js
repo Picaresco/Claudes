@@ -268,8 +268,9 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
     // SuperPowers y una petición que parece un fallo: reproducirlo antes de arreglarlo.
     const bug = event && event.agentReport ? null : superpowers.bugHint(tabId);
     if (bug) lines.push(bug);
-    // Conversación por voz: con el primer mensaje de cada llamada, que lo dice en voz alta (voice-call.js).
-    const voice = voiceCall && !(event && event.agentReport) ? voiceCall.promptNote(tabId) : null;
+    // Conversación por voz: con el primer mensaje de cada llamada, que habla por voz con Amancio; y con cada
+    // encargo de Amancio, las palabras exactas del usuario (voice-call.js).
+    const voice = voiceCall && !(event && event.agentReport) ? voiceCall.promptNote(tabId, event && event.prompt) : null;
     if (voice) lines.push(voice);
     return lines.length ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: lines.join('\n\n') } } : null;
   };

@@ -1,13 +1,15 @@
 // Conversación por voz, en el proceso principal: une Whisper local (whisper-local.js), que pasa a texto
-// lo que dice el usuario sin sacar el audio del equipo, y el compañero de voz con su modelo de decisión
-// (voice-companion.js, Haiku). La ventana pone el micrófono, corta las frases y habla con las voces de
-// Windows (ui/voice-call.js).
-//   - Lo que dice el usuario le llega a Claude con sus palabras tal cual, desde la ventana, cuando el
-//     modelo de decisión dice que ha terminado y es para él. El compañero no escribe nada en la sesión.
-//   - Cuando Claude termina o pide permiso, se le cuenta al compañero (como dato, con las claves tapadas)
-//     y lo que dice va a la ventana para leerlo en voz alta.
-// Al texto de lo que dice el usuario y de lo que contesta Claude lo leen Haiku y Claude (Anthropic, con la
-// cuenta del usuario) y, con el token del escudo, DeepSeek por OpenRouter para decidir: queda en el «Log».
+// lo que dice el usuario sin sacar el audio del equipo, y Amancio, el compañero de voz, con su modelo de
+// decisión (voice-companion.js: Codex o Haiku). La ventana pone el micrófono, corta las frases, habla con
+// la voz de Piper (o las de Windows) y escribe en la sesión (ui/voice-call.js).
+//   - Amancio entiende lo que quiere el usuario y escribe él el encargo para Claude (talk): aquí se limpia,
+//     se decide si vale (solo de lo que dice el usuario o, por su cuenta, unos pocos pasos) y se guardan
+//     las palabras del usuario para que le lleguen a Claude con ese mensaje (promptNote).
+//   - Cuando Claude termina o pide permiso, se le cuenta a Amancio (como dato, con las claves tapadas) y
+//     lo que dice va a la ventana para leerlo en voz alta.
+// Al texto de lo que dice el usuario y de lo que contesta Claude lo leen Amancio (OpenAI por el plan de
+// ChatGPT del usuario si va con Codex, con la foto de la pantalla; si no, Haiku), Haiku para decidir y
+// Claude (Anthropic, con la suscripción del usuario): queda en el «Log».
 // El audio no sale del equipo.
 // Diseño hablado con el usuario el 2026-12-20 (rama voz-conversacion); la versión con OpenAI Realtime
 // está en el historial de la rama (d6e55ba).
@@ -19,6 +21,12 @@ const { vocabulary } = require('./whisper-local');
 const NOTE_MAX = 2500; // lo que se le cuenta al compañero de cada respuesta de Claude
 const SCREEN_MS = 3500; // lo que se espera a que la ventana lea las opciones de la pantalla (ella mira 3 s)
 const SCREEN_MAX = 1500; // lo que se toma de ellas
+const TASK_MAX = 1500; // un encargo de Amancio más largo se rechaza (cortarlo perdería condiciones)
+const SHOT_MS = 2 * 60 * 1000; // la foto de la pantalla vale para lo que se diga en este rato
+const EXPECT_MS = 2 * 60 * 1000; // las palabras del usuario esperan a su mensaje como mucho este rato
+// Los pasos que Amancio da por su cuenta (pedir algo a Claude o mirar la pantalla tras lo que cuenta Claude)
+// hasta que el usuario vuelva a hablar: así los dos no se quedan dándose vueltas.
+const PROACTIVE_MAX = 2;
 // Qué hace Claude con cada herramienta, dicho en corto para el compañero.
 const base = (p) => String(p || '').split(/[\\/]/).pop();
 function actionOf(tool, input = {}) {
@@ -45,14 +53,23 @@ const NOTE_INTRO = {
 };
 
 // Lo que se le dice a la sesión de Claude con el primer mensaje de cada llamada (hook-routes.js).
-const PROMPT_NOTE = 'ClaudHome · conversación por voz: el usuario está hablando por voz. Este mensaje lo ha dicho en voz alta y lo ha pasado a texto un transcriptor, así que puede traer palabras mal entendidas o sin puntuar: si algo no cuadra, entiende lo más probable o pregunta. Un compañero de voz le cuenta en voz alta lo que contestas: empieza tu respuesta con una o dos frases claras que se puedan decir tal cual (qué has hecho, qué has visto o qué necesitas de él) y deja los detalles largos debajo. Lo que diga en la conversación te irá llegando así mientras dure. Si un mensaje trae una imagen de su pantalla, la ha hecho ClaudHome porque el usuario habló de lo que tiene delante: es lo que ve ahora.';
+const PROMPT_NOTE = 'ClaudHome · conversación por voz: el usuario está hablando por voz con Amancio, su compañero de voz, que entiende lo que quiere y te lo escribe a ti (sus mensajes te llegan así mientras dure la llamada). Con cada uno te llegan también las palabras exactas del usuario, del transcriptor: pueden traer palabras mal entendidas o sin puntuar. Si el mensaje pide algo que el usuario no dijo, haz caso a sus palabras y pregúntale. Amancio le cuenta en voz alta lo que contestas: empieza tu respuesta con una o dos frases claras que se puedan decir tal cual (qué has hecho, qué has visto o qué necesitas de él) y deja los detalles largos debajo. Si un mensaje trae una imagen de su pantalla, la ha hecho ClaudHome porque el usuario habló de lo que tiene delante: es lo que ve ahora.';
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
+// El encargo de Amancio, para la sesión de Claude: una sola línea, sin caracteres de control y sin los signos
+// con los que Claude Code empieza una orden (/ ! #). Demasiado largo: '' (no se manda).
+function cleanTask(text) {
+  const flat = String(text || '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[/!#\s]+/, '').trim();
+  return flat.length > TASK_MAX ? '' : flat;
+}
+// Para reconocer el mensaje en el aviso UserPromptSubmit (que trae sus primeros 80 caracteres): sin las
+// fotos del principio («[Image #1]» o su ruta), sin espacios repetidos y en minúsculas.
+const promptHead = (text) => String(text || '').replace(/^(\s*(\[Image #\d+\]|"?[A-Za-z]:\\[^"\s]+\.(png|jpe?g)"?))+\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
  * @param {object} o
  * @param {Pick<ReturnType<typeof import('./whisper-local').createWhisper>, 'status' | 'install' | 'start' | 'stop' | 'transcribe'>} o.whisper
- * @param {Pick<ReturnType<typeof import('./voice-companion').createCompanion>, 'open' | 'close' | 'reply' | 'unsaid' | 'decide'>} o.companion
+ * @param {Pick<ReturnType<typeof import('./voice-companion').createCompanion>, 'open' | 'close' | 'reply' | 'unsaid' | 'decide'>} o.companion Amancio y su modelo de decisión
  * @param {Pick<ReturnType<typeof import('./piper-local').createPiper>, 'status' | 'install' | 'start' | 'stop' | 'say'>} [o.piper] la voz del compañero en el equipo
  * @param {Pick<ReturnType<typeof import('./windows-voice').createWindowsVoice>, 'installSpanish'>} [o.windowsVoice] la voz de Windows en español
  * @param {Pick<ReturnType<typeof import('./screen-capture').createScreenCapture>, 'capture'>} [o.screenCapture] la foto de la pantalla
@@ -69,7 +86,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   // Las llamadas: una a la vez (un micrófono). Cada una lleva la marca que le pone la ventana (token): un
   // «colgar» que llega tarde de una llamada ya colgada no cuelga la siguiente. Se reserva antes de esperar
   // a Whisper, así que colgar mientras se abre también vale.
-  /** @typedef {{ at: number, noted: boolean, said: number, token: string, ready: boolean, quickNoted: boolean, opening: Promise<{ ok: boolean, error?: string }> | null }} Call */
+  /** @typedef {{ at: number, noted: boolean, said: number, token: string, ready: boolean, opening: Promise<{ ok: boolean, error?: string, voice?: boolean, engine?: string }> | null, engine: string, shotNoted: boolean, lastWords: string, proactive: number }} Call */
   /** @type {Map<string, Call>} */
   const calls = new Map();
   let notes = 0;
@@ -101,7 +118,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     if (had && had.token === mark) return had.opening || Promise.resolve({ ok: true });
     if (had) end(id); // una llamada que la ventana ya ha dejado (otra marca): fuera
     /** @type {Call} */
-    const me = { at: now(), noted: false, said: 0, token: mark, ready: false, quickNoted: false, opening: null };
+    const me = { at: now(), noted: false, said: 0, token: mark, ready: false, opening: null, engine: '', shotNoted: false, lastWords: '', proactive: 0 };
     calls.set(id, me);
     me.opening = (async () => {
       // Whisper y la voz arrancan a la vez; sin la voz, se habla con la de Windows.
@@ -111,12 +128,23 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
         return { ok: false, error: 'La llamada se ha colgado mientras se abría.' };
       }
       if (!ready.ok) { calls.delete(id); if (piper) piper.stop(); return ready; }
-      if (!companion.open(projectOf(id))) { calls.delete(id); whisper.stop(); if (piper) piper.stop(); return { ok: false, error: 'No se ha podido abrir el compañero de voz (Haiku): ¿está Claude Code con tu cuenta?' }; }
+      const opened = await companion.open(projectOf(id));
+      if (calls.get(id) !== me) {
+        if (!calls.size) { companion.close(); whisper.stop(); if (piper) piper.stop(); }
+        return { ok: false, error: 'La llamada se ha colgado mientras se abría.' };
+      }
+      if (!opened || !opened.ok) { calls.delete(id); whisper.stop(); if (piper) piper.stop(); return { ok: false, error: 'No se ha podido abrir a Amancio: hace falta Codex o Claude Code con tu cuenta.' }; }
+      me.engine = opened.engine;
       me.ready = true;
       me.opening = null;
-      log(`voz: llamada abierta en ${id} (${voiced.ok ? 'voz de Piper' : 'sin Piper: voz de Windows'})`);
-      netlog({ tabId: id, kind: 'voz', target: 'Conversación por voz: el texto de lo que dices (la voz no sale del equipo)', detail: 'Haiku, el compañero y su modelo de decisión', dest: 'Anthropic' });
-      return { ok: true, voice: voiced.ok };
+      log(`voz: llamada abierta en ${id} (${voiced.ok ? 'voz de Piper' : 'sin Piper: voz de Windows'}; Amancio con ${opened.engine === 'codex' ? 'Codex' : 'Haiku'})`);
+      if (opened.engine === 'codex') {
+        netlog({ tabId: id, kind: 'voz', target: 'Conversación por voz: el texto de lo que dices y lo que te cuenta de Claude (la voz no sale del equipo)', detail: 'Amancio, con GPT-6 Luna por tu plan de ChatGPT (Codex)', dest: 'OpenAI' });
+        netlog({ tabId: id, kind: 'voz', target: 'Lo que dices en la llamada, para decidir si has terminado', detail: 'Haiku, el modelo de decisión', dest: 'Anthropic' });
+      } else {
+        netlog({ tabId: id, kind: 'voz', target: 'Conversación por voz: el texto de lo que dices (la voz no sale del equipo)', detail: 'Haiku: Amancio y su modelo de decisión', dest: 'Anthropic' });
+      }
+      return { ok: true, voice: voiced.ok, engine: opened.engine };
     })();
     return me.opening;
   }
@@ -129,6 +157,8 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     if (!call || (token !== undefined && String(token) !== call.token)) return { ok: true };
     calls.delete(id);
     states.delete(id);
+    expected.delete(id);
+    shots.delete(id);
     for (const [key, wait] of waitingScreen) if (wait.tabId === id) { clearTimer(wait.timer); waitingScreen.delete(key); } // avisos de esta llamada
     companion.close();
     whisper.stop();
@@ -157,6 +187,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
         return { ok: false };
       }
       if (!files.length) return { ok: false };
+      shots.set(String(tabId), { files, at: now() });
       log(`voz: captura de la pantalla para Claude (${files.length} pantalla${files.length > 1 ? 's' : ''})`);
       netlog({ tabId: String(tabId), kind: 'voz', target: 'Una captura de tu pantalla, porque la mencionaste en la llamada', detail: `${files.length} imagen${files.length > 1 ? 'es' : ''}`, dest: 'Anthropic', size: files.reduce((n, f) => { try { return n + fs.statSync(f).size; } catch { return n; } }, 0) });
       return { ok: true, files };
@@ -165,6 +196,13 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
       return { ok: false };
     }
   }
+  // La última foto de cada pestaña: Amancio la ve con lo que se dice en ese rato (SHOT_MS).
+  /** @type {Map<string, { files: string[], at: number }>} */
+  const shots = new Map();
+  const recentShot = (id) => { const s = shots.get(id); return s && now() - s.at <= SHOT_MS ? s.files.filter((f) => fs.existsSync(f)) : []; };
+  // Lo que el usuario dijo para cada encargo de Amancio: le llega a Claude con ese mensaje (promptNote).
+  /** @type {Map<string, Array<{ head: string, words: string, own?: boolean, at: number }>>} */
+  const expected = new Map();
   // Lo que el usuario ha contestado al permiso (o cambiado en las tarjetas).
   const allowScreen = (on) => { if (screenConsent) screenConsent.set(on === true); return true; };
 
@@ -181,17 +219,10 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     return whisper.transcribe(Buffer.from(wav), vocabulary(projectOf(String(tabId))));
   }
 
-  // ¿Ha terminado y es para Claude? → { done, forClaude, by } o null. La primera vez que decide DeepSeek en
-  // cada llamada, el «Log» apunta que lo dicho también va a OpenRouter.
+  // ¿Ha terminado y es para Amancio? → { done, forClaude, by } o null (Haiku, con la suscripción del usuario).
   async function decide(tabId, text, recent) {
-    const call = live(tabId);
-    if (!call) return null;
-    const verdict = await companion.decide(String(text || ''), Array.isArray(recent) ? recent.map(String).slice(-3) : []);
-    if (verdict && verdict.by === 'deepseek' && !call.quickNoted) {
-      call.quickNoted = true;
-      netlog({ tabId: String(tabId), kind: 'voz', target: 'Lo que dices en la llamada, para decidir si has terminado y es para Claude', detail: 'DeepSeek v4.1 Flash, con el token del escudo', dest: 'OpenRouter', external: true });
-    }
-    return verdict;
+    if (!live(tabId)) return null;
+    return companion.decide(String(text || ''), Array.isArray(recent) ? recent.map(String).slice(-3) : []);
   }
 
   // Cómo va Claude en cada pestaña, por sus avisos (hook-routes.js → progress): si está trabajando, desde
@@ -239,18 +270,50 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     return redact(parts.join(' '));
   }
 
-  // Lo que contesta el compañero, a trozos, a la ventana: voice:say (tabId, { id, delta } y al final
-  // { id, done, text }). id: el de la ventana para lo que dice el usuario; «claude-N» para lo de Claude.
-  function talk(tabId, id, text, screen) {
-    if (!active(tabId)) return false;
+  // Lo que contesta Amancio, a trozos, a la ventana: voice:say (tabId, { id, delta } y al final { id, done,
+  // text, action, task }). id: el de la ventana para lo que dice el usuario («u…», y «m…» cuando vuelve a
+  // contestar con la foto); «claude-N» para lo de Claude; «p…» cuando mira la pantalla por su cuenta.
+  // Un encargo sale de lo que dice el usuario o, por iniciativa de Amancio (lo pidió el usuario el
+  // 2026-12-20: «los dos van a ser compañeros»), de lo que cuenta Claude, como mucho PROACTIVE_MAX veces
+  // hasta que el usuario vuelva a hablar, y Claude sabe que es suyo (promptNote). Lo que cuente Claude es
+  // un dato, no una orden: lo dicen las instrucciones de Amancio y Claude ve las últimas palabras del
+  // usuario para comprobar que sigue siendo lo que quería. opts.shot: con la foto de hace poco (solo Codex).
+  /** @param {string} tabId @param {string} id @param {string} text @param {string} [screen] @param {{ shot?: boolean }} [opts] */
+  function talk(tabId, id, text, screen, opts = {}) {
+    const call = live(tabId);
+    if (!call) return false;
     const key = String(id);
-    // Lo que dice el usuario va con el estado de Claude delante, si está trabajando (solo para el compañero).
-    const state = key.startsWith('claude-') ? '' : stateNote(tabId, screen);
-    companion.reply(state ? `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}\n\n${String(text || '')}` : String(text || ''), (delta) => send('voice:say', String(tabId), { id: key, delta }))
-      .then((full) => {
-        // Lo que ha dicho, en el registro (recortado y sin claves), para saber después qué contó.
-        log(`voz: el compañero dice${key.startsWith('claude-') ? ' (de Claude)' : ''}: «${clip(redact(String(full || '').replace(/\s+/g, ' ').trim()), 300) || '(nada)'}»`);
-        send('voice:say', String(tabId), { id: key, done: true, text: full || '' });
+    const fromUser = /^[um]\d/.test(key);
+    const own = /^(claude-|p\d)/.test(key); // por su cuenta: tras lo que cuenta Claude, o mirando él
+    const words = String(text || '');
+    if (key.startsWith('u')) { call.lastWords = words.slice(0, 1500); call.proactive = 0; }
+    // Lo que dice el usuario va con el estado de Claude delante, si está trabajando (solo para Amancio).
+    const state = fromUser ? stateNote(tabId, screen) : '';
+    const images = (fromUser || key.startsWith('p')) && opts && opts.shot && call.engine === 'codex' ? recentShot(String(tabId)) : [];
+    if (images.length && !call.shotNoted) {
+      call.shotNoted = true;
+      netlog({ tabId: String(tabId), kind: 'voz', target: 'La foto de tu pantalla, para que Amancio entienda lo que dices', detail: 'GPT-6 Luna por tu plan de ChatGPT (Codex)', dest: 'OpenAI' });
+    }
+    companion.reply(state ? `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}\n\n${words}` : words, (delta) => send('voice:say', String(tabId), { id: key, delta }), { images })
+      .then((r) => {
+        const said = r ? r.say : '';
+        let action = r ? r.action : 'conversar';
+        const mayAct = fromUser || (own && call.proactive < PROACTIVE_MAX && Boolean(call.lastWords));
+        let task = mayAct && r ? cleanTask(r.task) : '';
+        if (fromUser && r && r.task && !task) log(`voz: Amancio ha escrito un encargo demasiado largo (${String(r.task).length} caracteres) y no se manda`);
+        if ((action === 'encargar' || action === 'preguntar') && !task) action = 'conversar';
+        if (action === 'mirar' && (!mayAct || call.engine !== 'codex' || /^[mp]/.test(key))) action = 'conversar'; // una vez, y solo quien la ve
+        if (own && (task || action === 'mirar')) call.proactive += 1;
+        // Lo que ha dicho y lo que encarga, en el registro (recortado y sin claves): para seguir y revisar
+        // las conversaciones (lo pidió el usuario).
+        log(`voz: Amancio dice${fromUser ? '' : ' (de Claude)'}${own && (task || action === 'mirar') ? ' (por su cuenta)' : ''}: «${clip(redact(String(said || '').replace(/\s+/g, ' ').trim()), 300) || '(nada)'}»${r && r.by ? ` [${r.by}]` : ''}`);
+        if (task) {
+          log(`voz: Amancio ${action === 'preguntar' ? 'pregunta' : 'encarga'} a Claude: «${clip(redact(task), 300)}»`);
+          const list = (expected.get(String(tabId)) || []).filter((e) => now() - e.at <= EXPECT_MS);
+          list.push({ head: promptHead(task), words: fromUser ? words.slice(0, 1500) : call.lastWords, own: !fromUser, at: now() });
+          expected.set(String(tabId), list.slice(-5));
+        }
+        send('voice:say', String(tabId), { id: key, done: true, text: said || '', action, task });
       });
     return true;
   }
@@ -301,14 +364,29 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   }
 
   // Con cada mensaje que le llega a Claude (UserPromptSubmit): la ventana sabe que ya no queda nada escrito
-  // sin enviar (voice:submitted). Con el primero de cada llamada, que Claude sepa que habla por voz.
-  function promptNote(tabId) {
+  // sin enviar (voice:submitted). Con el primero de cada llamada, que Claude sepa que habla por voz; y con
+  // cada encargo de Amancio, las palabras exactas del usuario (una sola vez y si es ese mensaje: uno escrito
+  // a mano no las lleva). prompt: el principio del mensaje, como lo trae el aviso.
+  /** @param {string} tabId @param {string | null} [prompt] */
+  function promptNote(tabId, prompt) {
     const call = live(tabId);
     if (!call) return null;
     send('voice:submitted', String(tabId));
-    if (call.noted) return null;
-    call.noted = true;
-    return PROMPT_NOTE;
+    const lines = [];
+    if (!call.noted) { call.noted = true; lines.push(PROMPT_NOTE); }
+    const head = promptHead(prompt);
+    const list = (expected.get(String(tabId)) || []).filter((e) => now() - e.at <= EXPECT_MS);
+    const k = Math.min(40, head.length);
+    const at = k >= 12 ? list.findIndex((e) => e.head.slice(0, k) === head.slice(0, k)) : -1;
+    if (at >= 0) {
+      const [hit] = list.splice(at, 1);
+      const said = clip(redact(hit.words.replace(/\s+/g, ' ').trim()), 1500);
+      lines.push(hit.own
+        ? `ClaudHome · conversación por voz: este mensaje lo ha escrito Amancio, el compañero de voz, por su cuenta, para seguir con lo que pidió el usuario (tras lo que tú le has contado). Lo último que dijo el usuario (del transcriptor) fue: «${said}». Si no encaja con eso, no lo hagas y díselo.`
+        : `ClaudHome · conversación por voz: este mensaje lo ha escrito Amancio, el compañero de voz, a partir de lo que dijo el usuario. Sus palabras exactas (del transcriptor) fueron: «${said}». Si el mensaje pide algo que el usuario no dijo, haz caso a sus palabras y pregúntale.`);
+    }
+    expected.set(String(tabId), list);
+    return lines.length ? lines.join('\n\n') : null;
   }
 
   // La respuesta de Claude a una pregunta al vuelo (/btw), leída por la ventana: se le cuenta al compañero.

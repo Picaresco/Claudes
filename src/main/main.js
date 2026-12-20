@@ -62,7 +62,7 @@ const { createWhisper } = require('./whisper-local');
 const { createWindowsVoice } = require('./windows-voice');
 const { createPiper } = require('./piper-local');
 const { createScreenCapture } = require('./screen-capture');
-const { createCompanion, openRouterDecider } = require('./voice-companion');
+const { createCompanion } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
@@ -354,12 +354,14 @@ if (!app.requestSingleInstanceLock()) {
     // La conversación por voz (voice-call.js): Whisper en el equipo, fuera de OneDrive (en pruebas, con
     // los datos aparte), y el compañero con Haiku y la cuenta del usuario, como los demás ayudantes.
     const voiceRecord = (entry) => { if (netlog) netlog.record(entry); };
+    let amancioCodex = null; // el Codex de Amancio (codex.js startCompanionServer)
     const voiceRoot = () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz'));
     voiceCall = createVoiceCall({
       whisper: createWhisper({ root: voiceRoot, log: appLog, netlog: voiceRecord }),
       piper: createPiper({ root: voiceRoot, log: appLog, netlog: voiceRecord }), // la voz del compañero
       // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
-      companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, quick: openRouterDecider({ key: () => (guardKeys ? guardKeys.get() : null) }) }),
+      // Amancio: con Codex si está instalado (su propio proceso, que se abre con la primera llamada) y, si no, Haiku.
+      companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, codex: () => { if (!codex.findCodex()) return null; if (!amancioCodex) amancioCodex = codex.startCompanionServer(appLog); return amancioCodex; } }),
       windowsVoice: createWindowsVoice({ log: appLog }),
       // La foto de la pantalla, con las imágenes pegadas; el permiso, en state.json (voiceScreen).
       screenCapture: createScreenCapture({ desktopCapturer, screen, dir: () => path.join(app.getPath('temp'), 'Claudes-pegado'), stamp: localStamp }),

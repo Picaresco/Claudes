@@ -1,10 +1,13 @@
-// Conversación por voz: lo que dice el usuario, junto y entregado a Claude con sus palabras tal cual.
+// Conversación por voz: lo que dice el usuario, junto, y cuándo se cierra su turno (entonces Amancio, el
+// compañero de voz, le manda a Claude el encargo que ha escrito: ui/voice-call.js).
 // El detector de voz (voice-vad.js) avisa cuando empieza y deja de hablar, y Whisper da después el texto
 // de cada trozo. Cada trozo tiene su sitio, en el orden en que se dijo, aunque las transcripciones lleguen
 // desordenadas; lo que llega de un mensaje ya enviado o descartado se tira.
-// Cuándo sale: lo decide el modelo de decisión con cada trozo (decided): si el usuario ha terminado y es
-// para Claude, enseguida (GRACE_MS, por si sigue); si va a seguir, se espera hasta LONG_MS; si no es para
-// Claude, se descarta. Sin decisión (tarda o falla), la regla fija: QUIET_MS desde la última palabra.
+// Cuándo se cierra: lo decide el modelo de decisión con cada trozo (decided): si el usuario ha terminado
+// y es para el asistente, enseguida (GRACE_MS, por si sigue); si va a seguir, se espera hasta LONG_MS; si
+// no es para él, se descarta. Sin decisión (tarda o falla), la regla fija: QUIET_MS desde la última
+// palabra. deliver(texto, why) dice por qué: «done», «quiet» o «long» (iba a seguir y se ha callado:
+// entonces no sale ningún encargo).
 // Si Claude está preguntando algo en la pantalla (canSend da false), se espera: nunca se escribe encima de
 // un permiso. Sin dependencias de la ventana, para probarlo con relojes de mentira (voz-turnos.test.js).
 
@@ -30,6 +33,7 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
   let version = 0; // cambia con cada trozo: una decisión vieja no vale
   let waited = 0;
   let timer = null;
+  let why = 'quiet'; // por qué se cierra: «done» (ha terminado), «long» (iba a seguir) o «quiet» (sin decisión)
 
   const joined = () => cleanSpoken(parts.map((p) => p.text || '').join(' '));
   const arm = (ms) => { if (timer) clearTimer(timer); timer = setTimer(fire, Math.max(0, ms)); };
@@ -44,14 +48,14 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
     if (!text) { forget(); return; }
     if (!canSend()) { arm(BLOCKED_MS); return; }
     forget();
-    deliver(text);
+    deliver(text, why);
   }
 
   return {
     // id: el del trozo (sin él, va al final).
     speechStarted(id = null) { speaking = true; if (!parts.some((p) => p.id !== null && p.id === id)) parts.push({ id, text: null }); version += 1; stop(); },
     // silentMs: lo que hace de su última palabra (el detector se da cuenta un poco después).
-    speechStopped(silentMs = 0) { speaking = false; waited = 0; arm(quietMs - silentMs); },
+    speechStopped(silentMs = 0) { speaking = false; waited = 0; why = 'quiet'; arm(quietMs - silentMs); },
     // La transcripción de un trozo (vacía: no cuenta, p. ej. el eco del compañero).
     heard(id, text) {
       if (id !== null && gone.has(id)) return;
@@ -67,6 +71,7 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
     decided(forVersion, verdict) {
       if (forVersion !== version || speaking || !verdict) return false;
       if (!verdict.forClaude) { stop(); forget(); return true; }
+      why = verdict.done ? 'done' : 'long';
       arm(verdict.done ? GRACE_MS : LONG_MS);
       return true;
     },
@@ -234,22 +239,6 @@ export function spinnerStatus(lines) {
   return '';
 }
 
-// ¿Es una pregunta para saber algo (el plan, por qué tarda, qué hace), y no una petición? Entonces, con
-// Claude trabajando, se le hace con /btw: contesta al vuelo sin dejar lo que hace (lo pidió el usuario
-// el 2026-12-20). Una petición («cambia», «haz», «pon»…) va como siempre y la verá al terminar.
-// Las muletillas del principio («Vale, ¿qué…», «Oye, Claude, dime…») no cuentan: en la prueba del usuario
-// «Vale, ¿qué... en el plan, cuántos pasos…? Lístanme los pasos» no se reconoció y se quedó en la cola.
-const ASK_START = /^\s*(¿|qu[eé]\s|c[oó]mo\s|cu[aá]nt|por\s?qu[eé]|para\s+qu[eé]|d[oó]nde\s|cu[aá]l|cu[aá]ndo|dime\s|cu[eé]ntame|expl[ií]came|sabes\s|l[ií]st[a-z]*me|res[uú]meme|ens[eé][nñ]ame\s+(el|los|la|las|lo)\s)/iu;
-const DO_START = /^\s*(¿\s*)?(puedes|podr[ií]as|cambia|haz|pon|quita|a[nñ]ade|crea|borra|arregla|sube|abre|para(?!\s+qu)|deja|usa|vuelve|prueba|instala)(?!\p{L})/iu;
-const FILLER = /^\s*(vale|oye|bueno|pues|venga|vamos|mira|a\s+ver|entonces|y|eh|ah|ok|okay|perdona|claude)(?!\p{L})[\s,.:;…!-]*/iu;
-export const isAside = (text) => {
-  let t = String(text || '').trim();
-  for (let i = 0; i < 4 && FILLER.test(t); i += 1) t = t.replace(FILLER, '');
-  if (!t || DO_START.test(t)) return false;
-  if (ASK_START.test(t)) return true;
-  // «… que fuera azul, ¿vale?» es una petición con su coletilla, no una pregunta.
-  return /\?\s*$/.test(t) && !/[,.]?\s*¿?\s*(vale|no|s[ií]|de\s+acuerdo|ok|verdad)\s*\?\s*$/iu.test(t);
-};
 
 // El panel de /btw en la pantalla. Claude Code 2.1.353 lo pinta de dos formas (en las pruebas del 2026-12-20,
 // en recuadro con la cuenta añadida y en línea con la principal; no se sabe de qué depende):

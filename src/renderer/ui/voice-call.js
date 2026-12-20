@@ -1,19 +1,22 @@
 // ── Conversación por voz ─────────────────────────────────────────
-// Los cascos de arriba («Hablar») abren una llamada con un compañero de voz, todo lo posible en el equipo:
+// Los cascos de arriba, con «Amancio» al lado, abren una llamada con Amancio, el compañero de voz, todo lo
+// posible en el equipo:
 //   - El micrófono se escucha aquí (a 16 kHz, con un AudioWorklet, voice-pcm.js) y el detector de voz
 //     (voice-vad.js) corta lo que dice el usuario en trozos. Whisper, en el equipo, los pasa a texto
 //     (src/main/whisper-local.js): el audio no sale de aquí.
-//   - Con cada frase, a la vez: el compañero piensa su respuesta (Haiku) y el modelo de decisión dice si el
-//     usuario ha terminado y si es para Claude. El compañero solo habla si sí; lo dicho le llega a Claude
-//     con sus palabras tal cual cuando toca (voice-turns.js). El compañero nunca escribe en la sesión.
+//   - Con cada frase, a la vez: Amancio piensa su respuesta (src/main/voice-companion.js: Codex o Haiku) y
+//     el modelo de decisión dice si el usuario ha terminado y si es para él. Amancio solo habla si sí, y
+//     cuando se cierra el turno (voice-turns.js) hace lo que ha decidido: pedirle algo a Claude con el
+//     encargo que ha escrito, preguntarle (con /btw si trabaja) o mirar la pantalla (la foto, con permiso).
+//     Tras lo que cuente Claude puede dar algún paso por su cuenta (lo limita src/main/voice-call.js).
 //   - Habla con la voz de Piper en el equipo (src/main/piper-local.js; si no está, con una voz de Windows en
 //     español), frase a frase según llega. Si el usuario habla encima, se calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
-//   - Cuando Claude termina o pide permiso, el compañero lo cuenta, cuando el usuario no está hablando.
+//   - Cuando Claude termina o pide permiso, Amancio lo cuenta, cuando el usuario no está hablando.
 // Una llamada a la vez; se cuelga sola si se cierra su pestaña o su sesión.
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
-import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, isAside, btwPanel, joinScrolled, answerText, pastedVisible } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, btwPanel, joinScrolled, answerText, pastedVisible } from './voice-turns.js';
 import { joinPaths } from './terminals.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
@@ -118,7 +121,7 @@ function flushReplies(c = call) {
   for (const [id, r] of c.replies) {
     if (r.allowed !== true) continue;
     while (r.ready.length) say(c, r.ready.shift());
-    if (r.done) c.replies.delete(id);
+    if (r.done && (r.acted || !/^u/.test(id))) c.replies.delete(id); // la del usuario, cuando ya ha hecho lo suyo
   }
 }
 // La frase de Piper que suena baja hasta callarse (FADE_S) y se para.
@@ -159,11 +162,18 @@ export function onVoiceSay(tabId, piece) {
   if (!r) {
     // Lo que cuenta de Claude se dice siempre (cuando el usuario no habla); lo demás, solo si se ha pedido.
     if (!piece.id.startsWith('claude-')) return;
-    r = { allowed: true, sentences: createSentences(), ready: [], done: false };
+    // Tras lo que cuenta Claude, Amancio puede dar un paso por su cuenta (lo controla voice-call.js).
+    r = { allowed: true, sentences: createSentences(), ready: [], done: false, words: '', files: [], action: '', task: '', closed: 'note', acted: false };
     c.replies.set(piece.id, r);
   }
   if (typeof piece.delta === 'string') r.ready.push(...r.sentences.push(piece.delta));
-  if (piece.done) { r.ready.push(...r.sentences.end()); r.done = true; }
+  if (piece.done) {
+    r.ready.push(...r.sentences.end());
+    r.done = true;
+    r.action = typeof piece.action === 'string' ? piece.action : '';
+    r.task = typeof piece.task === 'string' ? piece.task : '';
+    act(c, piece.id, r);
+  }
   if (r.allowed === false && r.done) c.replies.delete(piece.id);
   flushReplies(c);
 }
@@ -245,18 +255,20 @@ function askScreen() {
   });
   return screenAsk;
 }
-async function screenFor(c, text) {
-  if (!wantsScreen(text)) return [];
+// La foto de la pantalla, con el permiso del usuario: si lo dicho habla de ella o si Amancio pide mirarla
+// (force). → las rutas, o [] (sin permiso o sin foto).
+async function screenFor(c, text, force = false) {
+  if (!force && !wantsScreen(text)) return [];
   let shot = await api.voiceCapture(c.tabId, c.token).catch(() => null);
   if (shot && shot.ask && call === c && (await askScreen()) && call === c) shot = await api.voiceCapture(c.tabId, c.token).catch(() => null);
   return shot && shot.ok && Array.isArray(shot.files) ? shot.files : [];
 }
-function deliver(text) {
-  const c = call;
-  if (!c) return;
+// El encargo (o la pregunta) que Amancio ha escrito para Claude. files: la foto de la pantalla de este turno.
+function deliver(c, text, { ask = false, files = [] } = {}) {
+  if (!c || call !== c) return;
   const view = viewOf(c.tabId);
   // Una pregunta con Claude trabajando: con /btw, que contesta al vuelo sin dejar lo que hace.
-  if (view && view.status === 'working' && isAside(text) && !wantsScreen(text) && !c.held) { askAside(c, view, text).catch(() => { c.aside = false; }); return; }
+  if (ask && view && view.status === 'working' && !files.length && !c.held) { askAside(c, view, text).catch(() => { c.aside = false; }); return; }
   // Un panel de /btw abierto se quedaría con lo que se escribe (en recuadro tiene su propia casilla): se
   // cierra antes y, si no se puede, no se escribe nada.
   const live = () => call === c && viewOf(c.tabId) === view;
@@ -271,7 +283,7 @@ function deliver(text) {
         else btwStuck();
         return;
       }
-      screenFor(c, text).catch(() => []).then((files) => sendWithShots(c, text, files));
+      sendWithShots(c, text, files);
     });
 }
 // Lo pegado no se ve donde escribe Claude (un panel que no se reconoce se lo ha quedado): no se pulsa Intro.
@@ -416,6 +428,10 @@ function sendWithShots(c, text, files) {
 }
 
 // ── Lo que dice el usuario ──
+// Con cada trozo, a la vez: Amancio piensa (con lo dicho entero hasta ahora) y el modelo de decisión
+// decide si el usuario ha terminado y si es para el asistente. Lo de Amancio solo se dice si este dice que
+// sí, y su encargo para Claude solo sale cuando se cierra el turno (turnClosed): con «terminado» o tras el
+// silencio si la decisión no ha llegado, nunca con «va a seguir» (lo vio Codex: un encargo a medias).
 async function onSegment(c, id, samples, last) {
   const res = await api.voiceHeard(c.tabId, toWav(samples, RATE)).catch(() => null);
   if (call !== c) return;
@@ -427,16 +443,17 @@ async function onSegment(c, id, samples, last) {
   if (!last || echo || !text) return;
   c.heardText = c.turns.text;
   paintVoice();
-  // A la vez: el compañero piensa y el modelo de decisión decide. Solo se dice si este dice que sí.
-  const replyId = `u${(c.replyN += 1)}`;
-  c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false });
-  const tview = viewOf(c.tabId);
-  let counter = '';
-  try { if (tview && !tview.exited) counter = spinnerStatus(termTail(tview)); } catch { /* sin terminal */ }
-  api.voiceTalk(c.tabId, replyId, text, counter).catch(() => {}); // con el contador de la pantalla, si Claude trabaja
   const snap = c.turns.snapshot();
+  const words = snap.text;
+  if (!words) return;
+  // Si habla de su pantalla, la foto antes (con su permiso): la ven Amancio y Claude.
+  let files = [];
+  if (wantsScreen(words)) { files = await screenFor(c, words).catch(() => []); if (call !== c) return; }
+  const replyId = `u${(c.replyN += 1)}`;
+  c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false, words, files, action: '', task: '', closed: '', acted: false });
+  api.voiceTalk(c.tabId, replyId, words, counterOf(c), files.length > 0).catch(() => {}); // con el contador de la pantalla, si Claude trabaja
   const t = Date.now();
-  const verdict = await api.voiceDecide(c.tabId, snap.text, recentSpoken(c)).catch(() => null);
+  const verdict = await api.voiceDecide(c.tabId, words, recentSpoken(c)).catch(() => null);
   if (call !== c) return;
   c.decideMs.push(Date.now() - t);
   if (verdict && verdict.by) c.decidedBy[verdict.by] = (c.decidedBy[verdict.by] || 0) + 1;
@@ -444,8 +461,55 @@ async function onSegment(c, id, samples, last) {
   const r = c.replies.get(replyId);
   if (!r) return;
   r.allowed = mayAnswer(verdict);
-  if (!r.allowed) { c.replies.delete(replyId); api.voiceUnsaid(c.tabId).catch(() => {}); }
+  if (!r.allowed) { r.dropped = true; api.voiceUnsaid(c.tabId).catch(() => {}); }
   flushReplies(c);
+}
+function counterOf(c) {
+  const tview = viewOf(c.tabId);
+  try { return tview && !tview.exited ? spinnerStatus(termTail(tview)) : ''; } catch { return ''; }
+}
+// El turno se ha cerrado (createTurns): why es «done» (la decisión dice que ha terminado), «quiet» (sin
+// decisión, tras el silencio) o «long» (la decisión decía que iba a seguir y se ha quedado callado).
+function turnClosed(c, text, why) {
+  if (!c || call !== c) return;
+  let found = null;
+  for (const [id, r] of c.replies) if (/^u/.test(id) && r.words === text) found = [id, r];
+  if (why === 'long') {
+    // Se ha quedado a medias: no se manda nada; Amancio le pregunta si quiere seguir.
+    if (found) c.replies.delete(found[0]);
+    note(c, `[ClaudHome] El usuario se ha quedado a medias y lleva un rato callado. Lo que ha dicho: «${text}». No mandes nada a Claude: pregúntale en corto si quiere seguir o qué le falta.`);
+    return;
+  }
+  if (!found) return;
+  // Las respuestas a lo dicho antes en este turno (siguió hablando) ya no valen.
+  for (const [id, r] of [...c.replies]) if (/^u/.test(id) && r !== found[1] && !r.acted) c.replies.delete(id);
+  found[1].closed = why;
+  act(c, found[0], found[1]);
+}
+// Lo que hace Amancio con su respuesta, cuando ya la tiene entera y el turno está cerrado.
+function act(c, id, r) {
+  if (call !== c || r.acted || !r.done || !r.closed || r.dropped) return;
+  r.acted = true;
+  if (r.action === 'mirar') { look(c, r).catch(() => {}); return; }
+  if ((r.action === 'encargar' || r.action === 'preguntar') && r.task) deliver(c, r.task, { ask: r.action === 'preguntar', files: r.files });
+}
+// Amancio pide ver la pantalla: la foto (con permiso) y vuelve a contestar con ella; lo que diga entonces
+// también puede traer encargo. «m…» si fue por lo que dijo el usuario; «p…» si fue por su cuenta, tras lo
+// que contó Claude.
+async function look(c, r) {
+  const own = !r.words;
+  const files = await screenFor(c, r.words, true).catch(() => []);
+  if (call !== c) return;
+  if (!files.length) { note(c, '[ClaudHome] No se ha podido ver su pantalla (no ha dado permiso o no ha salido la foto). Díselo en corto y sigue con lo que ha dicho.'); return; }
+  const id = `${own ? 'p' : 'm'}${(c.replyN += 1)}`;
+  c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: r.words, files, action: '', task: '', closed: r.closed, acted: false });
+  api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), true).catch(() => {});
+}
+// Algo que ClaudHome le cuenta a Amancio para que lo diga (sin encargo).
+function note(c, text) {
+  const id = `x${(c.replyN += 1)}`;
+  c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: '', files: [], action: '', task: '', closed: '', acted: true });
+  api.voiceTalk(c.tabId, id, text, counterOf(c), false).catch(() => {});
 }
 
 // ── Abrir y colgar ──
@@ -478,7 +542,7 @@ async function startCall() {
   }
   if (call !== c) { for (const track of mic.getTracks()) track.stop(); return; }
   c.mic = mic;
-  c.turns = createTurns({ deliver, canSend: () => canSend(tabId) });
+  c.turns = createTurns({ deliver: (text, why) => turnClosed(c, text, why), canSend: () => canSend(tabId) });
   c.vad = createVad({
     onStart: (id) => { if (call !== c) return; c.segments += 1; c.turns.speechStarted(id); hush(c); c.state = 'oyendo'; paintVoice(); },
     onSegment: (id, samples, { last }) => { if (call === c) onSegment(c, id, samples, last).catch(() => {}); },
@@ -548,14 +612,14 @@ export function paintVoice() {
   label.hidden = !here;
   button.disabled = Boolean(call && !here);
   button.title = here
-    ? `Conversación por voz con «${call.name}». Pulsa para colgar.${call.turns && call.turns.text ? ` Lleva dicho: «${call.turns.text.slice(0, 120)}»` : ''}`
-    : call ? `Hay una llamada abierta en «${call.name}»: cuélgala allí.` : 'Hablar: una conversación por voz con un compañero. Tu voz se pasa a texto en este equipo y lo que digas le llega a Claude cuando termines.';
+    ? `Hablas con Amancio en «${call.name}». Pulsa para colgar.${call.turns && call.turns.text ? ` Lleva dicho: «${call.turns.text.slice(0, 120)}»` : ''}`
+    : call ? `Hay una llamada abierta en «${call.name}»: cuélgala allí.` : 'Hablar con Amancio, tu compañero de voz: te escucha, entiende lo que quieres y se lo pide a Claude por ti. Tu voz se pasa a texto en este equipo.';
   button.setAttribute('aria-pressed', String(here));
   const cap = $('#voice-caption');
   cap.hidden = !here || !(call.caption || call.heardText);
   if (here) {
     $('#voice-caption-you').textContent = call.heardText ? `Tú: ${call.heardText.slice(-140)}` : '';
-    $('#voice-caption-it').textContent = call.caption ? `Compañero: ${call.caption}` : '';
+    $('#voice-caption-it').textContent = call.caption ? `Amancio: ${call.caption}` : '';
   }
 }
 

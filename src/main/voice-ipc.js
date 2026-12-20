@@ -25,7 +25,8 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
     return voice.heard(tab(tabId), wav);
   });
   ipcMain.handle('voice:decide', (e, tabId, text, recent) => { check(e); return voice.decide(tab(tabId), String(text || '').slice(0, 4000), Array.isArray(recent) ? recent : []); });
-  ipcMain.handle('voice:talk', (e, tabId, id, text, screen) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000), String(screen || '').slice(0, 80)); });
+  // shot: con la foto de la pantalla de hace poco (la que guarda voice-call.js: la ventana no da rutas).
+  ipcMain.handle('voice:talk', (e, tabId, id, text, screen, shot) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000), String(screen || '').slice(0, 80), { shot: shot === true }); });
   // Una frase del compañero → su WAV con la voz de Piper (o null: la ventana usa la de Windows).
   ipcMain.handle('voice:speak', (e, tabId, text) => { check(e); return voice.speak(tab(tabId), String(text || '').slice(0, 600)); });
   // La pregunta y las opciones que la ventana ha leído de la pantalla para un aviso de Claude (voice:needs).

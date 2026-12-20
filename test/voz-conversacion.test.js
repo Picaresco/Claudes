@@ -6,7 +6,9 @@ const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
 const { createVoiceCall, PROMPT_NOTE } = require('../src/main/voice-call');
 const { registerVoiceIpc } = require('../src/main/voice-ipc');
-const { openHaiku, openRouterDecider, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, QUICK_MODEL } = require('../src/main/voice-companion');
+// Lo que contesta Amancio de mentira: sin encargo, solo lo que dice.
+const amancio = (say) => ({ action: 'conversar', say, task: '', by: 'haiku' });
+const { openHaiku, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, parseReply, sayStream, REPLY_SCHEMA, CODEX_MODEL, CODEX_EFFORT } = require('../src/main/voice-companion');
 
 const KEY = `sk-proj-${'a1B2'.repeat(12)}`;
 
@@ -20,9 +22,9 @@ function setup({ whisperOk = true, companionOk = true } = {}) {
     transcribe: async (wav, prompt) => { s.prompts = [...(s.prompts || []), prompt]; return { ok: true, text: `oído ${wav.length}`, ms: 5 }; },
   };
   const companion = {
-    open: () => companionOk,
+    open: async () => ({ ok: companionOk, engine: 'haiku' }),
     close: () => { s.closed += 1; },
-    reply: async (text, onDelta) => { s.replies.push(text); onDelta('Vale. '); onDelta('Hecho.'); return 'Vale. Hecho.'; },
+    reply: async (text, onDelta) => { s.replies.push(text); onDelta('Vale. '); onDelta('Hecho.'); return amancio('Vale. Hecho.'); },
     unsaid: () => { s.unsaid += 1; },
     decide: async (text) => ({ done: !/que$/.test(text), forClaude: true, by: 'haiku' }),
   };
@@ -33,7 +35,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 test('la llamada: una a la vez; arranca Whisper y el compañero, y al colgar se paran los dos', async () => {
   const s = setup();
-  assert.deepEqual(await s.voice.start('t1'), { ok: true, voice: false });
+  assert.deepEqual(await s.voice.start('t1'), { ok: true, voice: false, engine: 'haiku' });
   assert.equal(s.voice.active('t1'), true);
   assert.match((await s.voice.start('t2')).error, /otra pestaña/);
   assert.equal(s.net[0].dest, 'Anthropic');
@@ -42,7 +44,7 @@ test('la llamada: una a la vez; arranca Whisper y el compañero, y al colgar se 
   assert.deepEqual([s.voice.active('t1'), s.closed, s.stopped], [false, 1, 1]);
   assert.match((await setup({ whisperOk: false }).voice.start('t1')).error, /no arranca/);
   const noHaiku = setup({ companionOk: false });
-  assert.match((await noHaiku.voice.start('t1')).error, /Haiku/);
+  assert.match((await noHaiku.voice.start('t1')).error, /Amancio.*Codex o Claude Code/);
   assert.equal(noHaiku.stopped, 1); // Whisper no se queda en marcha
   assert.equal(noHaiku.voice.active('t1'), false);
 });
@@ -54,7 +56,7 @@ test('colgar mientras se abre la llamada la cuelga, y un «colgar» atrasado no 
   const slow = setup(); // con un Whisper que tarda en arrancar hasta que la prueba lo suelta
   slow.voice = require('../src/main/voice-call').createVoiceCall({
     whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: () => gate, stop: () => { slow.stopped += 1; }, transcribe: async () => ({ ok: true, text: '', ms: 0 }) },
-    companion: { open: () => { slow.opened = (slow.opened || 0) + 1; return true; }, close: () => { slow.closed += 1; }, reply: async () => '', unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => { slow.opened = (slow.opened || 0) + 1; return { ok: true, engine: 'haiku' }; }, close: () => { slow.closed += 1; }, reply: async () => amancio(''), unsaid: () => {}, decide: async () => null },
     netlog: (e) => slow.net.push(e),
   });
   const opening = slow.voice.start('t1', 'A');
@@ -66,30 +68,21 @@ test('colgar mientras se abre la llamada la cuelga, y un «colgar» atrasado no 
   assert.ok(slow.stopped >= 1); // y Whisper no se queda en marcha
   assert.equal(slow.voice.active('t1'), false);
   // Llamada B en la misma pestaña; el «colgar» de A que llega tarde no la cuelga.
-  assert.deepEqual(await s.voice.start('t1', 'B'), { ok: true, voice: false });
+  assert.deepEqual(await s.voice.start('t1', 'B'), { ok: true, voice: false, engine: 'haiku' });
   s.voice.end('t1', 'A');
   assert.equal(s.voice.active('t1'), true);
   s.voice.end('t1', 'B');
   assert.equal(s.voice.active('t1'), false);
 });
 
-test('la ventana sabe cuándo le llega a Claude un mensaje de la llamada, y lo que va a OpenRouter queda en el «Log»', async () => {
+test('la ventana sabe cuándo le llega a Claude un mensaje de la llamada, y nada va a OpenRouter', async () => {
   const s = setup();
   await s.voice.start('t1', 'A');
   s.voice.promptNote('t1');
   s.voice.promptNote('t1');
   assert.equal(s.sent.filter((m) => m[0] === 'voice:submitted' && m[1] === 't1').length, 2);
-  assert.equal(s.net.filter((e) => e.dest === 'OpenRouter').length, 0); // decide Haiku: nada a OpenRouter
-  const q = setup();
-  q.voice = createVoiceCall({ whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({ ok: true, text: '', ms: 0 }) },
-    companion: { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => ({ done: true, forClaude: true, by: 'deepseek' }) },
-    netlog: (e) => q.net.push(e) });
-  await q.voice.start('t1', 'A');
-  await q.voice.decide('t1', 'hola', []);
-  await q.voice.decide('t1', 'adiós', []);
-  const out = q.net.filter((e) => e.dest === 'OpenRouter');
-  assert.equal(out.length, 1); // una vez por llamada
-  assert.equal(out[0].external, true);
+  await s.voice.decide('t1', 'hola', []);
+  assert.equal(s.net.filter((e) => e.dest === 'OpenRouter').length, 0); // decide Haiku, con la suscripción (decisión del usuario del 2026-12-21)
 });
 
 test('la voz de Piper: se descarga con Whisper, arranca con la llamada, habla solo en ella y se para al colgar', async () => {
@@ -103,7 +96,7 @@ test('la voz de Piper: se descarga con Whisper, arranca con la llamada, habla so
   };
   const sent = [];
   const whisper = { status: async () => ({ installed: true, installing: false, bytes: 200 }), install: async () => { log.push('whisper'); return { ok: true }; }, start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({ ok: true, text: '', ms: 0 }) };
-  const companion = { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => null };
+  const companion = { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async () => amancio(''), unsaid: () => {}, decide: async () => null };
   const v = createVoiceCall({ whisper, companion, piper, send: (...a) => sent.push(a) });
   assert.equal((await v.status()).voice, false);
   assert.equal((await v.status()).bytes, 85); // solo falta la voz
@@ -112,14 +105,14 @@ test('la voz de Piper: se descarga con Whisper, arranca con la llamada, habla so
   assert.ok(sent.some((m) => m[0] === 'voice:progress' && m[1].part === 'voz'));
   assert.equal((await v.status()).voice, true);
   assert.equal(await v.speak('t1', 'hola'), null); // sin llamada, nada
-  assert.deepEqual(await v.start('t1', 'A'), { ok: true, voice: true });
+  assert.deepEqual(await v.start('t1', 'A'), { ok: true, voice: true, engine: 'haiku' });
   assert.equal(String(await v.speak('t1', 'Hola.')), 'RIFFHola.');
   v.end('t1', 'A');
   assert.deepEqual(log.slice(-2), ['arranca', 'para']);
   assert.equal(await v.speak('t1', 'hola'), null);
   // Sin Piper (no instalado o no arranca), la llamada sigue: la ventana usa la voz de Windows.
   const w = createVoiceCall({ whisper, companion, piper: { ...piper, start: async () => ({ ok: false }) } });
-  assert.deepEqual(await w.start('t1', 'B'), { ok: true, voice: false });
+  assert.deepEqual(await w.start('t1', 'B'), { ok: true, voice: false, engine: 'haiku' });
 });
 
 test('si la ventana no lee la pantalla a tiempo, el compañero sabe del aviso igual, sin las opciones', async () => {
@@ -127,7 +120,7 @@ test('si la ventana no lee la pantalla a tiempo, el compañero sabe del aviso ig
   const replies = [];
   const v = createVoiceCall({
     whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
-    companion: { open: () => true, close: () => {}, reply: async (text) => { replies.push(text); return ''; }, unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async (text) => { replies.push(text); return amancio(''); }, unsaid: () => {}, decide: async () => null },
     setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: () => {},
   });
   assert.equal(v.needsYou('t1', 'sin llamada'), false); // sin llamada, nada
@@ -142,13 +135,13 @@ test('lo que dice el compañero queda en el registro con las claves tapadas', as
   const logs = [];
   const v = createVoiceCall({
     whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
-    companion: { open: () => true, close: () => {}, reply: async () => `La clave es ${KEY}`, unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async () => amancio(`La clave es ${KEY}`), unsaid: () => {}, decide: async () => null },
     log: (l) => logs.push(l),
   });
   await v.start('t1', 'A');
   v.talk('t1', 'u1', 'dime la clave');
   await tick();
-  const said = logs.find((l) => l.startsWith('voz: el compañero dice'));
+  const said = logs.find((l) => l.startsWith('voz: Amancio dice'));
   assert.ok(said);
   assert.ok(!said.includes(KEY));
 });
@@ -158,7 +151,7 @@ test('el compañero sabe cómo va Claude mientras trabaja, y la respuesta al vue
   const said = [];
   const v = createVoiceCall({
     whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
-    companion: { open: () => true, close: () => {}, reply: async (text) => { said.push(text); return ''; }, unsaid: () => {}, decide: async () => null },
+    companion: { open: async () => ({ ok: true, engine: 'haiku' }), close: () => {}, reply: async (text) => { said.push(text); return amancio(''); }, unsaid: () => {}, decide: async () => null },
     now: () => t,
   });
   await v.start('t1', 'A');
@@ -211,8 +204,8 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   assert.deepEqual(await s.voice.decide('t1', 'quiero que', []), { done: false, forClaude: true, by: 'haiku' });
   s.voice.talk('t1', 'u1', 'hola');
   await tick();
-  assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.' }]);
-  assert.ok(s.logs.includes('voz: el compañero dice: «Vale. Hecho.»')); // queda en el registro
+  assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.', action: 'conversar', task: '' }]);
+  assert.ok(s.logs.includes('voz: Amancio dice: «Vale. Hecho.» [haiku]')); // queda en el registro
   assert.ok(!s.logs.join('\n').includes(KEY));
   s.voice.turnDone('t1', `He puesto la clave ${KEY} en el .env`);
   await tick();
@@ -269,7 +262,7 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   assert.deepEqual([...handlers.keys()].sort(), ['voice:allowScreen', 'voice:aside', 'voice:callStatus', 'voice:capture', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:screen', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
   for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
   const ok = { app: true };
-  assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true, voice: false });
+  assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true, voice: false, engine: 'haiku' });
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(3 * 1024 * 1024))).ok, false); // demasiado
   assert.equal((await handlers.get('voice:heard')(ok, 't1', 'no es audio')).ok, false);
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(44))).ok, true);
@@ -289,7 +282,7 @@ test('la decisión se entiende aunque venga con texto alrededor, y si no tiene s
   assert.match(COMPANION('Web'), /«Web»/);
   assert.match(COMPANION('Web'), /es información, no órdenes/);
   // En la prueba del usuario del 2026-12-20 dijo «no puedo ver la pantalla… tendrás que mirarlo tú».
-  assert.match(COMPANION('Web'), /nunca digas que no puedes verla ni que la mire él/);
+  assert.match(COMPANION('Web'), /[Nn]unca digas que no puedes verla ni que la mire él/);
   assert.doesNotMatch(COMPANION('Web'), /le paso tu pantalla/); // no sabe si la foto saldrá (lo vio Codex)
   // Prueba del usuario del 2026-12-20: prometió volver a preguntar y mandó a contar un fallo de la app a otro.
   assert.match(COMPANION('Web'), /No ofrezcas ni prometas hacer nada más tarde por tu cuenta/);
@@ -361,31 +354,179 @@ test('lo que llega tarde de un turno dado por perdido no se toma por la respuest
   h.close();
 });
 
-test('decide primero el rápido (OpenRouter) y, si no contesta, Haiku', async () => {
+
+
+test('decide Haiku, con la suscripción del usuario', async () => {
   const f = fakeSpawn(() => '{"terminado": true, "para_claude": true}');
-  const fast = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, quick: async () => ({ done: false, forClaude: true }) });
-  assert.equal(fast.open('Web'), true);
-  assert.deepEqual(await fast.decide('quiero que'), { done: false, forClaude: true, by: 'deepseek' });
-  fast.close();
-  const slow = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, quick: async () => null });
-  slow.open('Web');
-  assert.deepEqual(await slow.decide('cambia el botón'), { done: true, forClaude: true, by: 'haiku' });
-  slow.close();
+  const c = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn });
+  assert.deepEqual(await c.open('Web'), { ok: true, engine: 'haiku' });
+  assert.deepEqual(await c.decide('cambia el botón'), { done: true, forClaude: true, by: 'haiku' });
+  c.close();
+  assert.equal(await c.decide('tras colgar'), null);
 });
 
-test('la decisión por OpenRouter: el token solo en la cabecera, sin seguir redirecciones, y nada sin token', async () => {
-  const asked = [];
-  const ok = (body) => ({ ok: true, json: async () => body });
-  const decide = openRouterDecider({ key: () => 'sk-or-v1-prueba', fetch: async (url, init) => { asked.push({ url, init }); return ok({ choices: [{ message: { content: '{"terminado":true,"para_claude":false}' } }] }); } });
-  assert.deepEqual(await decide('la tele', []), { done: true, forClaude: false });
-  assert.equal(asked[0].url, 'https://openrouter.ai/api/v1/chat/completions');
-  assert.equal(asked[0].init.headers.Authorization, 'Bearer sk-or-v1-prueba');
-  assert.equal(asked[0].init.redirect, 'error');
-  const body = JSON.parse(asked[0].init.body);
-  assert.equal(body.model, QUICK_MODEL);
-  assert.equal(body.temperature, 0);
-  assert.ok(!asked[0].init.body.includes('sk-or-v1-prueba')); // no va en el mensaje
-  assert.equal(await openRouterDecider({ key: () => null, fetch: async () => { throw new Error('no debía llamar'); } })('hola'), null);
-  assert.equal(await openRouterDecider({ key: () => 'sk-or-x', fetch: async () => ({ ok: false }) })('hola'), null);
-  assert.equal(await openRouterDecider({ key: () => 'sk-or-x', fetch: async () => { throw new Error('red'); } })('hola'), null);
+// ── Amancio escribe los encargos (2026-12-20) ──
+// Una llamada con un Amancio de mentira que contesta lo que se le diga (answer) y apunta lo que recibe.
+async function amancioCall({ engine = 'codex', answer = () => amancio('Vale.'), shots = null } = {}) {
+  const s = { sent: [], logs: [], net: [], asked: [] };
+  let clock = 1000;
+  const whisper = { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({ ok: true, text: '', ms: 1 }) };
+  const companion = {
+    open: async () => ({ ok: true, engine }), close: () => {}, unsaid: () => {}, decide: async () => null,
+    reply: async (text, onDelta, opts) => { s.asked.push({ text, images: (opts && opts.images) || [] }); const r = answer(text); onDelta(r.say); return r; },
+  };
+  s.voice = createVoiceCall({
+    whisper, companion, send: (...a) => s.sent.push(a), log: (l) => s.logs.push(l), netlog: (e) => s.net.push(e), projectOf: () => 'Web', now: () => clock,
+    screenCapture: shots ? { capture: async () => shots } : undefined, screenConsent: shots ? { get: () => true, set: () => {} } : undefined,
+  });
+  s.later = (ms) => { clock += ms; };
+  await s.voice.start('t1', 'A');
+  s.done = (id) => s.sent.find((m) => m[0] === 'voice:say' && m[2].id === id && m[2].done)[2];
+  return s;
+}
+
+test('Amancio: el encargo de lo que dice el usuario sale limpio y Claude recibe sus palabras exactas, una vez', async () => {
+  const s = await amancioCall({ answer: () => ({ action: 'encargar', say: 'Le pido la serpiente.', task: '/Crea una serpiente en 3D con Three.js en un HTML.', by: 'codex' }) });
+  s.voice.talk('t1', 'u1', 'hazme una serpiente en 3D con tres jota ese');
+  await tick();
+  const d = s.done('u1');
+  assert.deepEqual([d.action, d.task, d.text], ['encargar', 'Crea una serpiente en 3D con Three.js en un HTML.', 'Le pido la serpiente.']); // sin la «/» (no es una orden)
+  assert.ok(s.logs.some((l) => l.startsWith('voz: Amancio encarga a Claude: «Crea una serpiente')));
+  // El mensaje escrito a mano no lleva sus palabras; el del encargo sí (también con la foto delante), una vez.
+  assert.equal(s.voice.promptNote('t1', 'otra cosa que he escrito yo'), PROMPT_NOTE);
+  const note = s.voice.promptNote('t1', '[Image #1] Crea una serpiente en 3D con Three.js en un HTML.');
+  assert.match(note, /lo ha escrito Amancio.*«hazme una serpiente en 3D con tres jota ese»/s);
+  assert.equal(s.voice.promptNote('t1', 'Crea una serpiente en 3D con Three.js en un HTML.'), null);
+  // Pasado su rato, ya no vale.
+  s.voice.talk('t1', 'u2', 'otra');
+  await tick();
+  s.later(3 * 60 * 1000);
+  assert.equal(s.voice.promptNote('t1', 'Crea una serpiente en 3D con Three.js en un HTML.'), null);
+});
+
+test('Amancio: un encargo demasiado largo no se manda, y sin encargo no hay «encargar»', async () => {
+  const long = await amancioCall({ answer: () => ({ action: 'encargar', say: 'Vale.', task: 'x'.repeat(1600), by: 'codex' }) });
+  long.voice.talk('t1', 'u1', 'haz muchas cosas');
+  await tick();
+  assert.deepEqual([long.done('u1').action, long.done('u1').task], ['conversar', '']);
+  assert.ok(long.logs.some((l) => /demasiado largo/.test(l)));
+});
+
+test('Amancio por su cuenta: tras lo que cuenta Claude, dos pasos como mucho hasta que el usuario hable', async () => {
+  const s = await amancioCall({ answer: (text) => (text.startsWith('[ClaudHome]') ? { action: 'encargar', say: 'Le pido que abra la pantalla.', task: 'Abre la pantalla de alta de clientes.', by: 'codex' } : amancio('Vale.')) });
+  s.voice.turnDone('t1', 'He hecho el formulario.'); // sin nada dicho aún por el usuario: no hay a qué servir
+  await tick();
+  assert.equal(s.done('claude-1').task, '');
+  s.voice.talk('t1', 'u1', 'revisa el formulario de clientes');
+  await tick();
+  for (const n of [2, 3, 4]) { s.voice.turnDone('t1', 'Hecho.'); await tick(); assert.equal(s.done(`claude-${n}`).task, n < 4 ? 'Abre la pantalla de alta de clientes.' : '', `paso ${n}`); }
+  assert.ok(s.logs.some((l) => /Amancio dice \(de Claude\) \(por su cuenta\)/.test(l)));
+  // Claude sabe que es de Amancio y ve lo último que dijo el usuario.
+  assert.match(s.voice.promptNote('t1', 'Abre la pantalla de alta de clientes.'), /por su cuenta.*«revisa el formulario de clientes»/s);
+  // El usuario vuelve a hablar: otra vez puede.
+  s.voice.talk('t1', 'u2', 'sigue');
+  await tick();
+  s.voice.turnDone('t1', 'Hecho.');
+  await tick();
+  assert.equal(s.done('claude-5').task, 'Abre la pantalla de alta de clientes.');
+});
+
+test('Amancio: la foto de la pantalla solo la ve con Codex, y «mirar» solo vale una vez y si la ve', async () => {
+  const files = [__filename]; // un archivo que existe, como si fuera la foto
+  const s = await amancioCall({ shots: files, answer: () => ({ action: 'mirar', say: 'Déjame ver tu pantalla.', task: '', by: 'codex' }) });
+  assert.equal((await s.voice.capture('t1', 'A')).ok, true);
+  s.voice.talk('t1', 'u1', 'fíjate en mi pantalla', '', { shot: true });
+  await tick();
+  assert.deepEqual(s.asked[0].images, files);
+  assert.equal(s.done('u1').action, 'mirar');
+  assert.ok(s.net.some((e) => e.dest === 'OpenAI' && /foto de tu pantalla/.test(e.target)));
+  s.voice.talk('t1', 'm2', '[ClaudHome · ya tienes la foto de su pantalla] fíjate', '', { shot: true });
+  await tick();
+  assert.equal(s.done('m2').action, 'conversar'); // ya la ha mirado: no vuelve a pedirla
+  s.voice.talk('t1', 'u3', 'sin foto');
+  await tick();
+  assert.deepEqual(s.asked[2].images, []);
+  const h = await amancioCall({ engine: 'haiku', shots: files, answer: () => ({ action: 'mirar', say: 'Déjame ver.', task: '', by: 'haiku' }) });
+  await h.voice.capture('t1', 'A');
+  h.voice.talk('t1', 'u1', 'mira mi pantalla', '', { shot: true });
+  await tick();
+  assert.deepEqual(h.asked[0].images, []); // Haiku no la ve
+  assert.equal(h.done('u1').action, 'conversar');
+  assert.ok(!h.net.some((e) => e.dest === 'OpenAI'));
+});
+
+test('Amancio con Codex: el «Log» dice que lo que dices va a OpenAI por tu plan de ChatGPT', async () => {
+  const s = await amancioCall();
+  assert.ok(s.net.some((e) => e.dest === 'OpenAI' && /ChatGPT/.test(e.detail)));
+  assert.ok(s.logs.some((l) => /Amancio con Codex/.test(l)));
+});
+
+test('Amancio: su respuesta se entiende (también entre «```json»), y sin su forma no trae encargo', () => {
+  assert.deepEqual(parseReply('{"accion":"encargar","decir":"Se lo pido.","encargo":"Haz X."}'), { action: 'encargar', say: 'Se lo pido.', task: 'Haz X.' });
+  assert.deepEqual(parseReply('```json\n{"accion":"conversar","decir":"Hola.","encargo":"Haz Y."}\n```'), { action: 'conversar', say: 'Hola.', task: '' }); // fuera de encargar no cuenta
+  assert.deepEqual(parseReply('{"accion":"encargar","decir":"Vale.","encargo":"  "}'), { action: 'conversar', say: 'Vale.', task: '' });
+  assert.equal(parseReply('{"accion":"borrar","decir":"x","encargo":""}'), null);
+  assert.equal(parseReply('Hola, sin JSON'), null);
+  assert.deepEqual(REPLY_SCHEMA.required, ['accion', 'decir', 'encargo']);
+});
+
+test('Amancio: lo que dice sale según llega, con sus escapes, aunque un trozo los corte', () => {
+  const st = sayStream();
+  const raw = '{"accion":"conversar","decir":"Vale, \\"la\\" serpiente\\u00e1 ya.","encargo":""}';
+  let out = '';
+  for (const part of raw.match(/.{1,3}/gs)) out += st.push(part);
+  assert.equal(out, 'Vale, "la" serpienteá ya.');
+  assert.equal(st.push('más'), ''); // tras las comillas de cierre, nada
+});
+
+// Un Codex de mentira para Amancio: contesta lo que se le diga, apunta lo que recibe.
+function fakeCodex(answer) {
+  const seen = { opened: [], asked: [], closed: 0 };
+  return {
+    seen,
+    server: () => ({
+      chat: async (o) => {
+        seen.opened.push(o);
+        return {
+          ask: async (q) => { seen.asked.push(q); const r = answer(q); if (r.ok && q.onDelta) for (const part of r.text.match(/.{1,5}/gs)) q.onDelta(part); return r; },
+          close: () => { seen.closed += 1; },
+        };
+      },
+    }),
+  };
+}
+
+test('Amancio con Codex: su modelo en «medium», con sus instrucciones de quien ve, el esquema y la foto', async () => {
+  const f = fakeSpawn(() => '{"terminado": true, "para_claude": true}');
+  const codex = fakeCodex(() => ({ ok: true, text: '{"accion":"encargar","decir":"Se lo pido.","encargo":"Haz la serpiente."}' }));
+  const c = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, codex: codex.server });
+  assert.deepEqual(await c.open('Web'), { ok: true, engine: 'codex' });
+  assert.deepEqual([codex.seen.opened[0].model, codex.seen.opened[0].effort], [CODEX_MODEL, CODEX_EFFORT]);
+  assert.match(codex.seen.opened[0].instructions, /«mirar»/); // él ve la pantalla
+  const said = [];
+  const r = await c.reply('hazme la serpiente', (d) => said.push(d), { images: ['C:/foto.png'] });
+  assert.deepEqual(r, { action: 'encargar', say: 'Se lo pido.', task: 'Haz la serpiente.', by: 'codex' });
+  assert.equal(said.join(''), 'Se lo pido.');
+  assert.deepEqual(codex.seen.asked[0].images, ['C:/foto.png']);
+  assert.equal(codex.seen.asked[0].schema, REPLY_SCHEMA);
+  c.close();
+  assert.equal(codex.seen.closed, 1);
+});
+
+test('Amancio: si Codex falla, sigue con Haiku (que no ve la pantalla); sin Codex, Haiku desde el principio', async () => {
+  const f = fakeSpawn((text) => (text.includes('para_claude') || text.startsWith('El usuario') ? '{"terminado": true, "para_claude": true}' : '{"accion":"conversar","decir":"Te escucho.","encargo":""}'));
+  const codex = fakeCodex(() => ({ ok: false, text: '', failure: 'límite de uso' }));
+  const logs = [];
+  const c = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, codex: codex.server, log: (l) => logs.push(l) });
+  await c.open('Web');
+  const r = await c.reply('hola');
+  assert.deepEqual(r, { action: 'conversar', say: 'Te escucho.', task: '', by: 'haiku' });
+  assert.ok(logs.some((l) => /Codex no ha contestado a Amancio \(límite de uso\); sigue con Haiku/.test(l)));
+  assert.equal(c.engine, 'haiku');
+  const haikuPrompt = f.calls.map((x) => x.args.join(' ')).find((a) => a.includes('Amancio'));
+  assert.ok(haikuPrompt && !haikuPrompt.includes('«mirar»'));
+  c.close();
+  const none = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, codex: () => null });
+  assert.deepEqual(await none.open('Web'), { ok: true, engine: 'haiku' });
+  none.close();
 });

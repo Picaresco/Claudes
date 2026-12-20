@@ -1893,8 +1893,11 @@ dialog.wz { width: 780px; overflow: hidden; }
 :root[data-theme="day"] .idea-title { color: var(--txt); }
 
 /* ── Conversación por voz (ui/voice-call.js) ─────────────────────────
-   Los cascos de arriba: en llamada, verdes, con su estado y su tiempo, y laten mientras alguien habla. */
-.voice-btn[aria-pressed="true"] { width: auto; gap: 7px; padding: 0 10px; font-size: 13px; }
+   Los cascos de arriba con el nombre de Amancio: en llamada, verdes, con su estado y su tiempo, y laten
+   mientras alguien habla. */
+.voice-btn { width: auto; gap: 7px; padding: 0 10px; font-size: 13px; }
+.voice-name { font-weight: 600; white-space: nowrap; }
+.voice-btn[aria-pressed="true"] .voice-name::after { content: " ·"; font-weight: 400; color: var(--dim); }
 .voice-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .voice-label[hidden] { display: none; }
 .voice-btn[aria-pressed="true"] { border-color: var(--ok); color: var(--txt); background: rgba(127, 212, 160, 0.12); font-weight: 600; }
