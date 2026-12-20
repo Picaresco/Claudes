@@ -140,7 +140,7 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   const handlers = new Map();
   const opened = [];
   registerVoiceIpc({ ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, voice: s.voice, isTrusted: (e) => e && e.app === true, shell: { openExternal: (u) => opened.push(u) } });
-  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:openVoices', 'voice:start', 'voice:talk', 'voice:unsaid']);
+  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:start', 'voice:talk', 'voice:unsaid']);
   for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
   const ok = { app: true };
   assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true });

@@ -29,13 +29,14 @@ const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : te
  * @param {object} o
  * @param {Pick<ReturnType<typeof import('./whisper-local').createWhisper>, 'status' | 'install' | 'start' | 'stop' | 'transcribe'>} o.whisper
  * @param {Pick<ReturnType<typeof import('./voice-companion').createCompanion>, 'open' | 'close' | 'reply' | 'unsaid' | 'decide'>} o.companion
+ * @param {Pick<ReturnType<typeof import('./windows-voice').createWindowsVoice>, 'installSpanish'>} [o.windowsVoice] la voz de Windows en español
  * @param {(channel: string, ...args: any[]) => void} [o.send] a la ventana
  * @param {(line: string) => void} [o.log]
  * @param {(entry: { tabId: string, kind: string, target: string, detail?: string, dest: string, external?: boolean, size?: number }) => void} [o.netlog]
  * @param {(tabId: string) => string} [o.projectOf] el nombre del proyecto de la pestaña
  * @param {() => number} [o.now]
  */
-function createVoiceCall({ whisper, companion, send = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now() }) {
+function createVoiceCall({ whisper, companion, windowsVoice, send = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now() }) {
   // Las llamadas: una a la vez (un micrófono). Cada una lleva la marca que le pone la ventana (token): un
   // «colgar» que llega tarde de una llamada ya colgada no cuelga la siguiente. Se reserva antes de esperar
   // a Whisper, así que colgar mientras se abre también vale.
@@ -47,6 +48,8 @@ function createVoiceCall({ whisper, companion, send = () => {}, log = () => {}, 
 
   const status = async () => ({ ...(await whisper.status()), active: [...calls.keys()] });
   const install = () => whisper.install((p) => send('voice:progress', p));
+  // La voz de Windows en español, con el botón de su tarjeta (windows-voice.js).
+  const installVoice = () => (windowsVoice ? windowsVoice.installSpanish() : Promise.resolve({ ok: false, error: 'No se puede instalar desde aquí.' }));
 
   // → { ok } o { ok: false, error }.
   /** @param {string} tabId @param {string} [token] @returns {Promise<{ ok: boolean, error?: string }>} */
@@ -148,7 +151,7 @@ function createVoiceCall({ whisper, companion, send = () => {}, log = () => {}, 
     return PROMPT_NOTE;
   }
 
-  return { status, install, start, end, endAll, active, heard, decide, talk, unsaid, turnDone, needsYou, promptNote };
+  return { status, install, installVoice, start, end, endAll, active, heard, decide, talk, unsaid, turnDone, needsYou, promptNote };
 }
 
 module.exports = { createVoiceCall, PROMPT_NOTE, NOTE_INTRO };

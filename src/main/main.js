@@ -59,6 +59,7 @@ const { createGuard } = require('./guard');
 const { createGuardKey, validKey } = require('./guard-key');
 const { createVoiceCall } = require('./voice-call');
 const { createWhisper } = require('./whisper-local');
+const { createWindowsVoice } = require('./windows-voice');
 const { createCompanion, openRouterDecider } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
@@ -358,6 +359,7 @@ if (!app.requestSingleInstanceLock()) {
       }),
       // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
       companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, quick: openRouterDecider({ key: () => (guardKeys ? guardKeys.get() : null) }) }),
+      windowsVoice: createWindowsVoice({ log: appLog }),
       send, log: appLog,
       netlog: voiceRecord,
       projectOf: (tabId) => { const tab = tabs.get(tabId) || {}; return tab.name || (tab.folder ? path.basename(tab.folder) : ''); },

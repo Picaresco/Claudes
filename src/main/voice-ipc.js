@@ -1,6 +1,6 @@
 // Canales de la conversación por voz (voice-call.js): preparar Whisper local, abrir y colgar la llamada,
-// pasar a texto un trozo de voz, la decisión, lo que dice el compañero y abrir los ajustes de voz de
-// Windows. Solo se atiende a la ventana de ClaudHome (isTrusted). Los registra ipc.js.
+// pasar a texto un trozo de voz, la decisión, lo que dice el compañero, e instalar la voz de Windows en
+// español o abrir sus ajustes. Solo se atiende a la ventana de ClaudHome (isTrusted). Los registra ipc.js.
 // @ts-check
 
 const MAX_WAV = 2 * 1024 * 1024; // un trozo nunca pasa de 18 s (unos 600 kB)
@@ -8,7 +8,7 @@ const MAX_WAV = 2 * 1024 * 1024; // un trozo nunca pasa de 18 s (unos 600 kB)
 /**
  * @param {object} o
  * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
- * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
+ * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'installVoice' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
  * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
  * @param {Pick<import('electron').Shell, 'openExternal'>} o.shell
  */
@@ -27,7 +27,8 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
   ipcMain.handle('voice:decide', (e, tabId, text, recent) => { check(e); return voice.decide(tab(tabId), String(text || '').slice(0, 4000), Array.isArray(recent) ? recent : []); });
   ipcMain.handle('voice:talk', (e, tabId, id, text) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000)); });
   ipcMain.handle('voice:unsaid', (e, tabId) => { check(e); return voice.unsaid(tab(tabId)); });
-  // Los ajustes de voz de Windows, para añadir una voz en español (dirección fija).
+  // La voz de Windows en español: instalarla (pide permiso de administrador; orden fija) o abrir sus ajustes.
+  ipcMain.handle('voice:installVoice', (e) => { check(e); return voice.installVoice(); });
   ipcMain.handle('voice:openVoices', (e) => { check(e); shell.openExternal('ms-settings:speech'); return true; });
 }
 

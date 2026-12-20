@@ -20,6 +20,8 @@ const ECHO_MS = 20000; // lo que ha dicho el compañero en estos segundos puede 
 
 let call = null; // la llamada abierta (una a la vez)
 let progress = null; // lo que lleva descargado la preparación
+let voiceInstalling = false; // instalando la voz en español
+let voiceNote = ''; // lo que se dice de esa instalación
 
 const viewOf = (tabId) => views.get(tabId) || null;
 const live = (tabId) => { const view = viewOf(tabId); return Boolean(view && view.started && !view.exited); };
@@ -274,10 +276,13 @@ function paintSetup(status) {
   else if (!busy) $('#vs-dl-msg').textContent = '';
   $('#vs-step1').dataset.done = String(ready);
   const voice = spanishVoice();
-  $('#vs-voice-msg').textContent = voice
-    ? `Lista: ${voice.name.replace(/\s*-\s*Spanish.*$/i, '')}.`
-    : 'Windows no tiene ninguna voz en español. Añádela en Configuración › Hora e idioma › Voz › Añadir voces (Español, España); hasta entonces, las respuestas se leen bajo la barra.';
+  if (voice) $('#vs-voice-msg').textContent = `Lista: ${voice.name.replace(/\s*-\s*Spanish.*$/i, '')}.`;
+  else if (!voiceInstalling && !voiceNote) $('#vs-voice-msg').textContent = 'Windows no tiene ninguna voz en español: instálala con el botón (Windows te pedirá permiso de administrador; puedes cancelarlo) o desde sus ajustes. Hasta entonces, las respuestas se leen bajo la barra.';
+  else if (voiceNote) $('#vs-voice-msg').textContent = voiceNote;
   $('#vs-voices').hidden = Boolean(voice);
+  // El botón sale siempre: con la voz ya en Windows, deshabilitado y diciéndolo.
+  $('#vs-voice-install').disabled = voiceInstalling || Boolean(voice);
+  $('#vs-voice-install').textContent = voice ? 'Voz en español instalada' : voiceInstalling ? 'Instalando…' : 'Instalar la voz en español';
   $('#vs-step2').dataset.done = String(Boolean(voice));
   $('#vs-go').disabled = !ready;
 }
@@ -290,6 +295,18 @@ export async function openVoiceSetup() {
 export function onVoiceProgress(p) {
   progress = p && typeof p === 'object' ? p : null;
   if ($('#dlg-voice-setup').open) paintSetup({ installed: false, installing: true });
+}
+
+// La voz en español: la instala Windows (pide permiso de administrador). Electron puede no verla hasta
+// volver a abrir la app: entonces se dice.
+async function installVoice() {
+  voiceInstalling = true;
+  voiceNote = 'Instalando… Windows te pedirá permiso de administrador para instalar la voz (si no ves el aviso, búscalo en la barra de tareas). Puede tardar un par de minutos.';
+  paintSetup(await api.voiceCallStatus().catch(() => null));
+  const res = await api.voiceInstallVoice().catch(() => ({ ok: false, error: 'No se ha podido instalar la voz.' }));
+  voiceInstalling = false;
+  voiceNote = res.ok ? (spanishVoice() ? '' : 'Instalada. Cierra ClaudHome y vuelve a abrirlo para que el compañero la use.') : res.error;
+  paintSetup(await api.voiceCallStatus().catch(() => null));
 }
 
 async function download() {
@@ -305,6 +322,7 @@ export function wireVoice() {
   $('#btn-voice').addEventListener('click', toggleCall);
   $('#vs-dl').addEventListener('click', () => { download().catch(() => {}); });
   $('#vs-voices').addEventListener('click', () => { api.voiceOpenVoices().catch(() => {}); });
+  $('#vs-voice-install').addEventListener('click', () => { if (!voiceInstalling) installVoice().catch(() => {}); });
   $('#vs-close').addEventListener('click', () => $('#dlg-voice-setup').close());
   $('#vs-go').addEventListener('click', () => { $('#dlg-voice-setup').close(); if (!call) toggleCall(); });
   $('#voice-setup-btn').addEventListener('click', () => { openVoiceSetup().catch(() => {}); });

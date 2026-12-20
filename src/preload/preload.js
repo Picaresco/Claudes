@@ -172,6 +172,7 @@ contextBridge.exposeInMainWorld('api', {
   voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
   voiceTalk: (tabId, id, text) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || '')),
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
+  voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
   voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
   onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero
   onVoiceSubmitted: on('voice:submitted'), // (tabId): a Claude le ha llegado un mensaje de esa pestaña
