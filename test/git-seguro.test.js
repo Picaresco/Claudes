@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 const { tempDir } = require('./helpers');
 const { findGit, runGit, safeEnv, projectPrograms, readsEnvConfig } = require('../src/main/git');
 const digest = require('../src/main/workflow-digest');
-const { checkProject } = require('../src/main/optimize');
+const { checkProject } = require('../src/main/optimize-undo');
 const { repoUrl } = require('../src/main/project-card');
 const { Secrets, reviewInput } = require('../src/main/secrets');
 const { claudeCommand, shellCommand, childEnv } = require('../src/main/shells');
@@ -47,7 +47,7 @@ function scene(t) {
 const LOOKS = {
   'el mapa al abrir la pestaña': (dir) => digest.fingerprint(dir, {}),
   'lo que se envía para el mapa': (dir) => digest.material(dir),
-  Optimiza: (dir) => checkProject(dir),
+  'cómo está el proyecto (checkProject, antes de deshacer una mejora)': (dir) => checkProject(dir),
   'la dirección en GitHub': (dir) => repoUrl(dir),
   'lo que vería Codex': (dir) => reviewInput(dir),
   'lo que cambia mientras hay un plan': (dir) => look(dir),
@@ -189,7 +189,7 @@ for (const [name, set] of Object.entries(WAYS)) {
     assert.equal(sprung(), true, 'la trampa no salta con un git normal: la prueba no valdría');
     const input = await reviewInput(dir);
     assert.deepEqual([input.ok, input.programs], [false, ['filter.trampa.clean']]);
-    const project = await checkProject(dir); // Optimiza: sin mirar los cambios, se da por hecho que los hay
+    const project = await checkProject(dir); // deshacer una mejora: sin mirar los cambios, se da por hecho que los hay
     assert.deepEqual([project.ok, project.git, project.dirty], [true, true, true]);
     assert.equal(sprung(), false);
   });

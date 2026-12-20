@@ -265,7 +265,7 @@ function createSuperpowers({ tabs, log = () => {}, now = () => Date.now() }) {
     const shots = visual.length
       ? `Has cambiado archivos que se ven (${visual.join(', ')}): ${small ? 'una ronda' : 'revísalos'} con capturar_pantalla a 390, 1024 y 1440 px después de tu último cambio (habilidad revision-visual); mira las imágenes y arregla solapes, textos cortados o contraste.`
       : 'Si algo de lo cambiado se ve en pantalla, revísalo con capturar_pantalla (habilidad revision-visual).';
-    const close = 'Termina con un bloque «Pasada final» breve: lo comprobado (con su prueba: comando y resultado, capturas), lo que queda pendiente y, solo si merecen la pena de verdad, hasta tres mejoras propuestas (sin aplicarlas).';
+    const close = 'Termina con un bloque «Pasada final» breve: lo comprobado (con su prueba: comando y resultado, capturas), lo que queda pendiente y, solo si merecen la pena de verdad, hasta tres mejoras propuestas (sin aplicarlas). Antes que nada, del código que has tocado (algo repetido, una función demasiado larga, un nombre que confunde, algo que va lento) o una prueba que falte de algo importante que no ha quedado comprobado; nada por cambiar por cambiar.';
     // Un fallo que la app no ha visto fallar y luego pasar: que lo cubra una prueba (o diga por qué no).
     const repro = unreproduced
       ? ' Además, esto parecía un fallo y ClaudHome no ha visto una prueba que fallara antes del arreglo y pase ahora: añade una que cubra este caso y pásala; si no se puede reproducir con una prueba, di por qué y cómo lo has comprobado.'

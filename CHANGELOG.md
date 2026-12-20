@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.56.3 — 2026-12-20
+- «Optimiza» desaparece: ya no pide permiso ni prepara mejoras en segundo plano, así que tampoco gasta de tu plan. En 17 días no llegó a ofrecer ninguna, porque necesitaba que el proyecto tuviera pruebas que pasaran en una copia aparte.
+- Si aplicaste una mejora de Optimiza, Opciones › «Deshacer la última mejora» sigue ahí para deshacerla. Los commits «Estado antes de optimizar» se quedan como están.
+- ClaudHome borra las copias de proyectos que dejó Optimiza, sin frenar la app mientras lo hace: recuperas ese espacio en el disco.
+- La pasada final de SuperPowers propone primero mejoras del código que se ha tocado (algo repetido, una función demasiado larga, algo lento) o una prueba que falte.
+- Por dentro, el código está más ordenado y se comprueba mejor antes de publicar, para que se cuelen menos fallos.
+
 ## 0.56.2 — 2026-12-17
 - Las cuentas de Claude añadidas vuelven a seguir tus instrucciones generales (el CLAUDE.md de tu cuenta principal y sus reglas). Desde Claude Code 2.1.347 las ignoraban sin avisar. Si una cuenta tiene sus propias instrucciones, no se tocan.
 - Más seguro: la app usa Electron 45.8.1, con los arreglos de seguridad de Chromium y Node.js de las últimas semanas.

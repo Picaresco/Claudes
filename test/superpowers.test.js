@@ -75,6 +75,7 @@ test('la respuesta lleva lo pedido y, si ha cambiado algo visual, las capturas c
   assert.match(answer.reason, /390, 1024 y 1440/);
   assert.match(answer.reason, /Pasada final/);
   assert.match(answer.reason, /hasta tres mejoras/);
+  assert.match(answer.reason, /Antes que nada, del código que has tocado .* o una prueba que falte/); // lo que hacía «Optimiza», ahora aquí
 
   sp.turnStarted('t1', 'Suma bien');
   sp.toolUsed('t1', 'Edit', 'calc.py');

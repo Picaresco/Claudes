@@ -9,7 +9,7 @@
 // Lo que se envía a la interfaz desde los procesos de terminal (ptys.js). Si el proceso de Claude de
 // una pestaña termina sin avisar de que paraba, el panel «Actividad» deja de decir que está trabajando,
 // el tiempo de su punto del plan deja de correr (si el turno seguía abierto, quedó a medias), ya no
-// trabaja (para «Optimiza»), no tiene una orden en marcha y no hay que guardar la foto de su carpeta.
+// trabaja (no se crea un git local ni se deshace una mejora con Claude trabajando), no tiene una orden en marcha y no hay que guardar la foto de su carpeta.
 // parts() → { narrator, planTracker, autoBackground, shellChanges } · turnsOpen: pestañas con un turno abierto.
 /**
  * @param {object} o

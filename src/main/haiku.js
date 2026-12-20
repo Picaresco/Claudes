@@ -1,8 +1,8 @@
 // Preguntas rápidas a Haiku a través de Claude Code (`claude -p --model haiku`), con el plan
 // del usuario: sin herramientas, sin servidores MCP, sin su configuración (ni sus hooks) y sin
 // guardar la sesión, en una carpeta vacía. Solo lee lo que se le da por la entrada estándar y
-// contesta. Lo usan la segunda mirada de «Optimiza» (optimize-check.js) y el panel «Actividad»
-// (narrator.js).
+// contesta. Lo usan, entre otros, el panel «Actividad» (narrator.js), las ideas (ideas.js) y las
+// fichas del contexto (context-cards.js).
 const fs = require('fs');
 const { spawn } = require('child_process');
 

@@ -1,5 +1,5 @@
 // Canales de los paneles: «Actividad» y el plan de cada pestaña, la tarjeta del proyecto, los modelos,
-// los límites del plan, la CPU y la memoria, «Optimiza» y el mapa «Workflow». Los registra ipc.js.
+// los límites del plan, la CPU y la memoria, deshacer una mejora de «Optimiza» y el mapa «Workflow». Los registra ipc.js.
 // @ts-check
 const { repoUrl } = require('./project-card');
 const { revealTarget, isFolder } = require('./open-file');
@@ -15,12 +15,12 @@ const { revealTarget, isFolder } = require('./open-file');
  * @property {Pick<ReturnType<typeof import('./models').createModels>, 'snapshot' | 'seen'> | null} models
  * @property {Pick<InstanceType<typeof import('./limits').Limits>, 'snapshot'> | null} limits
  * @property {Pick<InstanceType<typeof import('./system-usage').SystemUsage>, 'snapshot'> | null} systemUsage
- * @property {Pick<ReturnType<typeof import('./optimize-hint').createOptimizeHints>, 'hint' | 'consent' | 'setAllowed' | 'applyReady' | 'discard' | 'undoLast' | 'stop'>} optimizeHints
+ * @property {Pick<ReturnType<typeof import('./optimize-undo').createUndo>, 'hint' | 'undoLast'>} optimizeUndo
  * @property {Pick<ReturnType<typeof import('./workflow').createWorkflow>, 'open' | 'close' | 'redo'>} workflow
  */
 
 /** @param {PanelsDeps} deps */
-function registerPanelsIpc({ electron: { ipcMain, shell }, store, tabs, narrator, planTracker, models, limits, systemUsage, optimizeHints, workflow }) {
+function registerPanelsIpc({ electron: { ipcMain, shell }, store, tabs, narrator, planTracker, models, limits, systemUsage, optimizeUndo, workflow }) {
   const folderOf = (tabId) => (tabs.get(tabId) || {}).folder || null;
 
   // Panel «Actividad»: activada o no (rueda de opciones: si no, Haiku no cuenta nada), la
@@ -64,18 +64,10 @@ function registerPanelsIpc({ electron: { ipcMain, shell }, store, tabs, narrator
   // CPU y memoria del equipo en los últimos 2 minutos.
   ipcMain.handle('system:get', () => (systemUsage ? systemUsage.snapshot() : null));
 
-  // «Optimiza» con mejora comprobada (optimize-hint.js): el estado de la pestaña, la respuesta al
-  // permiso, el interruptor de la rueda, aplicar o descartar la mejora lista y parar la preparación.
-  const CONSENT = new Set(['si', 'guardar', 'ahora-no', 'nunca']);
-  ipcMain.handle('optimize:hint', (_e, tabId) => optimizeHints.hint(String(tabId)));
-  // Con «guardar», lo que decía la tarjeta que vio el usuario: solo se hace si sigue siendo así.
-  const card = (x) => (x && typeof x === 'object' ? { kind: String(x.kind), branch: x.branch == null ? null : String(x.branch), files: Number(x.files) || 0, first: Boolean(x.first) } : null);
-  ipcMain.handle('optimize:consent', (_e, tabId, answer, expected) => (CONSENT.has(answer) ? optimizeHints.consent(String(tabId), answer, card(expected)) : optimizeHints.hint(String(tabId))));
-  ipcMain.handle('optimize:allow', (_e, tabId, on) => optimizeHints.setAllowed(String(tabId), Boolean(on)));
-  ipcMain.handle('optimize:apply', (_e, tabId, expected) => optimizeHints.applyReady(String(tabId), typeof expected === 'string' ? expected : null));
-  ipcMain.handle('optimize:discard', (_e, tabId) => optimizeHints.discard(String(tabId)));
-  ipcMain.handle('optimize:undo', (_e, tabId) => optimizeHints.undoLast(String(tabId)));
-  ipcMain.handle('optimize:stop', (_e, tabId) => optimizeHints.stop(String(tabId)));
+  // «Deshacer la última mejora» de «Optimiza» (optimize-undo.js): si el proyecto de la pestaña tiene
+  // una aplicada y deshacerla.
+  ipcMain.handle('optimize:hint', (_e, tabId) => optimizeUndo.hint(String(tabId)));
+  ipcMain.handle('optimize:undo', (_e, tabId) => optimizeUndo.undoLast(String(tabId)));
 
   // Botón «Workflow» (workflow.js): el mapa del proyecto de la pestaña, aparte de su sesión.
   ipcMain.handle('workflow:open', (_e, tabId) => workflow.open(folderOf(String(tabId)), String(tabId)));

@@ -37,4 +37,16 @@ function removeTree(dir) {
   }
 }
 
-module.exports = { removeTree, disk };
+// Lo mismo sin parar el proceso: para borrar mucho (las copias viejas de «Optimiza», con su
+// node_modules) mientras la app atiende a la ventana y a Claude.
+async function removeTreeAsync(dir) {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  } catch (err) {
+    if (err.code !== 'EPERM' && err.code !== 'EACCES') throw err;
+    writable(dir);
+    await fs.promises.rm(dir, { recursive: true, force: true });
+  }
+}
+
+module.exports = { removeTree, removeTreeAsync, disk };

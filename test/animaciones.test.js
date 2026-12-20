@@ -117,7 +117,7 @@ test('la lista coincide con la hoja de estilos: las que pueden estar horas a la 
   }
   const slow = [...infinite].filter(isSlow).sort();
   // Las que pueden estar horas a la vista, todas a saltos.
-  for (const name of ['spin', 'dot-attn', 'sp-zap', 'sp-spin', 'sp-ember-glow', 'sp-rise', 'bg-orbit', 'bg-col-a', 'bg-col-b', 'bg-beat', 'cx-beat', 'cx-glow', 'act-pulse', 'plan-spin', 'opt-spin']) {
+  for (const name of ['spin', 'dot-attn', 'sp-zap', 'sp-spin', 'sp-ember-glow', 'sp-rise', 'bg-orbit', 'bg-col-a', 'bg-col-b', 'bg-beat', 'cx-beat', 'cx-glow', 'act-pulse', 'plan-spin']) {
     assert.ok(slow.includes(name), `${name} tendría que ir a saltos y estar en styles.css como continua`);
     assert.match(css, new RegExp(`@keyframes ${name}\\b`), `falta @keyframes ${name}`);
   }

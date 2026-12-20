@@ -88,14 +88,9 @@ contextBridge.exposeInMainWorld('api', {
   // Codex: detección de la suscripción e interruptor de «imágenes con Codex».
   codexStatus: (refresh) => ipcRenderer.invoke('codex:status', Boolean(refresh)),
   codexSetEnabled: (on) => ipcRenderer.invoke('codex:setEnabled', Boolean(on)),
-  // «Optimiza» con mejora comprobada (src/main/optimize-hint.js).
+  // «Deshacer la última mejora» de «Optimiza» (src/main/optimize-undo.js).
   optimizeHint: (tabId) => ipcRenderer.invoke('optimize:hint', String(tabId)),
-  optimizeConsent: (tabId, answer, expected = null) => ipcRenderer.invoke('optimize:consent', String(tabId), String(answer), expected && typeof expected === 'object' ? { kind: String(expected.kind), branch: expected.branch == null ? null : String(expected.branch), files: Number(expected.files) || 0, first: Boolean(expected.first) } : null),
-  optimizeAllow: (tabId, on) => ipcRenderer.invoke('optimize:allow', String(tabId), Boolean(on)),
-  optimizeApply: (tabId, expected) => ipcRenderer.invoke('optimize:apply', String(tabId), String(expected || '')),
-  optimizeDiscard: (tabId) => ipcRenderer.invoke('optimize:discard', String(tabId)),
   optimizeUndo: (tabId) => ipcRenderer.invoke('optimize:undo', String(tabId)),
-  optimizeStop: (tabId) => ipcRenderer.invoke('optimize:stop', String(tabId)),
   // Cuentas de Claude (src/main/profiles.js).
   profilesList: () => ipcRenderer.invoke('profiles:list'),
   profilesUse: (id) => ipcRenderer.invoke('profiles:use', String(id)),
@@ -109,7 +104,7 @@ contextBridge.exposeInMainWorld('api', {
   profilesInUse: (id) => ipcRenderer.invoke('profiles:inUse', String(id)),
   onProfilesUpdate: on('profiles:update'),
   onInstructionsChanged: on('instructions:changed'),
-  onOptimizeHint: on('optimize:hint'), // (tabId, { ready, offer, preparing, ask, allowed, snoozed, undo, first, error })
+  onOptimizeHint: on('optimize:hint'), // (tabId, { undo }): la mejora de «Optimiza» que se puede deshacer
   // SuperPowers: ideas para el proyecto (src/main/ideas.js).
   ideasGet: (tabId) => ipcRenderer.invoke('ideas:get', String(tabId)),
   ideasAct: (tabId, id, action) => ipcRenderer.invoke('ideas:act', String(tabId), String(id), String(action)),

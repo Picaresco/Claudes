@@ -28,21 +28,15 @@ const { Growth, norm: normPath } = require('./growth');
 const { createReview, isGitRepo } = require('./review');
 const { createReviewGit } = require('./review-git');
 const { Secrets } = require('./secrets');
-const { createTestReminder, detectTests } = require('./testcheck');
+const { createTestReminder } = require('./testcheck');
 const { createClaims } = require('./claims');
 const { createLoops } = require('./loops');
 const { createCodexState } = require('./codex-state');
 const { appCodexUpdate, updateEnabled } = require('./codex-update');
 const { createCodexMedia, electronPrepare, MEDIA_TOOL } = require('./codex-media');
 const { registerIpc } = require('./ipc');
-const { projectHead, prepState, saveState, startGit, gitExe } = require('./optimize');
-const { guardedEnv, runGit } = require('./git');
-const { createPreparer } = require('./optimize-prep');
-const { createGuardServer } = require('./optimize-guard');
-const { applyOffer, undoApplied } = require('./optimize-apply');
-const { measureRepo } = require('./structure');
-const { createOptimizeHints } = require('./optimize-hint');
-const { createChecker } = require('./optimize-check');
+const { createUndo, undoApplied, gitExe, sweep: sweepWorkshops } = require('./optimize-undo');
+const { runGit } = require('./git');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
 const { createPlanTracker, planMemory } = require('./plan');
@@ -117,10 +111,7 @@ let ideas = null; // ideas para el proyecto de SuperPowers (ideas.js)
 let powerStats = null; // lo que aporta SuperPowers en cada proyecto (power-stats.js)
 let reviewGit = null; // «Codex no puede revisar aquí»: ofrecer git donde falta (review-git.js)
 const capturesDir = () => path.join(app.getPath('userData'), 'capturas');
-let optimizePrep = null; // «Optimiza»: la preparación en segundo plano (optimize-prep.js)
-let optimizeGuard = null; // y su guardia (optimize-guard.js)
-let optimizeHints = null; // «Optimiza»: cuándo, con qué permiso y qué mejora hay lista (optimize-hint.js)
-let optimizeChecker = null; // la segunda mirada de Haiku (optimize-check.js)
+let optimizeUndo = null; // «Deshacer la última mejora» de «Optimiza» (optimize-undo.js)
 let narrator = null; // panel «Actividad»: lo que hace Claude, contado por Haiku (narrator.js)
 let workflow = null; // botón «Workflow»: el mapa del proyecto (workflow.js)
 let planTracker = null; // el plan de cada pestaña, al pie del panel «Actividad» (plan.js)
@@ -138,8 +129,8 @@ function logCdn(tabId, shot) {
 }
 
 const tabLabel = (id) => tabs.label(id);
-// Pestañas con un turno de Claude en marcha (de UserPromptSubmit a Stop): «Optimiza» no aplica una
-// mejora en una carpeta donde Claude está trabajando.
+// Pestañas con un turno de Claude en marcha (de UserPromptSubmit a Stop): no se deshace una mejora de
+// «Optimiza» ni se crea un git local en una carpeta donde Claude está trabajando.
 const turnsOpen = new Set();
 
 // Avisa a la interfaz por un canal (cuando ya hay ventana).
@@ -273,7 +264,7 @@ const { createPty, startingWith } = createLauncher({
   get review() { return review; },
   get superpowers() { return superpowers; },
   get planTracker() { return planTracker; },
-  get optimizeHints() { return optimizeHints; },
+  get optimizeUndo() { return optimizeUndo; },
 });
 
 // ── Arranque ───────────────────────────────────────────────────────
@@ -281,7 +272,7 @@ const { createPty, startingWith } = createLauncher({
 // Lo que se para al cerrar o al caerse la interfaz (shutdown.js), al momento: lo que aún no se ha
 // creado llega como null.
 const shutdownParts = () => ({
-  app, ptys, profiles, codex, codexState, codexUpdate, optimizeChecker, optimizePrep, optimizeGuard, ideas,
+  app, ptys, profiles, codex, codexState, codexUpdate, ideas,
   stopCards, narrator, workflow, hookServer, limits, systemUsage, updater, store,
 });
 
@@ -432,63 +423,21 @@ if (!app.requestSingleInstanceLock()) {
         return shot.files[0] ? { file: shot.files[0], width: card.width } : null;
       },
     });
-    // «Optimiza» con mejora comprobada (optimize-hint.js): cuando las señales lo piden, Haiku lee
-    // lo que más ha cambiado y el medidor estructural y propone una mejora (optimize-check.js); con
-    // el permiso del usuario para ese proyecto, ClaudHome la prepara y la comprueba en segundo plano
-    // (optimize-prep.js), con la guardia (optimize-guard.js) como único permiso, y solo la ofrece si
-    // gana de verdad. Lo que se envía queda en el «Log».
-    optimizeChecker = createChecker({
-      findClaude: sessions.findClaude,
-      env: haikuEnv,
-      workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'),
-      log: appLog,
-    });
-    optimizeGuard = createGuardServer({ log: appLog });
-    await optimizeGuard.start();
-    optimizePrep = createPreparer({
-      findClaude: sessions.findClaude,
-      // Con la cuenta del usuario y con el git de las órdenes protegido como el de la app.
-      env: () => guardedEnv(haikuEnv()),
-      guard: optimizeGuard,
-      bash: gitBash,
-      log: appLog,
-      // Fuera de OneDrive y con una ruta corta (node_modules); en pruebas, con los datos aparte.
-      root: () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'mejoras') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-mejoras')),
-      netlog: ({ detail, dest, size = 0 }) => { if (netlog) netlog.record({ kind: 'mejora', target: detail, detail, dest, external: dest === 'OpenAI', size }); },
-      // La revisión del cambio, con Codex si está disponible (si no, Sonnet sin herramientas).
-      reviewWith: async ({ cwd, prompt, signal }) => {
-        if (!codexState.advisorUsable() || !(await codex.chatgptLogin())) return null;
-        const improveModel = review.MODEL; // el de ahora, con un esfuerzo que admita
-        const result = await codexState.during({ kind: 'advise', icon: 'opinion', what: 'revisión de una mejora', tabId: null }, () => codex.askCodex({
-          cwd, prompt, model: improveModel, effort: models.codexEffort(improveModel), signal, timeout: 12 * 60 * 1000,
-        }));
-        return result.ok ? result.text : null;
-      },
-    });
+    // «Deshacer la última mejora» de «Optimiza», que ya no prepara mejoras (optimize-undo.js): solo
+    // para quien aplicó una antes, con el git de la app y Claude parado en esa carpeta.
     const busyIn = (key) => [...tabs.map].filter(([id, tab]) => tab.folder && normPath(tab.folder) === key && turnsOpen.has(id)).map(([id]) => tabLabel(id));
-    // Todo «Optimiza» con el mismo git: el de junto a su bash o el del PATH (nunca uno del proyecto).
     const appGit = (args, options = {}) => runGit(args, { exe: gitExe(gitBash), ...options });
-    optimizeHints = createOptimizeHints({
-      store, tabs, send, log: appLog, preparer: optimizePrep,
-      project: (folder) => projectHead(folder, { gitBash }),
-      apply: (offer, key) => applyOffer({ offer, gitBash, git: appGit, busy: () => busyIn(key) }),
+    optimizeUndo = createUndo({
+      store, tabs, send, log: appLog,
       undo: (applied, key) => undoApplied({ applied, gitBash, git: appGit, busy: () => busyIn(key) }),
-      // ¿Se puede preparar? Y, con el clic del usuario, guardar el estado o activar git (optimize.js),
-      // con Claude parado en esa carpeta y en la rama que decía la tarjeta.
-      readiness: (folder) => prepState(folder, { gitBash }),
-      keep: (folder, kind, { key = null, branch = null } = {}) => {
-        const working = key ? busyIn(key) : [];
-        if (working.length) return { ok: false, reason: `Claude está trabajando en «${working[0]}»: espera a que termine` };
-        return kind === 'git' ? startGit(folder, { gitBash, log: appLog }) : saveState(folder, { gitBash, log: appLog, branch });
-      },
-      check: async ({ folder, files, signals, tabId }) => {
-        const [structure, tests] = await Promise.all([measureRepo(folder).catch(() => null), detectTests(folder).catch(() => null)]);
-        const answer = await optimizeChecker.check({ folder, files, signals, structure, tests: tests && tests.command });
-        for (const file of answer.files || []) if (netlog) netlog.record({ tabId, kind: 'archivo', target: path.join(folder, file), detail: 'Haiku: ¿qué mejora se podría preparar?', dest: 'Anthropic' });
-        return answer;
-      },
     });
-    optimizeHints.restore(); // las mejoras que quedaron listas antes de cerrar
+    // Las copias de los proyectos que dejaron sus preparaciones, en la carpeta fija de entonces. Un poco
+    // después de abrir y sin parar el proceso: con copias grandes (node_modules) borrar tarda.
+    setTimeout(() => {
+      sweepWorkshops(process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'mejoras') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-mejoras'))
+        .then((workshops) => { if (workshops) appLog(`Optimiza: borradas ${workshops} copias de proyectos que dejaron sus preparaciones`); })
+        .catch(() => { /* al próximo arranque */ });
+    }, 20 * 1000).unref();
     // Panel «Actividad»: activada en la rueda de opciones, Haiku cuenta lo que va haciendo Claude
     // (también con la columna oculta).
     narrator = createNarrator({
@@ -507,7 +456,7 @@ if (!app.requestSingleInstanceLock()) {
       logHooks: DEV && Boolean(process.env.CLAUDES_LOG_HOOKS),
       parts: () => ({
         netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts,
-        optimizeHints, narrator, planTracker, limits, growth, secrets, style, stopFlow,
+        narrator, planTracker, limits, growth, secrets, style, stopFlow,
       }),
     });
     hookServer = hooks.server;
@@ -675,7 +624,7 @@ if (!app.requestSingleInstanceLock()) {
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeHints, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
+      previewer, netlog, updater, restartToUpdate, optimizeUndo, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();
     systemUsage.start();

@@ -152,7 +152,7 @@ export function renderToolbar() {
   for (const view of views.values()) paintContextTab(view);
   const activeView = views.get(tab.id);
   $('#tb-codex').hidden = !(activeView && activeView.codex && activeView.started && codexInfo && codexInfo.active);
-  // «Optimiza»: solo aparece con una mejora ya preparada y comprobada (ui/optimize.js).
+  // «Deshacer la última mejora» de «Optimiza», en la rueda, si la hay (ui/optimize.js).
   paintOptimize(tab);
   $('#btn-swap').hidden = !S.split;
   $('#btn-split-label').textContent = S.split ? 'Cerrar división' : 'Dividir';

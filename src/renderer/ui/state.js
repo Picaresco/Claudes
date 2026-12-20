@@ -31,7 +31,7 @@ let toastTimer = null;
 export let voiceOn = false; // micrófono para dictar (botón de la barra superior)
 export const setVoiceOn = (value) => { voiceOn = value; };
 
-// «Optimiza» del proyecto de cada pestaña: id → { ready, offer, preparing, ask, allowed, snoozed }.
+// La mejora de «Optimiza» que se puede deshacer en el proyecto de cada pestaña: id → { undo }.
 export const optimizeHints = new Map();
 export const panes = {};
 export const byId = (id) => S.tabs.find((t) => t.id === id) || null;

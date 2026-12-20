@@ -19,7 +19,7 @@ const NOTICE_LIMIT = 1700;
 //   tabs, turnsOpen (las pestañas con un turno abierto), send (a la interfaz), log, isClosing(tabId),
 //   tellLeftOut(tabId, file, cwd), opinionTool (el nombre completo de la herramienta de segunda opinión),
 //   logHooks (escribir cada aviso en la consola, solo al probar) y parts() → { netlog, autoBackground,
-//   review, testcheck, superpowers, shellChanges, claims, loops, contexts, optimizeHints, narrator,
+//   review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator,
 //   planTracker, limits, growth, secrets, style, stopFlow }.
 function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, opinionTool, logHooks = false, parts }) {
   const tabLabel = (id) => tabs.label(id);
@@ -40,7 +40,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
 
   // Cada aviso, al llegar (antes de contestarlo): a quién le interesa.
   function onEvent(tabId, event) {
-    const { netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts, optimizeHints, narrator, planTracker, limits, stopFlow } = parts();
+    const { netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator, planTracker, limits, stopFlow } = parts();
     if (logHooks) console.log('[hook]', event.event, event.prompt ? `«${event.prompt}»` : '');
     log(`hook de ${tabLabel(tabId)}: ${event.event}${event.toolName ? ` ${event.toolName}` : ''}${event.notificationType ? ` ${event.notificationType}` : ''}`);
     // El «Log» escribe en disco y puede leer la carpeta del proyecto: se hace después de
@@ -80,11 +80,9 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
       // Lo que edita con su herramienta no es de ninguna orden de la terminal (shell-changes.js).
       if (EDIT_TOOLS.has(event.toolName)) shellChanges.edited(tabId, event.toolInput && event.toolInput.file, event.cwd);
     }
-    // «Optimiza»: cada cambio de código cuenta (se cuenta después de contestar).
+    // Un archivo editado en una carpeta que quedó fuera del git local: se le recuerda (git-here.js).
     if (event.event === 'PostToolUse' && EDIT_TOOLS.has(event.toolName) && event.toolInput && event.toolInput.file) {
-      const file = event.toolInput.file;
-      setImmediate(() => { optimizeHints.edited(tabId, file, event.cwd).catch(() => { /* se contará con el siguiente */ }); });
-      tellLeftOut(tabId, file, event.cwd);
+      tellLeftOut(tabId, event.toolInput.file, event.cwd);
     }
     // Pruebas antes de terminar: qué se cambia, qué pruebas se pasan y cómo acaban.
     if (event.event === 'PreToolUse') testcheck.toolStarting(tabId, event.toolName, event.toolUseId);
@@ -183,7 +181,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
       if (event.superAsk) answer = await superpowers.answer(tabId, testcheck.facts(tabId));
       else if (event.testsAsk) answer = await testcheck.answer(tabId);
       else answer = await (event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal));
-      // El turno solo acaba si no se le retiene (para «Optimiza»: no aplicar con Claude trabajando).
+      // El turno solo acaba si no se le retiene (no se deshace una mejora ni se crea un git local con Claude trabajando).
       if (!(answer && answer.decision === 'block')) turnsOpen.delete(tabId);
       return answer;
     }

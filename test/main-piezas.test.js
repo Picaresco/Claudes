@@ -189,7 +189,7 @@ test('el resultado de una revisión de Codex llega a stop-flow al momento y al p
 
 // ── El cierre (shutdown.js) ──────────────────────────────────────────
 
-const PARTS = ['app', 'ptys', 'profiles', 'codex', 'codexState', 'codexUpdate', 'optimizeChecker', 'optimizePrep', 'optimizeGuard', 'ideas',
+const PARTS = ['app', 'ptys', 'profiles', 'codex', 'codexState', 'codexUpdate', 'ideas',
   'narrator', 'workflow', 'hookServer', 'limits', 'systemUsage', 'updater', 'store'];
 
 test('al cerrar se para todo, se deja lista la versión nueva, se guarda y se sale, en ese orden', () => {
@@ -199,7 +199,7 @@ test('al cerrar se para todo, se deja lista la versión nueva, se guarda y se sa
   assert.equal(cards, 1);
   const order = f.order();
   assert.deepEqual(order.slice(0, 2), ['ptys.killAll', 'profiles.cancelAll']);
-  for (const key of ['codex.stopReviews', 'codexState.stop', 'codexUpdate.stop', 'optimizeChecker.stop', 'optimizePrep.stop', 'optimizeGuard.stop', 'ideas.stop', 'narrator.stop', 'workflow.stop', 'hookServer.stop', 'limits.stop', 'systemUsage.stop']) {
+  for (const key of ['codex.stopReviews', 'codexState.stop', 'codexUpdate.stop', 'ideas.stop', 'narrator.stop', 'workflow.stop', 'hookServer.stop', 'limits.stop', 'systemUsage.stop']) {
     assert.ok(order.includes(key), key);
   }
   assert.deepEqual(order.slice(-4), ['updater.installOnQuit', 'store.set', 'store.flush', 'app.quit']);
@@ -208,7 +208,7 @@ test('al cerrar se para todo, se deja lista la versión nueva, se guarda y se sa
 
 test('cerrar mientras la app aún arranca no falla con lo que no se ha creado', () => {
   const f = fakes(['app', 'ptys', 'codex', 'codexState']);
-  quitApp(() => ({ ...f.parts, stopCards: () => {}, profiles: null, codexUpdate: null, optimizeChecker: null, optimizePrep: null, optimizeGuard: null, ideas: null, narrator: null, workflow: null, hookServer: null, limits: null, systemUsage: null, updater: null, store: null }));
+  quitApp(() => ({ ...f.parts, stopCards: () => {}, profiles: null, codexUpdate: null, ideas: null, narrator: null, workflow: null, hookServer: null, limits: null, systemUsage: null, updater: null, store: null }));
   assert.equal(f.of('app.quit').length, 1);
 });
 

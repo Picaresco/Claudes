@@ -11,12 +11,11 @@ const { tempDir } = require('./helpers');
 const { fakes } = require('./fakes');
 
 const PARTS = ['netlog', 'autoBackground', 'review', 'testcheck', 'superpowers', 'shellChanges', 'claims', 'loops', 'contexts',
-  'optimizeHints', 'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow'];
+  'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow'];
 
 // Lo que devuelven por defecto las piezas que la app usa como valor.
 const DEFAULTS = {
   'testcheck.toolUsed': () => [],
-  'optimizeHints.edited': () => Promise.resolve(),
   'growth.edited': () => Promise.resolve(null),
   'secrets.edited': () => Promise.resolve(null),
 };
@@ -50,7 +49,7 @@ async function setup(t, { answers = {}, tab = {}, missing = [] } = {}) {
   const send = async (url, body) => {
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const text = await res.text();
-    await tick(); // lo que se hace después de contestar (Actividad, «Log», «Optimiza»)
+    await tick(); // lo que se hace después de contestar (Actividad, «Log»)
     return text ? JSON.parse(text) : null;
   };
   const post = (event, body = {}) => send(settings.hooks[event][0].hooks[0].url, { session_id: 's1', cwd: dir, ...body });
@@ -179,14 +178,13 @@ test('con cada mensaje se le dice a Claude lo que tenga que saber, menos en el i
 
 // ── Herramientas ─────────────────────────────────────────────────────
 
-test('una edición de Claude llega a la revisión, a SuperPowers, a su foto, a «Optimiza» y al aviso de carpeta fuera', async (t) => {
+test('una edición de Claude llega a la revisión, a SuperPowers, a su foto y al aviso de carpeta fuera', async (t) => {
   const s = await setup(t);
   const cwd = path.join(s.dir, 'sub');
   await s.post('PostToolUse', { tool_name: 'Edit', tool_input: { file_path: 'a.js', old_string: 'x', new_string: 'y' }, cwd });
   assert.deepEqual(s.of('review.toolUsed'), [['t1', 'Edit', 'a.js', cwd]]);
   assert.deepEqual(s.of('superpowers.toolUsed').map((a) => a.slice(0, 4)), [['t1', 'Edit', 'a.js', cwd]]);
   assert.deepEqual(s.of('shellChanges.edited'), [['t1', 'a.js', cwd]]);
-  assert.deepEqual(s.of('optimizeHints.edited'), [['t1', 'a.js', cwd]]);
   assert.deepEqual(s.left, [['t1', 'a.js', cwd]]);
   assert.deepEqual(s.of('loops.edited'), [['t1']]); // un cambio de código vuelve a contar
   assert.deepEqual(s.of('shellChanges.toolDone'), [['t1', 'Edit', { tests: false }]]);

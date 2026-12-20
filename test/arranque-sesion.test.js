@@ -54,7 +54,7 @@ function setup(t, { answers = {}, props = {}, env = {} } = {}) {
     checkClaudeVersion: async () => {}, sessionSettings: () => ({}), powerGit: async () => null, CODEX_SERVER: 'srv',
     ptys: p.ptys, style: p.style, codexState: p.codexState, logger: p.logger, autoBackground: p.autoBackground,
     profiles: p.profiles, contexts: p.contexts, hookServer: p.hookServer,
-    models: null, review: null, superpowers: null, planTracker: null, optimizeHints: null, handoff: null,
+    models: null, review: null, superpowers: null, planTracker: null, optimizeUndo: null, handoff: null,
   });
   const open = (o = {}) => launcher.createPty({ id: 't1', cwd: dir, cols: 80, rows: 24, ...o });
   const spawned = () => f.of('ptys.spawn');

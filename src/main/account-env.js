@@ -7,7 +7,7 @@ const { childEnv: baseEnv } = require('./shells');
 // Bedrock, Vertex o Foundry, que se cobran aparte.
 const PAID = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
 
-// Las preguntas a Haiku («Optimiza», «Actividad», «Ideas», las fichas…) van siempre con la cuenta de
+// Las preguntas a Haiku («Actividad», «Ideas», las fichas…) van siempre con la cuenta de
 // Claude del usuario, nunca con una clave de API: sin la cuenta, no se pregunta y la app sigue sin Haiku.
 // profiles(): los perfiles (se crean después; mientras, la cuenta de siempre) · childEnv: el entorno
 // base de los procesos (shells.js). → haikuEnv(profile): el entorno, o null si esa cuenta ya no está.

@@ -1,7 +1,7 @@
 // ── «Codex no puede revisar aquí» ────────────────────────────────
 // Codex solo revisa los cambios de proyectos con git. Cuando una revisión se salta por eso
 // (session-events.js, onReviewResult), en vez de un aviso de pasada sale esta tarjeta encima de la
-// terminal de la pestaña, como las de «Optimiza» y las ideas: «Crear git aquí» (un git local, sin
+// terminal de la pestaña, como las de las ideas: «Crear git aquí» (un git local, sin
 // remoto, con una foto del proyecto), «Ahora no» (una semana) y «No avisar aquí». Qué se recuerda
 // y dónde se puede crear lo decide src/main/review-git.js.
 import { api, el } from './dom.js';

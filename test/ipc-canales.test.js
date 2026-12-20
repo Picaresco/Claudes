@@ -10,7 +10,7 @@ const { fakes } = require('./fakes');
 const { tempDir } = require('./helpers');
 
 const DEPS = ['store', 'wm', 'ptys', 'pasteboard', 'hookServer', 'contexts', 'logger', 'sessions', 'codex', 'codexState',
-  'review', 'style', 'limits', 'systemUsage', 'web', 'previewer', 'netlog', 'updater', 'optimizeHints', 'narrator', 'workflow',
+  'review', 'style', 'limits', 'systemUsage', 'web', 'previewer', 'netlog', 'updater', 'optimizeUndo', 'narrator', 'workflow',
   'planTracker', 'ideas', 'powerStats', 'reviewGit', 'profiles', 'instructions', 'autoBackground', 'models', 'shellChanges',
   'guardKeys', 'app', 'dialog', 'shell', 'clipboard'];
 
@@ -31,7 +31,7 @@ function setup(t, { answers = {}, props = {}, deps = {} } = {}) {
     shellList: () => [], createPty: async (o) => ({ ok: true, made: o.id }), sessionSettings: () => ({}), restartToUpdate: () => {},
     gitHere: async () => null, maybeInterrupted: async () => {},
     ...Object.fromEntries(['store', 'wm', 'ptys', 'pasteboard', 'hookServer', 'contexts', 'logger', 'sessions', 'codex', 'codexState',
-      'review', 'style', 'limits', 'systemUsage', 'web', 'previewer', 'netlog', 'updater', 'optimizeHints', 'narrator', 'workflow',
+      'review', 'style', 'limits', 'systemUsage', 'web', 'previewer', 'netlog', 'updater', 'optimizeUndo', 'narrator', 'workflow',
       'planTracker', 'ideas', 'powerStats', 'reviewGit', 'profiles', 'instructions', 'autoBackground', 'models', 'shellChanges', 'guardKeys']
       .map((name) => [name, p[name]])),
     ...deps,

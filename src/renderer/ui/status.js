@@ -6,7 +6,6 @@ import { renderTabs, renderHeads, renderStatusbar } from './render.js';
 import { codexWait, settle } from './session-events.js';
 import { renderPowerButton } from './superpowers.js';
 import { showPendingIdea } from './ideas.js';
-import { showOptimizeCard } from './optimize.js';
 import { backgroundWrapUp } from './background.js';
 
 export function setStatus(view, status) {
@@ -21,7 +20,6 @@ export function setStatus(view, status) {
   renderStatusbar();
   renderPowerButton(); // con SuperPowers, el borde gira mientras trabaja
   showPendingIdea(view); // una idea que esperaba a que Claude terminase
-  showOptimizeCard(view); // y el permiso de «Optimiza», si hay que pedirlo
 }
 
 // Cierre ordenado: pide a Claude que deje anotado su estado (closing.js). Devuelve la promesa

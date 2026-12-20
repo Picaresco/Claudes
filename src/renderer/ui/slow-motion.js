@@ -23,7 +23,7 @@
 export const STEP_MS = 125; // 8 saltos por segundo
 export const IDLE_MS = 500; // sin ninguna a la vista, se mira de vez en cuando por si aparece
 const NAMES = new Set([
-  'spin', 'plan-spin', 'opt-spin', // ruedas de «trabajando»
+  'spin', 'plan-spin', // ruedas de «trabajando»
   'dot-attn', 'act-pulse', // puntos que laten (te necesita, ha terminado, Actividad)
   'bg-orbit', 'bg-col-a', 'bg-col-b', 'bg-beat', // chip «En segundo plano»
   'cx-beat', 'cx-glow', 'cx-left', 'cx-right', 'cx-blink', 'cx-tick', 'cx-check', 'cx-paint', 'cx-stroke', // Codex trabajando

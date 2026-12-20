@@ -14,9 +14,6 @@
  * @property {Pick<typeof import('./codex'), 'stopReviews'>} codex
  * @property {Pick<ReturnType<typeof import('./codex-state').createCodexState>, 'stop'>} codexState
  * @property {Pick<ReturnType<typeof import('./codex-update').appCodexUpdate>, 'stop'> | null} codexUpdate
- * @property {Pick<ReturnType<typeof import('./optimize-check').createChecker>, 'stop'> | null} optimizeChecker
- * @property {Pick<ReturnType<typeof import('./optimize-prep').createPreparer>, 'stop'> | null} optimizePrep
- * @property {Pick<ReturnType<typeof import('./optimize-guard').createGuardServer>, 'stop'> | null} optimizeGuard
  * @property {Pick<ReturnType<typeof import('./ideas').createIdeas>, 'stop'> | null} ideas
  * @property {() => void} stopCards
  * @property {Pick<ReturnType<typeof import('./narrator').createNarrator>, 'stop'> | null} narrator
@@ -38,10 +35,7 @@ function quitApp(parts) {
   p.codex.stopReviews(); // una revisión de Codex en marcha no sigue tras cerrar
   p.codexState.stop();
   if (p.codexUpdate) p.codexUpdate.stop();
-  if (p.optimizeChecker) p.optimizeChecker.stop(); // una pregunta a Haiku en marcha no sigue tras cerrar
-  if (p.optimizePrep) p.optimizePrep.stop(); // ni la preparación de una mejora (la oferta lista se conserva)
-  if (p.optimizeGuard) p.optimizeGuard.stop();
-  if (p.ideas) p.ideas.stop(); // ni la de las ideas
+  if (p.ideas) p.ideas.stop(); // ni la preparación de una idea
   p.stopCards(); // ni las de las fichas del contexto
   if (p.narrator) p.narrator.stop();
   if (p.workflow) p.workflow.stop(); // un mapa a medias no sigue tras cerrar

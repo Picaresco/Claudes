@@ -39,7 +39,7 @@ function createLauncher(deps) {
   async function launchPty(o) {
     // Lo de main.js. Parte se crea después de abrir la app (las cuentas, el contexto, el servidor de
     // avisos…): por eso se lee en cada arranque y no al crear esto.
-    const { DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER, profiles, contexts, hookServer, models, review, superpowers, planTracker, optimizeHints, handoff } = deps;
+    const { DEV, ptys, tabs, appLog, tabLabel, style, codexState, logger, logsDir, autoBackground, capturesDir, checkClaudeVersion, sessionSettings, powerGit, CODEX_SERVER, profiles, contexts, hookServer, models, review, superpowers, planTracker, optimizeUndo, handoff } = deps;
     if (!o || typeof o.id !== 'string' || typeof o.cwd !== 'string') return { ok: false, error: 'Petición no válida.' };
     if (!(await isFolder(o.cwd))) return { ok: false, error: `La carpeta no existe: ${o.cwd}` };
 
@@ -196,7 +196,7 @@ function createLauncher(deps) {
     tab.session = chosen.sessionId; // solo cuando de verdad arranca: si no, la pestaña contaría como suyos los tokens de una conversación que no ha abierto
     // tag: de quién es el proceso, por si no sale al cerrar su pestaña (la conversación puede cambiar con /clear).
     ptys.spawn(o.id, cmd.file, cmd.args, { ...base, env: cmd.env, tag: () => ({ session: tab.session, profile }) });
-    if (optimizeHints) optimizeHints.refresh(o.id); // si conviene optimizar este proyecto
+    if (optimizeUndo) optimizeUndo.refresh(o.id); // si su proyecto tiene una mejora de «Optimiza» que se pueda deshacer
     // compact: el autocompactar con el que arranca (null si manda la variable del usuario); repo: con
     // SuperPowers, si la carpeta tiene git (sin él, Codex no revisa); git: lo hecho al encenderlo.
     return { ok: true, sessionId: chosen.sessionId, resumed: chosen.resumed, codex: withCodex, compact: ownCompact ? null : compact, repo: powers ? isGitRepo(o.cwd) : null, git };
