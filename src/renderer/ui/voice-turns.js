@@ -296,10 +296,20 @@ function btwBox(rows, input) {
   }
   const thinking = /esc to stop/i.test(footer) || body.some((t) => /Answering(…|\.\.\.)/i.test(t));
   const dot = body.findIndex((t) => /^●\s/.test(t));
-  // Sin «●» a la vista, la respuesta ya se ha bajado: todo lo de dentro es respuesta.
-  const lines = (dot >= 0 ? body.slice(dot) : body.some((t) => /^❯\s/.test(t)) ? [] : body).map((t) => t.replace(/^●\s+/, ''));
+  // La respuesta empieza en el «●». Sin él: si se ve la pregunta («❯»), tras su primera fila en blanco (una
+  // respuesta que empiece por una lista o una tabla puede no llevarlo: en la prueba del usuario del
+  // 2026-12-20 una respuesta de 2,9 s no se vio en 60 s); si no se ve, ya se ha bajado y todo es respuesta.
+  let from = dot;
+  if (from < 0) {
+    const ask = body.findIndex((t) => /^❯\s/.test(t));
+    if (ask < 0) from = 0;
+    else { const gap = body.slice(ask).findIndex((t) => !t); from = gap < 0 ? body.length : ask + gap; }
+  }
+  const lines = body.slice(from).map((t) => t.replace(/^●\s+/, ''));
   const answer = thinking ? '' : tidy(lines);
-  return { open: true, kind: 'box', ready: Boolean(answer), answer, more, focused: !/ctrl\+x tab to type here/i.test(footer), lines, known };
+  // La forma del panel, sin su texto: para el registro si no se reconoce la respuesta.
+  const shape = `${body.length} filas, ${dot >= 0 ? 'con' : 'sin'} «●», pie «${footer.replace(/\s+/g, ' ').trim().slice(0, 80)}»`;
+  return { open: true, kind: 'box', ready: Boolean(answer), answer, more, focused: !/ctrl\+x tab to type here/i.test(footer), lines, known, shape };
 }
 export function btwPanel(lines) {
   const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));

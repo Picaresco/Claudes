@@ -365,11 +365,12 @@ export async function askAside(c, view, question) {
   const started = Date.now();
   let answer = '';
   let kind = '';
+  let shape = ''; // cómo se veía el recuadro (sin su texto), por si no se reconoce la respuesta
   while (call === c && Date.now() - started < ASIDE_MS) {
     await wait(500);
     let panel;
     try { panel = btwPanel(screenRows(view)); } catch { break; }
-    if (panel.open) kind = panel.kind;
+    if (panel.open) { kind = panel.kind; shape = panel.shape || shape; }
     // Claude pide un permiso: Claude Code esconde el recuadro y las teclas irían al permiso (prueba del
     // 2026-12-20). Se deja la pregunta con lo que ya se vea, sin pulsar nada; se mira antes que la respuesta.
     if (view.status === 'needs') { answer = panel.ready ? panel.answer : ''; api.log('voz: Claude pide algo en la pantalla; se deja la pregunta al vuelo'); break; }
@@ -378,7 +379,7 @@ export async function askAside(c, view, question) {
   // Se cierra el panel, si sigue ahí (y solo entonces: un Esc de más pararía a Claude).
   const closed = await closeBtw(view, () => call === c && viewOf(c.tabId) === view).catch(() => false);
   c.aside = false;
-  api.log(`voz: Claude contesta al vuelo en ${Math.round((Date.now() - started) / 100) / 10} s${answer ? ` (${answer.length} caracteres)` : ' (sin respuesta)'}${kind ? `, panel ${kind === 'box' ? 'en recuadro' : 'en línea'}` : ', sin ver el panel'}${closed ? '' : ', y no se ha podido cerrar'}`);
+  api.log(`voz: Claude contesta al vuelo en ${Math.round((Date.now() - started) / 100) / 10} s${answer ? ` (${answer.length} caracteres)` : ' (sin respuesta)'}${kind ? `, panel ${kind === 'box' ? 'en recuadro' : 'en línea'}` : ', sin ver el panel'}${closed ? '' : ', y no se ha podido cerrar'}${!answer && shape ? ` (se veía: ${shape})` : ''}`);
   if (call === c) api.voiceAside(c.tabId, q, answer).catch(() => {});
 }
 function sendWithShots(c, text, files) {

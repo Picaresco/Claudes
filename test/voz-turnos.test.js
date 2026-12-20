@@ -604,6 +604,26 @@ test('el recuadro de /btw: pensando, con la respuesta, bajado y con el cursor fu
   assert.equal(btwPanel(['  │ ❯ Ask a side question', '  │   (ejemplo copiado en un mensaje)', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // sin pie del panel
   assert.equal(btwPanel(['  Así se ve: ❯ Ask a side question', '    esc to go back · ctrl+x c/f/s to copy/fork/send', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // sin el borde
   assert.equal(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '  c to copy · f to fork · esc to close', '❯ ', '  ⏸ manual mode on · esc to interrupt']).open, false); // el pie, pero no al final
+  // Una respuesta que empieza por una lista, sin «●»: lo que va tras la pregunta (prueba del usuario).
+  const sinPunto = [
+    ' ╭──────────────────────────────────────────── ✕ ╮',
+    ' │ ❯ ¿De verdad te llega todo lo que te digo?     │',
+    ' │                                                │',
+    ' │   - Sí: lo que dices va a la conversación.     │',
+    ' │   - Lo verá al terminar lo que está haciendo.  │',
+    ' │ ────────────────────────────────────────────── │',
+    ' │ ❯ Ask a side question ⏎                        │',
+    ' │   esc to go back · ctrl+x c/f/s to copy/fork/send │',
+    ' ╰────────────────────────────────────────────────╯',
+  ];
+  const sp = btwPanel(sinPunto);
+  assert.deepEqual([sp.open, sp.ready], [true, true]);
+  assert.equal(sp.answer, '- Sí: lo que dices va a la conversación. - Lo verá al terminar lo que está haciendo.');
+  assert.match(sp.shape, /sin «●», pie «esc to go back/);
+  // Con la pregunta a la vista y nada tras ella, todavía no hay respuesta.
+  assert.equal(btwPanel([...sinPunto.slice(0, 2), ...sinPunto.slice(5)]).ready, false);
+  // Ni con la pregunta en dos filas: su segunda fila no es la respuesta.
+  assert.equal(btwPanel([...sinPunto.slice(0, 2), ' │   y otra cosa más que pregunto              │', ...sinPunto.slice(5)]).ready, false);
   // El de la prueba del usuario, debajo y con borde a los dos lados: antes no se reconocía.
   const narrow = btwPanel(BOX_ESTRECHO);
   assert.deepEqual([narrow.open, narrow.kind, narrow.ready, narrow.more, narrow.focused], [true, 'box', true, true, true]);
