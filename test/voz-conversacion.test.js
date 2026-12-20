@@ -291,6 +291,9 @@ test('la decisión se entiende aunque venga con texto alrededor, y si no tiene s
   // En la prueba del usuario del 2026-12-20 dijo «no puedo ver la pantalla… tendrás que mirarlo tú».
   assert.match(COMPANION('Web'), /nunca digas que no puedes verla ni que la mire él/);
   assert.doesNotMatch(COMPANION('Web'), /le paso tu pantalla/); // no sabe si la foto saldrá (lo vio Codex)
+  // Prueba del usuario del 2026-12-20: prometió volver a preguntar y mandó a contar un fallo de la app a otro.
+  assert.match(COMPANION('Web'), /No ofrezcas ni prometas hacer nada más tarde por tu cuenta/);
+  assert.match(COMPANION('Web'), /nunca le mandes a contárselo a otra persona/);
 });
 
 // Un Claude Code de mentira que contesta en stream-json.
