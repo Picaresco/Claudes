@@ -163,14 +163,19 @@ contextBridge.exposeInMainWorld('api', {
   // Micrófono para dictar con la barra espaciadora mantenida.
   voiceGet: () => ipcRenderer.invoke('voice:get'),
   voiceSet: (on) => ipcRenderer.invoke('voice:set', Boolean(on)),
-  // Conversación por voz (src/main/voice-call.js): la clave de OpenAI va una vez y no vuelve; la
-  // conexión de audio la abre la ventana, con la respuesta de OpenAI que pide aquí (SDP).
+  // Conversación por voz (src/main/voice-call.js): Whisper en el equipo, el compañero y su decisión.
   voiceCallStatus: () => ipcRenderer.invoke('voice:callStatus'),
-  voiceSetKey: (token) => ipcRenderer.invoke('voice:setKey', String(token || '')),
-  voiceClearKey: () => ipcRenderer.invoke('voice:clearKey'),
-  voiceStart: (tabId, offer) => ipcRenderer.invoke('voice:start', String(tabId), String(offer || '')),
-  voiceEnd: (tabId) => ipcRenderer.invoke('voice:end', String(tabId)),
-  onVoiceNote: on('voice:note'), // (tabId, { kind: 'done' | 'permiso', text }): lo que el compañero tiene que contar
+  voiceInstall: () => ipcRenderer.invoke('voice:install'),
+  voiceStart: (tabId, token) => ipcRenderer.invoke('voice:start', String(tabId), String(token || '')),
+  voiceEnd: (tabId, token) => ipcRenderer.invoke('voice:end', String(tabId), String(token || '')),
+  voiceHeard: (tabId, wav) => ipcRenderer.invoke('voice:heard', String(tabId), wav instanceof Uint8Array ? wav : new Uint8Array(0)),
+  voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
+  voiceTalk: (tabId, id, text) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || '')),
+  voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
+  voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
+  onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero
+  onVoiceSubmitted: on('voice:submitted'), // (tabId): a Claude le ha llegado un mensaje de esa pestaña
+  onVoiceProgress: on('voice:progress'), // ({ part, got, total }): la descarga de Whisper
 
   // Registro de depuración: interruptor y anotaciones de la interfaz.
   debugGet: () => ipcRenderer.invoke('debug:get'),

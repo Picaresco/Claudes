@@ -57,7 +57,9 @@ const { Tabs } = require('./tabs');
 const { createStopFlow } = require('./stop-flow');
 const { createGuard } = require('./guard');
 const { createGuardKey, validKey } = require('./guard-key');
-const { createVoiceCall, validOpenAIKey, WRONG_KEY } = require('./voice-call');
+const { createVoiceCall } = require('./voice-call');
+const { createWhisper } = require('./whisper-local');
+const { createCompanion, openRouterDecider } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
@@ -99,8 +101,7 @@ let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (s
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
 let guardKeys = null; // el token de OpenRouter de los «Agentes de seguridad», cifrado (guard-key.js)
-let voiceKeys = null; // la clave de OpenAI de la conversación por voz, cifrada igual (guard-key.js)
-let voiceCall = null; // la conversación por voz con un compañero de OpenAI (voice-call.js)
+let voiceCall = null; // la conversación por voz: Whisper local y el compañero Haiku (voice-call.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
@@ -347,12 +348,18 @@ if (!app.requestSingleInstanceLock()) {
     // El token de OpenRouter de los «Agentes de seguridad», cifrado en la carpeta de datos (guard-key.js).
     guardKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openrouter.key') });
     guardKeys.ready(); // se descifra ya, una vez: hasta entonces el escudo solo tiene la variable de entorno
-    // La conversación por voz (voice-call.js): su clave de OpenAI, cifrada como la de arriba y sin archivo de antes.
-    voiceKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openai.key'), legacyFile: null, validate: validOpenAIKey, wrong: WRONG_KEY });
-    voiceKeys.ready();
+    // La conversación por voz (voice-call.js): Whisper en el equipo, fuera de OneDrive (en pruebas, con
+    // los datos aparte), y el compañero con Haiku y la cuenta del usuario, como los demás ayudantes.
+    const voiceRecord = (entry) => { if (netlog) netlog.record(entry); };
     voiceCall = createVoiceCall({
-      keys: voiceKeys, send, log: appLog,
-      netlog: (entry) => { if (netlog) netlog.record(entry); },
+      whisper: createWhisper({
+        root: () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz')),
+        log: appLog, netlog: voiceRecord,
+      }),
+      // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
+      companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, quick: openRouterDecider({ key: () => (guardKeys ? guardKeys.get() : null) }) }),
+      send, log: appLog,
+      netlog: voiceRecord,
       projectOf: (tabId) => { const tab = tabs.get(tabId) || {}; return tab.name || (tab.folder ? path.basename(tab.folder) : ''); },
     });
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
@@ -634,7 +641,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-      sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, voiceCall, voiceKeys, style, limits, systemUsage, web,
+      sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, voiceCall, style, limits, systemUsage, web,
       previewer, netlog, updater, restartToUpdate, optimizeUndo, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();

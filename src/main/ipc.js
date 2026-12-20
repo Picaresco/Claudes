@@ -39,7 +39,6 @@ const { registerVoiceIpc } = require('./voice-ipc');
  * @property {Pick<InstanceType<typeof import('./netlog').NetLog>, 'entries' | 'todayFile'> | null} netlog
  * @property {Parameters<typeof createGuardIpc>[0]['keys']} guardKeys el token de OpenRouter (guard-key.js)
  * @property {Parameters<typeof registerVoiceIpc>[0]['voice']} voiceCall la conversación por voz (voice-call.js)
- * @property {Parameters<typeof registerVoiceIpc>[0]['keys']} voiceKeys la clave de OpenAI (guard-key.js)
  */
 /**
  * Todo lo que main.js le pasa a registerIpc: lo común y lo de cada área.
@@ -53,7 +52,7 @@ const { registerVoiceIpc } = require('./voice-ipc');
 function registerIpc(deps) {
   const {
     electron: { app, ipcMain, dialog, Notification, clipboard, shell },
-    DEV, store, wm, pasteboard, logsDir, appLog, send, sessions, shellList, review, netlog, guardKeys, voiceCall, voiceKeys,
+    DEV, store, wm, pasteboard, logsDir, appLog, send, sessions, shellList, review, netlog, guardKeys, voiceCall,
   } = deps;
   // Los diálogos van sobre la ventana: ya existe, porque es ella quien los pide.
   const win = () => /** @type {import('electron').BrowserWindow} */ (wm.win);
@@ -103,8 +102,8 @@ function registerIpc(deps) {
     && e.senderFrame && e.senderFrame === e.sender.mainFrame && /^file:/i.test(e.senderFrame.url));
   const envKey = () => { const key = process.env.OPENROUTER_API_KEY; return key && validKey(key) ? key.trim() : null; };
   createGuardIpc({ ipcMain, keys: guardKeys, store, isTrusted: fromApp, envKey, onOff: () => review.stopGuard(), log: appLog });
-  // La conversación por voz: la clave de OpenAI, igual, solo de la ventana de ClaudHome (voice-ipc.js).
-  registerVoiceIpc({ ipcMain, voice: voiceCall, keys: voiceKeys, isTrusted: fromApp, log: appLog });
+  // La conversación por voz, también solo de la ventana de ClaudHome (voice-ipc.js).
+  registerVoiceIpc({ ipcMain, voice: voiceCall, isTrusted: fromApp, shell });
 
   ipcMain.on('status:summary', (_e, value) => {
     wm.setBusy(value && value.working);

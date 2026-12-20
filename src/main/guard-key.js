@@ -1,5 +1,4 @@
-// El token de OpenRouter de los «Agentes de seguridad» (el escudo, guard.js), y la clave de OpenAI de
-// la conversación por voz (voice-call.js, con validate y sin legacyFile), guardados cifrados con
+// El token de OpenRouter de los «Agentes de seguridad» (el escudo, guard.js), guardado cifrado con
 // safeStorage de Electron (DPAPI en Windows) en la carpeta de datos de la app: nunca en state.json ni en
 // claro, y nunca vuelve a la interfaz. Lo aconsejaron Codex, DeepSeek y GLM (2026-12-16): un
 // .openrouter\clave.env en claro lo lee cualquiera con un «type», también Codex en solo lectura.
@@ -16,8 +15,7 @@ const { readKey, KEY_FILE } = require('./guard');
 const KEY_FORMAT = /^sk-or-[A-Za-z0-9_-]{10,200}$/;
 const validKey = (token) => typeof token === 'string' && KEY_FORMAT.test(token.trim());
 
-// safeStorage: el de Electron · file: dónde va cifrado · legacyFile: el .env en claro de antes (null:
-// no hay) · validate y wrong: la forma del token y lo que se dice si no la tiene (de serie, OpenRouter).
+// safeStorage: el de Electron · file: dónde va cifrado · legacyFile: el .env en claro de antes.
 // Con la forma asíncrona de safeStorage (la de antes está obsoleta desde Electron 45; lo cifrado con
 // ella se descifra igual). El token se descifra una vez, al arrancar (ready): get() y has() contestan
 // al momento con lo leído, y hasta entonces dicen que no hay (el escudo usa entonces la variable de
@@ -26,11 +24,9 @@ const validKey = (token) => typeof token === 'string' && KEY_FORMAT.test(token.t
  * @param {object} o
  * @param {Pick<import('electron').SafeStorage, 'isAsyncEncryptionAvailable' | 'encryptStringAsync' | 'decryptStringAsync'>} o.safeStorage
  * @param {string} o.file
- * @param {string | null} [o.legacyFile]
- * @param {(token: string) => boolean} [o.validate]
- * @param {string} [o.wrong]
+ * @param {string} [o.legacyFile]
  */
-function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE, validate = validKey, wrong = 'El token no tiene la forma de los de OpenRouter (empieza por sk-or-).' }) {
+function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE }) {
   /** @type {string | null} */
   let cached = null; // el token, o null si no hay
   let available = false; // si este equipo puede cifrar (sabido en ready)
@@ -61,7 +57,7 @@ function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE, validate = v
     try { if (!fs.lstatSync(file).isFile()) return cached; data = fs.readFileSync(file); } catch { return cached; }
     try {
       const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(data);
-      if (mine !== changes || !validate(result)) return cached;
+      if (mine !== changes || !validKey(result)) return cached;
       cached = result.trim();
       // Windows ha cambiado la clave con la que cifra: se guarda otra vez con la nueva.
       if (shouldReEncrypt) {
@@ -80,7 +76,7 @@ function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE, validate = v
   // → true si ha quedado guardado; false si, mientras tanto, se ha guardado otro o se ha quitado (manda
   // lo último). El turno se coge al pedirlo, antes de esperar a nada.
   async function set(token) {
-    if (!validate(token)) throw new Error(wrong);
+    if (!validKey(token)) throw new Error('El token no tiene la forma de los de OpenRouter (empieza por sk-or-).');
     changes += 1;
     const mine = changes;
     await ready();
@@ -105,11 +101,10 @@ function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE, validate = v
 
   // La clave de antes, en claro en .openrouter\clave.env (solo el archivo, no la variable de entorno).
   // Solo un archivo de verdad: un enlace no se lee (se podría borrar el enlace y quedar el original).
-  const regular = () => { if (!legacyFile) return false; try { return fs.lstatSync(legacyFile).isFile(); } catch { return false; } };
-  const legacy = () => { if (!legacyFile || !regular()) return null; const k = readKey({ env: {}, file: legacyFile }); return k && validKey(k) ? k.trim() : null; };
+  const regular = () => { try { return fs.lstatSync(legacyFile).isFile(); } catch { return false; } };
+  const legacy = () => { if (!regular()) return null; const k = readKey({ env: {}, file: legacyFile }); return k && validKey(k) ? k.trim() : null; };
   // Lo que ya no está no es un error; un enlace u otra cosa, o un permiso denegado, sí: no se da por borrado.
   function removeLegacy() {
-    if (!legacyFile) return;
     let st;
     try { st = fs.lstatSync(legacyFile); } catch (err) { if (err && err.code === 'ENOENT') return; throw err; }
     if (!st.isFile()) throw new Error('.openrouter\\clave.env no es un archivo normal (quizá un enlace): bórralo tú');

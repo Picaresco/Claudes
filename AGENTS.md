@@ -73,7 +73,7 @@ npm start                         # la app desde el código
 | Cómo arranca una sesión (argumentos, `--settings`, variables) | `launch.js`, `ptys.js`, `sessions.js` |
 | Codex (segunda opinión, revisión, planes) | `review.js`, `codex.js`, `mcp.js`, `codex-refusal.js` (cuándo se ha negado) |
 | El escudo (seguridad por OpenRouter) | `guard.js`, `guard-key.js` (token cifrado), `guard-ipc.js`, `ui/guard.js` |
-| La conversación por voz («Hablar», OpenAI Realtime) | `voice-call.js` (la sesión y lo que sabe de Claude), `voice-ipc.js`, `media-permission.js` (micrófono), `ui/voice-call.js` (WebRTC y botón), `ui/voice-turns.js` (cuándo le llega a Claude lo dicho) |
+| La conversación por voz (los cascos de arriba) | `voice-call.js` (une las piezas y lo que sabe de Claude), `whisper-local.js` (Whisper en el equipo), `voice-companion.js` (el compañero y el modelo de decisión), `voice-ipc.js`, `media-permission.js` (micrófono), `ui/voice-call.js` (micrófono, voz y tarjetas), `ui/voice-vad.js` (cortar las frases), `ui/voice-turns.js` (cuándo le llega a Claude lo dicho). Lo que se mide del modelo de decisión, en su comentario |
 | Claves en lo que escribe Claude o en lo que sale del equipo | `secrets.js`, `redact.js` |
 | SuperPowers | `superpowers.js`, `shell-changes.js`, `src/plugins/superpowers/` |
 | Una parte de la ventana | `src/renderer/ui/<parte>.js`, `index.html`, `styles.css` (modo día y noche) |

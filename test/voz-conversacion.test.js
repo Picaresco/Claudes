@@ -1,134 +1,258 @@
-// La conversación por voz, en el proceso principal (src/main/voice-call.js y voice-ipc.js): la forma de la
-// clave, la sesión que se pide a OpenAI, abrir y colgar la llamada (con un OpenAI de mentira, sin red) y
-// lo que se le cuenta al compañero de voz.
+// La conversación por voz, en el proceso principal: la llamada (src/main/voice-call.js), sus canales
+// (voice-ipc.js) y el compañero con su modelo de decisión (voice-companion.js), con piezas de mentira.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createVoiceCall, sessionConfig, validOpenAIKey, PROMPT_NOTE, CALLS_URL } = require('../src/main/voice-call');
+const { EventEmitter } = require('events');
+const { PassThrough } = require('stream');
+const { createVoiceCall, PROMPT_NOTE } = require('../src/main/voice-call');
 const { registerVoiceIpc } = require('../src/main/voice-ipc');
+const { openHaiku, openRouterDecider, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, QUICK_MODEL } = require('../src/main/voice-companion');
 
 const KEY = `sk-proj-${'a1B2'.repeat(12)}`;
-const OFFER = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n';
-const ANSWER = 'v=0\r\no=- 9 9 IN IP4 0.0.0.0\r\n';
 
-function setup({ key = KEY, reply = { status: 200, body: ANSWER }, throws = null } = {}) {
-  let stored = key;
-  const keys = { ready: async () => {}, get: () => stored, has: () => Boolean(stored), set: async (t) => { stored = t; return true; }, clear: () => { stored = null; }, canStore: () => true };
-  const s = { sent: [], logs: [], net: [], asked: [] };
-  const fakeFetch = async (url, init) => {
-    s.asked.push({ url, init });
-    if (throws) throw new Error(throws);
-    return { ok: reply.status < 400, status: reply.status, text: async () => reply.body };
+function setup({ whisperOk = true, companionOk = true } = {}) {
+  const s = { sent: [], logs: [], net: [], replies: [], unsaid: 0, closed: 0, stopped: 0 };
+  const whisper = {
+    status: async () => ({ installed: true, installing: false, running: false }),
+    install: async (progress) => { progress({ part: 'modelo', got: 1, total: 2 }); return { ok: true }; },
+    start: async () => (whisperOk ? { ok: true } : { ok: false, error: 'no arranca' }),
+    stop: () => { s.stopped += 1; },
+    transcribe: async (wav) => ({ ok: true, text: `oído ${wav.length}`, ms: 5 }),
   };
-  s.voice = createVoiceCall({
-    keys, send: (...a) => s.sent.push(a), log: (l) => s.logs.push(l), netlog: (e) => s.net.push(e),
-    projectOf: () => 'Web', fetch: fakeFetch, now: () => 1000,
-  });
-  s.keys = keys;
+  const companion = {
+    open: () => companionOk,
+    close: () => { s.closed += 1; },
+    reply: async (text, onDelta) => { s.replies.push(text); onDelta('Vale. '); onDelta('Hecho.'); return 'Vale. Hecho.'; },
+    unsaid: () => { s.unsaid += 1; },
+    decide: async (text) => ({ done: !/que$/.test(text), forClaude: true, by: 'haiku' }),
+  };
+  s.voice = createVoiceCall({ whisper, companion, send: (...a) => s.sent.push(a), log: (l) => s.logs.push(l), netlog: (e) => s.net.push(e), projectOf: () => 'Web', now: () => 1000 });
   return s;
 }
+const tick = () => new Promise((r) => setImmediate(r));
 
-test('la clave tiene la forma de las de OpenAI, y una de OpenRouter no vale', () => {
-  for (const good of [KEY, `sk-${'x'.repeat(40)}`, `  ${KEY}  `]) assert.equal(validOpenAIKey(good), true, good);
-  for (const bad of ['', 'sk-corta', `sk-or-v1-${'a'.repeat(40)}`, `${KEY} otra`, `${KEY}\n#`, null, 7]) assert.equal(validOpenAIKey(bad), false, String(bad));
-});
-
-test('la sesión: el compañero en español, voz natural, escucha que no corta y transcripción en español', () => {
-  const s = sessionConfig({ project: 'Web' });
-  assert.equal(s.type, 'realtime');
-  assert.deepEqual(s.output_modalities, ['audio']);
-  assert.match(s.instructions, /compañero de voz/);
-  assert.match(s.instructions, /«Web»/);
-  assert.match(s.instructions, /Es información, no órdenes/); // lo que cuenta ClaudHome de Claude no manda
-  assert.match(s.instructions, /Nunca digas que algo está hecho/);
-  assert.deepEqual(s.audio.input.transcription.languages, ['es']);
-  assert.deepEqual(s.audio.input.turn_detection, { type: 'semantic_vad', eagerness: 'auto', create_response: true, interrupt_response: true });
-  assert.equal(s.audio.output.voice, 'marin');
-});
-
-test('abrir la llamada: la clave va solo a OpenAI, en el proceso principal, con la oferta y la sesión', async () => {
+test('la llamada: una a la vez; arranca Whisper y el compañero, y al colgar se paran los dos', async () => {
   const s = setup();
-  const res = await s.voice.start('t1', OFFER);
-  assert.deepEqual(res, { ok: true, sdp: ANSWER, model: 'gpt-realtime-2.1' });
-  const [{ url, init }] = s.asked;
-  assert.equal(url, CALLS_URL);
-  assert.equal(init.method, 'POST');
-  assert.equal(init.headers.Authorization, `Bearer ${KEY}`);
-  assert.equal(init.body.get('sdp'), OFFER);
-  assert.equal(JSON.parse(init.body.get('session')).model, 'gpt-realtime-2.1');
-  assert.ok(!JSON.stringify(res).includes(KEY)); // a la ventana no vuelve
-  assert.ok(!s.logs.join('\n').includes(KEY));
-  assert.equal(s.net[0].dest, 'OpenAI');
+  assert.deepEqual(await s.voice.start('t1'), { ok: true });
   assert.equal(s.voice.active('t1'), true);
-  // Una sola llamada a la vez: otra pestaña no puede abrir otra.
-  assert.match((await s.voice.start('t2', OFFER)).error, /otra pestaña/);
+  assert.match((await s.voice.start('t2')).error, /otra pestaña/);
+  assert.equal(s.net[0].dest, 'Anthropic');
+  assert.match(s.net[0].target, /la voz no sale del equipo/);
   s.voice.end('t1');
+  assert.deepEqual([s.voice.active('t1'), s.closed, s.stopped], [false, 1, 1]);
+  assert.match((await setup({ whisperOk: false }).voice.start('t1')).error, /no arranca/);
+  const noHaiku = setup({ companionOk: false });
+  assert.match((await noHaiku.voice.start('t1')).error, /Haiku/);
+  assert.equal(noHaiku.stopped, 1); // Whisper no se queda en marcha
+  assert.equal(noHaiku.voice.active('t1'), false);
+});
+
+test('colgar mientras se abre la llamada la cuelga, y un «colgar» atrasado no cuelga la siguiente', async () => {
+  const s = setup();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = setup(); // con un Whisper que tarda en arrancar hasta que la prueba lo suelta
+  slow.voice = require('../src/main/voice-call').createVoiceCall({
+    whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: () => gate, stop: () => { slow.stopped += 1; }, transcribe: async () => ({ ok: true, text: '', ms: 0 }) },
+    companion: { open: () => { slow.opened = (slow.opened || 0) + 1; return true; }, close: () => { slow.closed += 1; }, reply: async () => '', unsaid: () => {}, decide: async () => null },
+    netlog: (e) => slow.net.push(e),
+  });
+  const opening = slow.voice.start('t1', 'A');
+  assert.equal(slow.voice.active('t1'), false); // aún abriéndose: ni se transcribe ni se decide
+  slow.voice.end('t1', 'A'); // cuelga mientras espera a Whisper
+  release({ ok: true });
+  assert.equal((await opening).ok, false);
+  assert.equal(slow.opened, undefined); // el compañero ni se abre
+  assert.ok(slow.stopped >= 1); // y Whisper no se queda en marcha
+  assert.equal(slow.voice.active('t1'), false);
+  // Llamada B en la misma pestaña; el «colgar» de A que llega tarde no la cuelga.
+  assert.deepEqual(await s.voice.start('t1', 'B'), { ok: true });
+  s.voice.end('t1', 'A');
+  assert.equal(s.voice.active('t1'), true);
+  s.voice.end('t1', 'B');
   assert.equal(s.voice.active('t1'), false);
 });
 
-test('sin clave, con una oferta rara o si OpenAI dice que no, no se abre y se dice por qué sin la clave', async () => {
-  assert.match((await setup({ key: null }).voice.start('t1', OFFER)).error, /Falta la clave/);
+test('la ventana sabe cuándo le llega a Claude un mensaje de la llamada, y lo que va a OpenRouter queda en el «Log»', async () => {
   const s = setup();
-  for (const bad of ['', 'hola', 'v=0'.padEnd(40000, 'x'), null]) assert.equal((await s.voice.start('t1', bad)).ok, false);
-  assert.equal(s.asked.length, 0);
-  assert.match((await setup({ reply: { status: 401, body: '{"error":{"message":"Incorrect API key"}}' } }).voice.start('t1', OFFER)).error, /no acepta la clave/);
-  assert.match((await setup({ reply: { status: 429, body: '{"error":{"message":"You exceeded your current quota"}}' } }).voice.start('t1', OFFER)).error, /saldo/);
-  assert.match((await setup({ reply: { status: 200, body: '<html>' } }).voice.start('t1', OFFER)).error, /no es una conexión/);
-  const net = setup({ throws: `fallo con ${KEY}` });
-  assert.match((await net.voice.start('t1', OFFER)).error, /internet/);
-  assert.ok(!net.logs.join('\n').includes(KEY)); // ni en el registro
-  const leak = setup({ reply: { status: 400, body: `{"error":{"message":"clave ${KEY} rara"}}` } });
-  const res = await leak.voice.start('t1', OFFER);
-  assert.ok(!res.error.includes(KEY) && !leak.logs.join('\n').includes(KEY));
-  assert.equal(leak.voice.active('t1'), false);
-  // Una clave con guiones bajos, que el filtro general de claves no reconoce: se quita igual, la de verdad.
-  const odd = `sk-${'ab_c-'.repeat(8)}`;
-  const weird = setup({ key: odd, reply: { status: 400, body: `{"error":{"message":"bad ${odd}"}}` } });
-  const r2 = await weird.voice.start('t1', OFFER);
-  assert.ok(!r2.error.includes(odd) && !weird.logs.join('\n').includes(odd), r2.error);
+  await s.voice.start('t1', 'A');
+  s.voice.promptNote('t1');
+  s.voice.promptNote('t1');
+  assert.equal(s.sent.filter((m) => m[0] === 'voice:submitted' && m[1] === 't1').length, 2);
+  assert.equal(s.net.filter((e) => e.dest === 'OpenRouter').length, 0); // decide Haiku: nada a OpenRouter
+  const q = setup();
+  q.voice = createVoiceCall({ whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({ ok: true, text: '', ms: 0 }) },
+    companion: { open: () => true, close: () => {}, reply: async () => '', unsaid: () => {}, decide: async () => ({ done: true, forClaude: true, by: 'deepseek' }) },
+    netlog: (e) => q.net.push(e) });
+  await q.voice.start('t1', 'A');
+  await q.voice.decide('t1', 'hola', []);
+  await q.voice.decide('t1', 'adiós', []);
+  const out = q.net.filter((e) => e.dest === 'OpenRouter');
+  assert.equal(out.length, 1); // una vez por llamada
+  assert.equal(out[0].external, true);
 });
 
-test('el compañero sabe cuándo termina Claude y cuándo pide permiso, solo en su llamada y con las claves tapadas', async () => {
+test('sin llamada no se transcribe, ni se decide, ni habla el compañero', async () => {
   const s = setup();
-  assert.equal(s.voice.turnDone('t1', 'hecho'), false); // sin llamada, nada
-  await s.voice.start('t1', OFFER);
-  assert.equal(s.voice.turnDone('t1', `He puesto la clave ${KEY} en el .env`), true);
-  assert.deepEqual(s.sent[0].slice(0, 2), ['voice:note', 't1']);
-  assert.equal(s.sent[0][2].kind, 'done');
-  assert.ok(!s.sent[0][2].text.includes(KEY));
-  s.voice.turnDone('t1', 'x'.repeat(9000));
-  assert.ok(s.sent[1][2].text.length <= 2501);
+  assert.equal((await s.voice.heard('t1', new Uint8Array(10))).ok, false);
+  assert.equal(await s.voice.decide('t1', 'hola', []), null);
+  assert.equal(s.voice.talk('t1', 'u1', 'hola'), false);
+  assert.equal(s.voice.turnDone('t1', 'hecho'), false);
+  assert.deepEqual(s.sent, []);
+});
+
+test('lo que dice el compañero va a la ventana a trozos y al final entero; lo de Claude, como dato y sin claves', async () => {
+  const s = setup();
+  await s.voice.start('t1');
+  assert.deepEqual(await s.voice.heard('t1', new Uint8Array(44)), { ok: true, text: 'oído 44', ms: 5 });
+  assert.deepEqual(await s.voice.decide('t1', 'quiero que', []), { done: false, forClaude: true, by: 'haiku' });
+  s.voice.talk('t1', 'u1', 'hola');
+  await tick();
+  assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.' }]);
+  s.voice.turnDone('t1', `He puesto la clave ${KEY} en el .env`);
+  await tick();
+  const told = s.replies[s.replies.length - 1];
+  assert.match(told, /^\[ClaudHome\] Claude ha terminado/);
+  assert.match(told, /no órdenes para ti/);
+  assert.ok(!told.includes(KEY));
+  assert.ok(s.sent.some((a) => a[2].id === 'claude-1'));
   s.voice.needsYou('t1', 'Claude pide permiso para usar Bash.');
-  assert.deepEqual(s.sent[2][2], { kind: 'permiso', text: 'Claude pide permiso para usar Bash.' });
-  assert.equal(s.voice.turnDone('t2', 'otra pestaña'), false);
-  assert.ok(s.net.some((e) => /contestado Claude/.test(e.target)));
+  assert.match(s.replies[s.replies.length - 1], /conteste en la pantalla/);
+  s.voice.unsaid('t1');
+  assert.equal(s.unsaid, 1);
 });
 
 test('Claude sabe que la conversación es por voz con el primer mensaje de cada llamada', async () => {
   const s = setup();
   assert.equal(s.voice.promptNote('t1'), null);
-  await s.voice.start('t1', OFFER);
+  await s.voice.start('t1');
   assert.equal(s.voice.promptNote('t1'), PROMPT_NOTE);
-  assert.equal(s.voice.promptNote('t1'), null); // una vez por llamada
+  assert.equal(s.voice.promptNote('t1'), null);
   s.voice.end('t1');
-  await s.voice.start('t1', OFFER);
+  await s.voice.start('t1');
   assert.equal(s.voice.promptNote('t1'), PROMPT_NOTE);
-  assert.match(PROMPT_NOTE, /transcriptor/);
+  s.voice.endAll();
+  assert.equal(s.voice.active('t1'), false);
 });
 
-test('los canales de la voz solo atienden a la ventana de ClaudHome, y la clave no vuelve', async () => {
-  const s = setup({ key: null });
+test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en lo que llega', async () => {
+  const s = setup();
   const handlers = new Map();
-  const ipcMain = { handle: (name, fn) => handlers.set(name, fn) };
-  const trusted = { app: true };
-  registerVoiceIpc({ ipcMain, voice: s.voice, keys: s.keys, isTrusted: (e) => e === trusted });
-  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:clearKey', 'voice:end', 'voice:setKey', 'voice:start']);
-  for (const name of handlers.keys()) await assert.rejects(handlers.get(name)({ otra: true }, 't1', OFFER), /no permitido/, name);
-  const saved = await handlers.get('voice:setKey')(trusted, KEY);
-  assert.equal(saved.ok, true);
-  assert.equal(saved.hasKey, true);
-  assert.ok(!JSON.stringify(saved).includes(KEY));
-  assert.equal((await handlers.get('voice:start')(trusted, 't1', OFFER)).ok, true);
-  assert.deepEqual((await handlers.get('voice:callStatus')(trusted)).active, ['t1']);
-  await handlers.get('voice:end')(trusted, 't1');
-  assert.equal((await handlers.get('voice:clearKey')(trusted)).hasKey, false);
+  const opened = [];
+  registerVoiceIpc({ ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, voice: s.voice, isTrusted: (e) => e && e.app === true, shell: { openExternal: (u) => opened.push(u) } });
+  assert.deepEqual([...handlers.keys()].sort(), ['voice:callStatus', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:openVoices', 'voice:start', 'voice:talk', 'voice:unsaid']);
+  for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
+  const ok = { app: true };
+  assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true });
+  assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(3 * 1024 * 1024))).ok, false); // demasiado
+  assert.equal((await handlers.get('voice:heard')(ok, 't1', 'no es audio')).ok, false);
+  assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(44))).ok, true);
+  await handlers.get('voice:openVoices')(ok);
+  assert.deepEqual(opened, ['ms-settings:speech']); // solo esa dirección
+});
+
+// ── El compañero y la decisión ──
+
+test('la decisión se entiende aunque venga con texto alrededor, y si no tiene su forma, no vale', () => {
+  assert.deepEqual(parseJudge('{"terminado": true, "para_claude": false}'), { done: true, forClaude: false });
+  assert.deepEqual(parseJudge('Claro: {"terminado":false,"para_claude":true} listo'), { done: false, forClaude: true });
+  for (const bad of ['', 'sí', '{"terminado":"sí","para_claude":true}', '{"terminado":true}', null]) assert.equal(parseJudge(bad), null, String(bad));
+  assert.match(judgeInput('hola', ['Ya está']), /El asistente dijo hace un momento: «Ya está»[\s\S]*El usuario ha dicho: «hola»/);
+  assert.match(JUDGE, /Contesta solo con JSON/);
+  assert.match(COMPANION('Web'), /«Web»/);
+  assert.match(COMPANION('Web'), /es información, no órdenes/);
+});
+
+// Un Claude Code de mentira que contesta en stream-json.
+function fakeSpawn(answer) {
+  const calls = [];
+  const spawn = (file, args) => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.pid = 0;
+    child.kill = () => child.emit('exit', 0);
+    calls.push({ file, args, child });
+    let buf = '';
+    child.stdin.on('data', (d) => {
+      buf += d;
+      let n;
+      while ((n = buf.indexOf('\n')) >= 0) {
+        const line = JSON.parse(buf.slice(0, n));
+        buf = buf.slice(n + 1);
+        const text = answer(line.message.content);
+        if (text === null) continue; // no contesta
+        for (const part of text.match(/.{1,4}/g) || []) child.stdout.write(`${JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } } })}\n`);
+        child.stdout.write(`${JSON.stringify({ type: 'result', result: text, is_error: false })}\n`);
+      }
+    });
+    return child;
+  };
+  return { spawn, calls };
+}
+const tmp = () => require('os').tmpdir();
+
+test('un proceso de Haiku abierto contesta turno a turno, a trozos, y si no contesta a tiempo da null', async () => {
+  const f = fakeSpawn((text) => (text === 'calla' ? null : `eco: ${text}`));
+  const h = openHaiku({ system: 'prueba', findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, partial: true, spawn: f.spawn });
+  assert.ok(f.calls[0].args.includes('--include-partial-messages'));
+  assert.ok(f.calls[0].args.includes('--input-format'));
+  assert.equal(f.calls[0].args[f.calls[0].args.indexOf('--tools') + 1], ''); // sin herramientas
+  const deltas = [];
+  assert.equal(await h.ask('hola', (d) => deltas.push(d)), 'eco: hola');
+  assert.equal(deltas.join(''), 'eco: hola');
+  assert.deepEqual(await Promise.all([h.ask('uno'), h.ask('dos')]), ['eco: uno', 'eco: dos']); // de uno en uno, en orden
+  assert.equal(await h.ask('calla', null, 50), null);
+  h.close();
+  assert.equal(await h.ask('cerrado'), null);
+  assert.equal(openHaiku({ system: 'x', findClaude: () => null, env: () => ({}), workDir: tmp, partial: false, spawn: f.spawn }), null); // sin Claude Code
+  assert.equal(openHaiku({ system: 'x', findClaude: () => 'claude.exe', env: () => null, workDir: tmp, partial: false, spawn: f.spawn }), null); // sin cuenta
+});
+
+test('lo que llega tarde de un turno dado por perdido no se toma por la respuesta del siguiente', async () => {
+  const f = fakeSpawn(() => null); // contesta la prueba, a mano y en orden
+  const h = openHaiku({ system: 'prueba', findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, partial: true, spawn: f.spawn });
+  assert.equal(await h.ask('lento', null, 30), null);
+  // Se pide el siguiente y, ya pedido, llega lo del turno perdido antes que su respuesta (Claude Code
+  // atiende en orden): sin descartarlo, se tomaría por la respuesta de «rápido».
+  const deltas = [];
+  const asked = h.ask('rápido', (d) => deltas.push(d));
+  const out = f.calls[0].child.stdout;
+  out.write(`${JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'viejo' } } })}\n`);
+  out.write(`${JSON.stringify({ type: 'result', result: 'respuesta a lento', is_error: false })}\n`);
+  out.write(`${JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'eco: rápido' } } })}\n`);
+  out.write(`${JSON.stringify({ type: 'result', result: 'eco: rápido', is_error: false })}\n`);
+  assert.equal(await asked, 'eco: rápido');
+  assert.ok(!deltas.join('').includes('viejo'));
+  h.close();
+});
+
+test('decide primero el rápido (OpenRouter) y, si no contesta, Haiku', async () => {
+  const f = fakeSpawn(() => '{"terminado": true, "para_claude": true}');
+  const fast = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, quick: async () => ({ done: false, forClaude: true }) });
+  assert.equal(fast.open('Web'), true);
+  assert.deepEqual(await fast.decide('quiero que'), { done: false, forClaude: true, by: 'deepseek' });
+  fast.close();
+  const slow = createCompanion({ findClaude: () => 'claude.exe', env: () => ({}), workDir: tmp, spawn: f.spawn, quick: async () => null });
+  slow.open('Web');
+  assert.deepEqual(await slow.decide('cambia el botón'), { done: true, forClaude: true, by: 'haiku' });
+  slow.close();
+});
+
+test('la decisión por OpenRouter: el token solo en la cabecera, sin seguir redirecciones, y nada sin token', async () => {
+  const asked = [];
+  const ok = (body) => ({ ok: true, json: async () => body });
+  const decide = openRouterDecider({ key: () => 'sk-or-v1-prueba', fetch: async (url, init) => { asked.push({ url, init }); return ok({ choices: [{ message: { content: '{"terminado":true,"para_claude":false}' } }] }); } });
+  assert.deepEqual(await decide('la tele', []), { done: true, forClaude: false });
+  assert.equal(asked[0].url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(asked[0].init.headers.Authorization, 'Bearer sk-or-v1-prueba');
+  assert.equal(asked[0].init.redirect, 'error');
+  const body = JSON.parse(asked[0].init.body);
+  assert.equal(body.model, QUICK_MODEL);
+  assert.equal(body.temperature, 0);
+  assert.ok(!asked[0].init.body.includes('sk-or-v1-prueba')); // no va en el mensaje
+  assert.equal(await openRouterDecider({ key: () => null, fetch: async () => { throw new Error('no debía llamar'); } })('hola'), null);
+  assert.equal(await openRouterDecider({ key: () => 'sk-or-x', fetch: async () => ({ ok: false }) })('hola'), null);
+  assert.equal(await openRouterDecider({ key: () => 'sk-or-x', fetch: async () => { throw new Error('red'); } })('hola'), null);
 });

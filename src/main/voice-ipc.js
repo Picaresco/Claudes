@@ -1,45 +1,34 @@
-// Canales de la conversación por voz (voice-call.js): poner o quitar la clave de OpenAI, abrir y colgar
-// la llamada. La clave llega una vez, se guarda cifrada y nunca vuelve a la ventana. Como el escudo,
-// solo se atiende a la ventana de ClaudHome (isTrusted). Los registra ipc.js.
+// Canales de la conversación por voz (voice-call.js): preparar Whisper local, abrir y colgar la llamada,
+// pasar a texto un trozo de voz, la decisión, lo que dice el compañero y abrir los ajustes de voz de
+// Windows. Solo se atiende a la ventana de ClaudHome (isTrusted). Los registra ipc.js.
 // @ts-check
+
+const MAX_WAV = 2 * 1024 * 1024; // un trozo nunca pasa de 18 s (unos 600 kB)
 
 /**
  * @param {object} o
  * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
- * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'start' | 'end'>} o.voice
- * @param {Pick<ReturnType<typeof import('./guard-key').createGuardKey>, 'ready' | 'has' | 'set' | 'clear'>} o.keys la clave de OpenAI
+ * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
  * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
- * @param {(text: string) => void} [o.log]
+ * @param {Pick<import('electron').Shell, 'openExternal'>} o.shell
  */
-function registerVoiceIpc({ ipcMain, voice, keys, isTrusted, log = () => {} }) {
-  const check = async (e) => { if (!isTrusted(e)) throw new Error('no permitido'); await keys.ready(); };
-
-  ipcMain.handle('voice:callStatus', async (e) => { await check(e); return voice.status(); });
-
-  ipcMain.handle('voice:setKey', async (e, token) => {
-    await check(e);
-    const first = !keys.has();
-    try {
-      const stored = await keys.set(typeof token === 'string' ? token : '');
-      if (!stored) return { ...(await voice.status()), ok: false, error: 'Mientras se guardaba, la clave se ha quitado o cambiado: queda lo último que hiciste.' };
-    } catch (err) {
-      log('voz: no se ha guardado la clave de OpenAI (forma o cifrado)');
-      return { ...(await voice.status()), ok: false, error: err.message };
-    }
-    log(`voz: clave de OpenAI ${first ? 'guardada' : 'cambiada'} (cifrada)`);
-    return { ...(await voice.status()), ok: true };
+function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
+  const check = (e) => { if (!isTrusted(e)) throw new Error('no permitido'); };
+  const tab = (id) => String(id || '');
+  ipcMain.handle('voice:callStatus', (e) => { check(e); return voice.status(); });
+  ipcMain.handle('voice:install', (e) => { check(e); return voice.install(); });
+  ipcMain.handle('voice:start', (e, tabId, token) => { check(e); return voice.start(tab(tabId), String(token || '').slice(0, 64)); });
+  ipcMain.handle('voice:end', (e, tabId, token) => { check(e); return voice.end(tab(tabId), String(token || '').slice(0, 64)); });
+  ipcMain.handle('voice:heard', (e, tabId, wav) => {
+    check(e);
+    if (!(wav instanceof Uint8Array) || wav.length > MAX_WAV) return { ok: false, text: '', ms: 0 };
+    return voice.heard(tab(tabId), wav);
   });
-
-  ipcMain.handle('voice:clearKey', async (e) => {
-    await check(e);
-    try { keys.clear(); } catch (err) { return { ...(await voice.status()), ok: false, error: `No se ha podido borrar: ${err.message}` }; }
-    log('voz: clave de OpenAI quitada');
-    return { ...(await voice.status()), ok: true };
-  });
-
-  // La oferta de la conexión de audio (SDP) de la ventana → la respuesta de OpenAI.
-  ipcMain.handle('voice:start', async (e, tabId, offer) => { await check(e); return voice.start(String(tabId || ''), typeof offer === 'string' ? offer : ''); });
-  ipcMain.handle('voice:end', async (e, tabId) => { await check(e); return voice.end(String(tabId || '')); });
+  ipcMain.handle('voice:decide', (e, tabId, text, recent) => { check(e); return voice.decide(tab(tabId), String(text || '').slice(0, 4000), Array.isArray(recent) ? recent : []); });
+  ipcMain.handle('voice:talk', (e, tabId, id, text) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000)); });
+  ipcMain.handle('voice:unsaid', (e, tabId) => { check(e); return voice.unsaid(tab(tabId)); });
+  // Los ajustes de voz de Windows, para añadir una voz en español (dirección fija).
+  ipcMain.handle('voice:openVoices', (e) => { check(e); shell.openExternal('ms-settings:speech'); return true; });
 }
 
 module.exports = { registerVoiceIpc };

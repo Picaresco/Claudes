@@ -1893,16 +1893,18 @@ dialog.wz { width: 780px; overflow: hidden; }
 :root[data-theme="day"] .idea-title { color: var(--txt); }
 
 /* ── Conversación por voz (ui/voice-call.js) ─────────────────────────
-   El botón «Hablar»: en llamada, verde, con un punto que late mientras el compañero escucha u oye. */
+   Los cascos de arriba: en llamada, verdes, con su estado y su tiempo, y laten mientras alguien habla. */
+.voice-btn[aria-pressed="true"] { width: auto; gap: 7px; padding: 0 10px; font-size: 13px; }
+.voice-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.voice-label[hidden] { display: none; }
 .voice-btn[aria-pressed="true"] { border-color: var(--ok); color: var(--txt); background: rgba(127, 212, 160, 0.12); font-weight: 600; }
 .voice-btn[aria-pressed="true"] svg { color: var(--ok); }
 .voice-btn[data-state="oyendo"] svg, .voice-btn[data-state="hablando"] svg { animation: voice-beat 1.2s ease-in-out infinite; }
 .voice-btn:disabled { opacity: 0.55; cursor: default; }
 @keyframes voice-beat { 50% { transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) { .voice-btn svg { animation: none !important; } }
-#btn-voice-label { font-variant-numeric: tabular-nums; }
-/* Las dos tarjetas de la clave de OpenAI, una al lado de la otra. */
-dialog.vk { width: 720px; }
+/* Las dos tarjetas de preparación, una al lado de la otra; la hecha, con su número en verde. */
+dialog.vk { width: 760px; }
 .vk-box { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; }
 .vk-top { display: flex; align-items: center; justify-content: space-between; }
 .vk-top h1 { font-size: 18px; font-weight: 600; }
@@ -1912,7 +1914,13 @@ dialog.vk { width: 720px; }
 .vk-card { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; }
 .vk-card h2 { font-size: 15px; font-weight: 600; }
 .vk-card p { font-size: 13px; color: var(--dim); }
-.vk-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--ok); color: var(--ink); font-size: 13px; font-weight: 700; }
-.vk-card input { width: 100%; height: 38px; padding: 0 12px; background: var(--bg0); border: 1px solid var(--line2); border-radius: 8px; color: var(--txt); font: inherit; font-family: var(--mono); font-size: 13px; user-select: text; }
-.vk-msg { min-height: 1em; font-size: 12px; color: var(--attn); }
-.vk-acts { display: flex; gap: 8px; margin-top: auto; }
+.vk-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--line2); color: var(--txt); font-size: 13px; font-weight: 700; }
+.vk-card[data-done="true"] .vk-num { background: var(--ok); color: var(--ink); }
+.vk-card[data-done="true"] { border-color: rgba(127, 212, 160, 0.45); }
+.vk-bar { width: 100%; height: 8px; accent-color: var(--ok); }
+.vk-state { min-height: 1em; font-size: 12px; color: var(--txt); }
+.vk-acts { display: flex; justify-content: flex-end; gap: 8px; }
+/* Los subtítulos de la llamada, en una línea bajo la barra de la pestaña. */
+.voice-caption { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--dim); }
+.voice-caption[hidden] { display: none; }
+#voice-caption-it { color: var(--txt); }

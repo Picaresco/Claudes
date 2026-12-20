@@ -148,25 +148,84 @@ test('si Claude saca un permiso entre pegar lo dicho e Intro, ese Intro no se pu
   const run = (okAtEnter) => {
     const log = [];
     let ok = true;
-    sendSpoken({ text: 'hola', paste: (t) => log.push(`pega ${t}`), enter: () => log.push('intro'), stillOk: () => ok, done: (sent) => log.push(sent ? 'enviado' : 'sin enviar'), setTimer: c.setTimer });
+    sendSpoken({ text: 'hola', paste: (t) => log.push(`pega ${t}`), enter: () => log.push('intro'), stillOk: () => ok, done: (sent, left) => log.push(sent ? 'enviado' : left ? 'queda escrito' : 'sin enviar'), setTimer: c.setTimer });
     ok = okAtEnter;
     c.advance(500);
     return log;
   };
   assert.deepEqual(run(true), ['pega hola', 'intro', 'enviado']);
-  assert.deepEqual(run(false), ['pega hola', 'sin enviar']); // el permiso apareció a mitad
+  assert.deepEqual(run(false), ['pega hola', 'queda escrito']); // el permiso apareció a mitad: se avisa
   const log = [];
   sendSpoken({ text: 'x', paste: () => log.push('pega'), enter: () => log.push('intro'), stillOk: () => false, done: (sent) => log.push(String(sent)), setTimer: c.setTimer });
   c.advance(500);
   assert.deepEqual(log, ['false']); // ya había una pregunta: ni se pega
 });
 
-test('lo gastado en la llamada se suma de cada respuesta, sin contar dos veces lo que OpenAI cobra más barato', async () => {
-  const { addUsage, usageCost } = await load();
-  const usage = { input_token_details: { audio_tokens: 1000, text_tokens: 500, cached_tokens_details: { audio_tokens: 400, text_tokens: 100 } }, output_token_details: { audio_tokens: 2000, text_tokens: 50 } };
-  const total = addUsage(addUsage(null, usage), usage);
-  assert.deepEqual(total, { audioIn: 1200, audioCached: 800, audioOut: 4000, textIn: 800, textCached: 200, textOut: 100 });
-  assert.equal(usageCost(total).toFixed(6), ((1200 * 32 + 800 * 0.4 + 4000 * 64 + 800 * 4 + 200 * 0.4 + 100 * 24) / 1e6).toFixed(6));
-  assert.deepEqual(addUsage(total, null), total); // una respuesta sin uso no cambia nada
-  assert.equal(usageCost(null), 0);
+test('con la decisión: si ha terminado, sale enseguida; si va a seguir, se espera; si no es para Claude, se tira', async () => {
+  const { GRACE_MS, LONG_MS } = await load();
+  const s = await setup();
+  s.turns.speechStarted(1);
+  s.turns.speechStopped(900); // el detector se da cuenta 900 ms después de la última palabra
+  s.turns.heard(1, 'Cambia el botón a verde.');
+  const snap = s.turns.snapshot();
+  assert.equal(s.turns.decided(snap.version, { done: true, forClaude: true }), true);
+  s.advance(GRACE_MS - 10);
+  assert.deepEqual(s.sent, []);
+  s.advance(20);
+  assert.deepEqual(s.sent, ['Cambia el botón a verde.']); // no espera los 4,5 s
+  // A medias: se espera más de lo normal.
+  s.turns.speechStarted(2);
+  s.turns.speechStopped(900);
+  s.turns.heard(2, 'Quiero que el botón de');
+  s.turns.decided(s.turns.snapshot().version, { done: false, forClaude: true });
+  s.advance(LONG_MS - 100);
+  assert.equal(s.sent.length, 1);
+  s.advance(200);
+  assert.deepEqual(s.sent[1], 'Quiero que el botón de');
+  // No es para Claude: se tira, y lo que llegue tarde de ese trozo, también.
+  s.turns.speechStarted(3);
+  s.turns.speechStopped(900);
+  s.turns.heard(3, 'Cariño, ¿has visto mis llaves?');
+  s.turns.decided(s.turns.snapshot().version, { done: true, forClaude: false });
+  s.turns.heard(3, 'otra vez');
+  s.advance(20000);
+  assert.equal(s.sent.length, 2);
+  assert.equal(s.turns.text, '');
+});
+
+test('una decisión vieja (ha seguido hablando desde entonces) no vale, y sin decisión manda la regla fija', async () => {
+  const s = await setup();
+  s.turns.speechStarted(1);
+  s.turns.speechStopped(900);
+  s.turns.heard(1, 'Pon el título');
+  const old = s.turns.snapshot();
+  s.turns.speechStarted(2); // sigue hablando
+  assert.equal(s.turns.decided(old.version, { done: true, forClaude: true }), false);
+  s.turns.speechStopped(900);
+  s.turns.heard(2, 'en mayúsculas.');
+  assert.equal(s.turns.decided(s.turns.snapshot().version, null), false); // sin decisión
+  s.advance(3500);
+  assert.deepEqual(s.sent, []);
+  s.advance(200); // 4,5 s desde la última palabra (900 + 3 600)
+  assert.deepEqual(s.sent, ['Pon el título en mayúsculas.']);
+});
+
+test('lo que dice el compañero se lee por frases enteras según llegan', async () => {
+  const { createSentences } = await load();
+  const s = createSentences();
+  assert.deepEqual(s.push('Vale, lo mi'), []);
+  assert.deepEqual(s.push('ro. Y otra cosa'), ['Vale, lo miro.']);
+  assert.deepEqual(s.push(': ¿quieres '), []);
+  assert.deepEqual(s.push('que pruebe? Bien'), ['Y otra cosa: ¿quieres que pruebe?']);
+  assert.deepEqual(s.end(), ['Bien']);
+  assert.deepEqual(s.end(), []);
+});
+
+test('el compañero solo habla si has terminado y es para Claude; sin decisión, habla', async () => {
+  const { mayAnswer } = await load();
+  assert.equal(mayAnswer({ done: true, forClaude: true }), true);
+  assert.equal(mayAnswer({ done: false, forClaude: true }), false); // a medias: sigue escuchando, callado
+  assert.equal(mayAnswer({ done: true, forClaude: false }), false); // otra conversación, la tele…
+  assert.equal(mayAnswer({ done: 'sí', forClaude: 1 }), false); // solo un sí de verdad
+  assert.equal(mayAnswer(null), true); // la decisión no ha llegado: mejor contestar que callar
 });
