@@ -163,6 +163,14 @@ contextBridge.exposeInMainWorld('api', {
   // Micrófono para dictar con la barra espaciadora mantenida.
   voiceGet: () => ipcRenderer.invoke('voice:get'),
   voiceSet: (on) => ipcRenderer.invoke('voice:set', Boolean(on)),
+  // Conversación por voz (src/main/voice-call.js): la clave de OpenAI va una vez y no vuelve; la
+  // conexión de audio la abre la ventana, con la respuesta de OpenAI que pide aquí (SDP).
+  voiceCallStatus: () => ipcRenderer.invoke('voice:callStatus'),
+  voiceSetKey: (token) => ipcRenderer.invoke('voice:setKey', String(token || '')),
+  voiceClearKey: () => ipcRenderer.invoke('voice:clearKey'),
+  voiceStart: (tabId, offer) => ipcRenderer.invoke('voice:start', String(tabId), String(offer || '')),
+  voiceEnd: (tabId) => ipcRenderer.invoke('voice:end', String(tabId)),
+  onVoiceNote: on('voice:note'), // (tabId, { kind: 'done' | 'permiso', text }): lo que el compañero tiene que contar
 
   // Registro de depuración: interruptor y anotaciones de la interfaz.
   debugGet: () => ipcRenderer.invoke('debug:get'),

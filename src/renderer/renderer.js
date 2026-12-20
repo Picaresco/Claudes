@@ -7,6 +7,7 @@ import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
 import { wireBackground } from './ui/background.js';
 import { wireTheme } from './ui/theme.js';
+import { wireVoice } from './ui/voice-call.js';
 import { wireAccounts } from './ui/accounts.js';
 import { savedMark } from './ui/account-switch.js';
 import { wireInstructions } from './ui/instructions.js';
@@ -219,6 +220,7 @@ async function init() {
   wireZoom();
   wireBackground(); // al pulsar «En segundo plano», la lista con lo que sigue y su tiempo
   wireTheme(); // el botón del sol y la luna: modo día o noche
+  wireVoice(); // «Hablar»: la conversación por voz (ui/voice-call.js)
   wireAccounts();
   wireInstructions().catch((err) => api.log(`instrucciones: ${err.message}`));
   wireGuard().catch((err) => api.log(`agentes de seguridad: ${err.message}`)); // el escudo y su token

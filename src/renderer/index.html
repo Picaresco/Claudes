@@ -97,6 +97,8 @@
       <div class="menu-sep" aria-hidden="true"></div>
       <div class="menu-label">Equipo</div>
       <button id="mic-btn" class="opt-row" aria-pressed="false" aria-label="Micrófono para dictar" hidden><span class="opt-text"><span class="opt-name">Micrófono</span><span class="opt-desc">Dictar manteniendo pulsada la barra espaciadora</span></span><span class="brief-switch" aria-hidden="true"><i></i></span></button>
+      <!-- Conversación por voz (ui/voice-call.js): la clave de OpenAI, para cambiarla o quitarla. -->
+      <button id="voice-key-btn" class="opt-row opt-open" title="La clave de OpenAI de la conversación por voz («Hablar» en la barra de la pestaña): ponerla, cambiarla o quitarla"><span class="opt-text"><span class="opt-name">Conversación por voz</span><span class="opt-desc">La clave de OpenAI del compañero de voz</span></span><svg class="opt-go" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
       <button id="sb-debug" class="opt-row" aria-pressed="false" hidden><span class="opt-text"><span class="opt-name">Depuración</span><span class="opt-desc">Registros detallados de cada sesión, para soporte</span></span><span class="brief-switch" aria-hidden="true"><i></i></span></button>
       <div class="menu-sep" aria-hidden="true"></div>
       <div class="menu-label">Registro</div>
@@ -152,6 +154,11 @@
     <span id="tb-codex" class="badge" title="Esta sesión puede pedir imágenes a Codex con la herramienta «generar_imagen»" hidden>imágenes con Codex</span>
   </div>
   <div class="tb-actions">
+    <!-- «Hablar»: la conversación por voz (ui/voice-call.js). En llamada dice su estado y su tiempo, y cuelga. -->
+    <button id="btn-voice" class="btn voice-btn" data-state="off" aria-pressed="false" hidden>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.5v-1a5.5 5.5 0 0 1 11 0v1"/><rect x="1.5" y="9" width="3" height="4.5" rx="1"/><rect x="11.5" y="9" width="3" height="4.5" rx="1"/></svg>
+      <span id="btn-voice-label">Hablar</span>
+    </button>
     <button id="btn-folder" class="btn btn-icon" aria-label="Abrir la carpeta en el Explorador" title="Abrir la carpeta en el Explorador">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M1.5 4.5h4.2l1.3 1.6h7.5v6.9h-13z"/></svg>
     </button>
@@ -518,6 +525,34 @@
 </dialog>
 
 <!-- Asistente para añadir una cuenta de Claude o volver a entrar en ella (ui/account-wizard.js). -->
+<!-- La clave de OpenAI de la conversación por voz, en dos tarjetas (ui/voice-call.js). Se envía una vez y no vuelve. -->
+<dialog id="dlg-voice-key" class="vk" aria-labelledby="vk-title">
+  <div class="vk-box">
+    <div class="vk-top">
+      <h1 id="vk-title">Conversación por voz</h1>
+      <button id="vk-close" type="button" class="icon-btn" aria-label="Cerrar"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+    </div>
+    <p class="vk-intro">Para hablar con el compañero de voz hace falta una clave de OpenAI. Solo se pide una vez.</p>
+    <ol class="vk-cards">
+      <li class="vk-card">
+        <span class="vk-num" aria-hidden="true">1</span>
+        <h2>Crea la clave</h2>
+        <p>En la web de OpenAI, entra con tu cuenta, añade saldo en «Billing» y crea una clave en «API keys». La suscripción de ChatGPT no sirve para esto.</p>
+        <button id="vk-open" type="button" class="btn">Abrir platform.openai.com</button>
+      </li>
+      <li class="vk-card">
+        <span class="vk-num" aria-hidden="true">2</span>
+        <h2>Pégala aquí</h2>
+        <p>Se guarda cifrada en este equipo y no se vuelve a enseñar.</p>
+        <input id="vk-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" maxlength="400" aria-label="Clave de OpenAI" aria-describedby="vk-msg">
+        <span id="vk-msg" class="vk-msg" role="status"></span>
+        <div class="vk-acts"><button id="vk-save" type="button" class="btn btn-primary">Guardar</button><button id="vk-remove" type="button" class="btn" hidden>Quitar la clave</button></div>
+      </li>
+    </ol>
+    <p class="vk-note">Durante la llamada, tu voz, lo que contesta Claude (sin lo que parezca una clave) y el nombre del proyecto van a OpenAI. Cuesta unos céntimos por minuto, de tu saldo de OpenAI.</p>
+  </div>
+</dialog>
+
 <dialog id="dlg-account" class="wz" aria-labelledby="wz-title">
   <div class="wz-box">
     <div class="wz-top">

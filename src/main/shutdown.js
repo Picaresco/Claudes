@@ -18,6 +18,7 @@
  * @property {() => void} stopCards
  * @property {Pick<ReturnType<typeof import('./narrator').createNarrator>, 'stop'> | null} narrator
  * @property {Pick<ReturnType<typeof import('./workflow').createWorkflow>, 'stop' | 'closeAll'> | null} workflow
+ * @property {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'endAll'> | null} [voiceCall]
  * @property {Pick<InstanceType<typeof import('./hooks').HookServer>, 'stop'> | null} hookServer
  * @property {Pick<InstanceType<typeof import('./limits').Limits>, 'stop'> | null} limits
  * @property {Pick<InstanceType<typeof import('./system-usage').SystemUsage>, 'stop'> | null} systemUsage
@@ -51,9 +52,10 @@ function quitApp(parts) {
 
 // La interfaz se ha caído: las sesiones se cierran (se retoman al recargarla). → lo que devuelva
 // ptys.closeAll(), que window.js espera antes de recargar.
-/** @param {() => Pick<ShutdownParts, 'workflow' | 'profiles' | 'ptys'>} parts */
+/** @param {() => Pick<ShutdownParts, 'workflow' | 'profiles' | 'ptys' | 'voiceCall'>} parts */
 function afterCrash(parts) {
-  const { workflow, profiles, ptys } = parts();
+  const { workflow, profiles, ptys, voiceCall } = parts();
+  if (voiceCall) voiceCall.endAll(); // su llamada de voz se cortó con ella
   if (workflow) workflow.closeAll(); // los mapas que tenía abiertos ya no lo están
   if (profiles) profiles.cancelAll(); // la interfaz nueva no sabría qué inicio de sesión era suyo
   return ptys.closeAll();

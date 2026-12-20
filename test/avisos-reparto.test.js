@@ -11,7 +11,7 @@ const { tempDir } = require('./helpers');
 const { fakes } = require('./fakes');
 
 const PARTS = ['netlog', 'autoBackground', 'review', 'testcheck', 'superpowers', 'shellChanges', 'claims', 'loops', 'contexts',
-  'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow'];
+  'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow', 'voiceCall'];
 
 // Lo que devuelven por defecto las piezas que la app usa como valor.
 const DEFAULTS = {
@@ -174,6 +174,23 @@ test('con cada mensaje se le dice a Claude lo que tenga que saber, menos en el i
   assert.deepEqual(said, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'estilo\n\ncodex\n\npoderes\n\nfallo' } });
   const report = await s.post('UserPromptSubmit', { prompt: '<agent-message>hecho</agent-message>' });
   assert.equal(report.hookSpecificOutput.additionalContext, 'estilo');
+});
+
+test('en una conversación por voz, el compañero sabe cuándo termina Claude de verdad y cuándo pide permiso', async (t) => {
+  const block = { decision: 'block', reason: 'pruebas' };
+  const s = await setup(t, { answers: { 'review.onStop': () => (s.held ? block : null), 'voiceCall.promptNote': 'por voz' } });
+  s.held = true;
+  await s.post('Stop', { last_assistant_message: 'a medias' });
+  assert.deepEqual(s.of('voiceCall.turnDone'), []); // retenido: aún no ha terminado
+  s.held = false;
+  await s.post('Stop', { last_assistant_message: 'He arreglado el login.' });
+  assert.deepEqual(s.of('voiceCall.turnDone'), [['t1', 'He arreglado el login.']]);
+  await s.post('PermissionRequest', { tool_name: 'Bash' });
+  await s.post('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+  await s.post('Notification', { notification_type: 'idle_prompt', message: 'esperando' });
+  assert.deepEqual(s.of('voiceCall.needsYou'), [['t1', 'Claude pide permiso para usar Bash.'], ['t1', 'Claude needs your permission']]);
+  const said = await s.post('UserPromptSubmit', { prompt: 'hola' });
+  assert.equal(said.hookSpecificOutput.additionalContext, 'por voz');
 });
 
 // ── Herramientas ─────────────────────────────────────────────────────

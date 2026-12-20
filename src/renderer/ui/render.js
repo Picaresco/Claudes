@@ -21,6 +21,7 @@ import {
 } from './state.js';
 import { showView, focusTerminal } from './views.js';
 import { paintOptimize } from './optimize.js';
+import { paintVoice, checkVoiceTab } from './voice-call.js';
 import { paintBackground, headChip, bgTasks } from './background.js';
 import { cronChip, paintCronChip } from './crons.js';
 
@@ -154,6 +155,9 @@ export function renderToolbar() {
   $('#tb-codex').hidden = !(activeView && activeView.codex && activeView.started && codexInfo && codexInfo.active);
   // «Deshacer la última mejora» de «Optimiza», en la rueda, si la hay (ui/optimize.js).
   paintOptimize(tab);
+  // «Hablar»: la conversación por voz; se cuelga si su sesión ya no está (ui/voice-call.js).
+  checkVoiceTab();
+  paintVoice();
   $('#btn-swap').hidden = !S.split;
   $('#btn-split-label').textContent = S.split ? 'Cerrar división' : 'Dividir';
   $('#split-line').style.display = S.split ? 'none' : '';

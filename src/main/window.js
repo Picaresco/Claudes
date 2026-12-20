@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { CHROME, modeOf } = require('./theme');
+const { applyPermissions } = require('./media-permission');
 
 const CLOSE_BUTTONS = ['Guardar estado y cerrar', 'Cerrar ya', 'Cancelar'];
 const WAIT_BUTTONS = ['Cerrar ya', 'Seguir esperando'];
@@ -108,6 +109,8 @@ function createWindowManager({ electron, store, log, dev, onCloseCancelled, onCr
       },
     });
     if (store.get('window', {}).maximized) win.maximize();
+    // El micrófono, solo para la conversación por voz de esta ventana, y solo audio (media-permission.js).
+    applyPermissions(win.webContents.session, (contents) => Boolean(win) && !win.isDestroyed() && contents === win.webContents);
 
     const loaded = Promise.resolve(win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html')));
     win.once('ready-to-show', () => (process.env.CLAUDES_SHOT ? win.showInactive() : win.show()));
