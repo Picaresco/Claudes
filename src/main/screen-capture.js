@@ -7,6 +7,7 @@
 // @ts-check
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const MAX_SIDE = 1600;
 
@@ -37,13 +38,19 @@ function createScreenCapture({ desktopCapturer, screen, dir, stamp }) {
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size() });
     const files = [];
     fs.mkdirSync(dir(), { recursive: true });
-    const now = stamp();
-    sources.forEach((source, i) => {
-      if (!source.thumbnail || source.thumbnail.isEmpty()) return;
-      const file = path.join(dir(), `pantalla-${now}${sources.length > 1 ? `-${i + 1}` : ''}.png`);
-      fs.writeFileSync(file, source.thumbnail.toPNG());
-      files.push(file);
-    });
+    // Con un trozo al azar: dos capturas en el mismo segundo no se pisan (y «wx» no pisa nada).
+    const base = `pantalla-${stamp()}-${crypto.randomBytes(3).toString('hex')}`;
+    try {
+      sources.forEach((source, i) => {
+        if (!source.thumbnail || source.thumbnail.isEmpty()) return;
+        const file = path.join(dir(), `${base}${sources.length > 1 ? `-${i + 1}` : ''}.png`);
+        fs.writeFileSync(file, source.thumbnail.toPNG(), { flag: 'wx' });
+        files.push(file);
+      });
+    } catch (err) {
+      for (const f of files) { try { fs.unlinkSync(f); } catch { /* ya no está */ } }
+      throw err;
+    }
     return files;
   }
 

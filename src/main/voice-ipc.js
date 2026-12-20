@@ -31,7 +31,7 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
   // La pregunta y las opciones que la ventana ha leído de la pantalla para un aviso de Claude (voice:needs).
   ipcMain.handle('voice:screen', (e, tabId, id, text) => { check(e); return voice.screen(tab(tabId), String(id || '').slice(0, 40), String(text || '').slice(0, 2000)); });
   // La foto de la pantalla (solo en la llamada y con permiso) y el permiso para hacerla.
-  ipcMain.handle('voice:capture', (e, tabId) => { check(e); return voice.capture(tab(tabId)); });
+  ipcMain.handle('voice:capture', (e, tabId, token) => { check(e); return voice.capture(tab(tabId), String(token || '').slice(0, 64)); });
   ipcMain.handle('voice:allowScreen', (e, on) => { check(e); return voice.allowScreen(on === true); });
   ipcMain.handle('voice:unsaid', (e, tabId) => { check(e); return voice.unsaid(tab(tabId)); });
   // La voz de Windows en español: instalarla (pide permiso de administrador; orden fija) o abrir sus ajustes.

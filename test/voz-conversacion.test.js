@@ -193,6 +193,12 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   assert.match(toldNeed, /Write \(prueba\.txt\)\.\nEn la pantalla: «Do you want to create prueba\.txt\?»\. Opciones \(3\)/);
   assert.equal(s.voice.screen('t1', need[2].id, 'otra vez'), false); // ya contado
   assert.equal(s.voice.screen('t2', 'need-99', 'x'), false);
+  // Un aviso sin contar cuando se cuelga se olvida: no llega a la llamada siguiente.
+  s.voice.needsYou('t1', 'Otro permiso');
+  const late = s.sent.filter((m) => m[0] === 'voice:needs').pop();
+  s.voice.end('t1');
+  await s.voice.start('t1');
+  assert.equal(s.voice.screen('t1', late[2].id, 'tarde'), false);
   const before = s.replies.length;
   assert.equal(s.voice.needsYou('t1', 'Claude needs your permission', { soft: true }), false); // el mismo permiso: no se repite
   assert.equal(s.replies.length, before);

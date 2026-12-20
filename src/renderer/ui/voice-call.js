@@ -182,7 +182,8 @@ export function onVoiceNeeds(tabId, need) {
   const view = viewOf(tabId);
   let tries = 0;
   const look = () => {
-    const choices = view ? screenChoices(termTail(view)) : null;
+    let choices = null;
+    try { if (view && !view.exited) choices = screenChoices(termTail(view)); } catch { /* la pestaña se ha cerrado */ }
     if (choices || tries >= 10) { api.voiceScreen(tabId, need.id, describeChoices(choices)).catch(() => {}); return; }
     tries += 1;
     setTimeout(look, 200);
@@ -194,11 +195,23 @@ export function onVoiceNeeds(tabId, need) {
 // Si habla de su pantalla, la captura va delante de sus palabras (como una imagen pegada). La primera vez se
 // le pregunta; mientras contesta, lo dicho espera.
 let screenAsk = null;
+let screenAnswer = null; // cierra el aviso sin contestar (al colgar)
 function askScreen() {
   if (screenAsk) return screenAsk;
   screenAsk = new Promise((resolve) => {
     const dlg = $('#dlg-voice-screen');
-    const done = (on) => { dlg.close(); api.voiceAllowScreen(on).catch(() => {}); screenAsk = null; resolve(on); };
+    let settled = false;
+    const finish = (on, save) => {
+      if (settled) return;
+      settled = true;
+      screenAsk = null;
+      screenAnswer = null;
+      if (dlg.open) dlg.close();
+      if (save) api.voiceAllowScreen(on).catch(() => {});
+      resolve(on);
+    };
+    screenAnswer = () => finish(false, false);
+    const done = (on) => finish(on, true);
     $('#vsc-yes').onclick = () => done(true);
     $('#vsc-no').onclick = () => done(false);
     dlg.oncancel = () => done(false);
@@ -208,8 +221,8 @@ function askScreen() {
 }
 async function screenFor(c, text) {
   if (!wantsScreen(text)) return [];
-  let shot = await api.voiceCapture(c.tabId).catch(() => null);
-  if (shot && shot.ask && call === c && (await askScreen())) shot = await api.voiceCapture(c.tabId).catch(() => null);
+  let shot = await api.voiceCapture(c.tabId, c.token).catch(() => null);
+  if (shot && shot.ask && call === c && (await askScreen()) && call === c) shot = await api.voiceCapture(c.tabId, c.token).catch(() => null);
   return shot && shot.ok && Array.isArray(shot.files) ? shot.files : [];
 }
 function deliver(text) {
@@ -333,6 +346,7 @@ export function hangUp(message = 'Llamada colgada.') {
   if (!call) return;
   const was = call;
   call = null;
+  if (screenAnswer) screenAnswer(); // el aviso de la pantalla se cierra sin guardar respuesta
   if (was.turns) was.turns.reset();
   clearInterval(was.clock);
   try { speechSynthesis.cancel(); } catch { /* sin voz */ }

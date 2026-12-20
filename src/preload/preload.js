@@ -174,7 +174,7 @@ contextBridge.exposeInMainWorld('api', {
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
   voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
   voiceScreen: (tabId, id, text) => ipcRenderer.invoke('voice:screen', String(tabId), String(id || ''), String(text || '')),
-  voiceCapture: (tabId) => ipcRenderer.invoke('voice:capture', String(tabId)), // → { ok, files } o { ok: false, ask }
+  voiceCapture: (tabId, token) => ipcRenderer.invoke('voice:capture', String(tabId), String(token || '')), // → { ok, files } o { ok: false, ask }
   voiceAllowScreen: (on) => ipcRenderer.invoke('voice:allowScreen', on === true),
   voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
   voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),

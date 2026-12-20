@@ -273,6 +273,8 @@ test('de la pantalla se sacan la pregunta y las opciones tal como salen, con su 
   // El contenido del archivo («  1 hola») no es una opción, y sin opciones a la vista no hay nada.
   assert.equal(screenChoices(['  1 hola', '❯ Crea el archivo']), null);
   assert.equal(screenChoices(['1. Solo una']), null);
+  // Una lista numerada de la salida de una orden, sin el pie de Claude Code debajo, no es una pregunta.
+  assert.equal(screenChoices(['Pasos:', '1. Instalar', '2. Probar', '3. Publicar', '', '❯ ']), null);
   assert.equal(describeChoices(null), '');
 });
 
@@ -280,5 +282,5 @@ test('de la pantalla se sacan la pregunta y las opciones tal como salen, con su 
 test('se reconoce cuándo habla de su pantalla, con tildes y sin confundir otras palabras', async () => {
   const { wantsScreen } = await load();
   for (const yes of ['Mira mi pantalla, que esto sale mal', 'Fíjate aquí, en el botón', 'fijate en esto', '¿Ves lo que sale?', 'Hazme una captura', 'Mira esto.', 'En las pantallas de la app']) assert.equal(wantsScreen(yes), true, yes);
-  for (const no of ['Crea una app de tareas', 'Mira, quiero un Tetris', 'capturar errores en el log', 'Cambia el botón a verde', '']) assert.equal(wantsScreen(no), false, no);
+  for (const no of ['Crea una app de tareas', 'Mira, quiero un Tetris', 'capturar errores en el log', 'Cambia el botón a verde', '', 'No mires mi pantalla', 'no hagas una captura', 'No hace falta que veas la pantalla']) assert.equal(wantsScreen(no), false, no);
 });

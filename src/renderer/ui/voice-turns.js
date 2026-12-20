@@ -133,14 +133,19 @@ export function createSentences() {
 // en esto», «lo que ves / sale / se ve».
 // Sin \b: no entiende las tildes («aquí» no acabaría en límite de palabra); se mira que no haya letras al lado.
 const SCREEN_WORDS = /(?<!\p{L})(pantallas?|pantallazo|captura|f[ií]jate (en )?(esto|eso|aqu[ií]|lo que)|mira (esto|eso|aqu[ií]|lo que)|lo que (ves|veo|sale|se ve|tengo delante))(?!\p{L})/iu;
-export const wantsScreen = (text) => SCREEN_WORDS.test(String(text || '').normalize('NFC'));
+// «No mires mi pantalla», «no hagas una captura»: un «no» hasta tres palabras antes es no pedirla (lo vio
+// Codex: con el permiso dado, se habría hecho la foto).
+const SCREEN_NO = /(?<!\p{L})no\s+(?:\p{L}+\s+){0,3}?(pantallas?|pantallazo|captura|mires|veas|f[ií]jes)(?!\p{L})/iu;
+export const wantsScreen = (text) => { const t = String(text || '').normalize('NFC'); return SCREEN_WORDS.test(t) && !SCREEN_NO.test(t); };
 
 // ── Lo que Claude Code pone en la pantalla para que el usuario elija ──
 // De las últimas líneas de la terminal: el título, la pregunta y las opciones numeradas, tal cual salen
 // (con la descripción que llevan debajo). Visto con la 2.1.353: un permiso («Create file · prueba.txt ·
 // Do you want to create prueba.txt? · ❯ 1. Yes · 2. Yes, and switch to accept edits… · 3. No») y una
 // pregunta («Ask · Color botón · ¿De qué color…? · ❯ 1. Rojo / Botón de color rojo · … · 4. Type something
-// else»). → { title, question, options: [{ n, text, selected }] } o null si no hay opciones a la vista.
+// else»). Solo vale si debajo está el pie de Claude Code («esc to cancel», «enter to select»…): una lista
+// numerada de la salida de una orden no es una pregunta. → { title, question, options: [{ n, text,
+// selected }] } o null si no hay opciones a la vista.
 const OPTION = /^(\s*)(❯\s*)?(\d{1,2})\.\s+(.+?)\s*$/;
 const RULE = /^[\s─━╌┄═│╭╮╰╯▎●⎿]*$/;
 const FOOTER = /esc to cancel|enter to select|to navigate|tab to amend/i;
@@ -155,9 +160,10 @@ export function screenChoices(lines) {
   if (start < 0) return null;
   const options = [];
   let indent = 0;
+  let footer = false; // el pie de Claude Code («esc to cancel»…): sin él, es una lista cualquiera de la salida
   for (let i = start; i < rows.length; i += 1) {
     const row = rows[i];
-    if (!row.trim() || FOOTER.test(row)) break;
+    if (!row.trim() || FOOTER.test(row)) { footer = FOOTER.test(row); break; }
     const m = row.match(OPTION);
     if (m && Number(m[3]) === options.length + 1) {
       indent = m[1].length + (m[2] ? m[2].length : 0);
@@ -167,7 +173,7 @@ export function screenChoices(lines) {
       options[options.length - 1].text += ` (${row.trim()})`;
     } else break;
   }
-  if (options.length < 2) return null;
+  if (options.length < 2 || !footer) return null;
   // Encima: la pregunta y, más arriba, el título (lo que va a hacer), hasta una raya.
   const above = [];
   for (let i = start - 1; i >= 0 && above.length < 4; i -= 1) {
