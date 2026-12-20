@@ -111,6 +111,20 @@ function narrInput(tool, input) {
   return { summary };
 }
 
+// Las preguntas que Claude le hace al usuario con sus opciones (AskUserQuestion), para que el compañero de
+// voz se las cuente (hook-routes.js): hasta 4 preguntas y 6 opciones de cada una, recortadas.
+function askOptions(payload) {
+  if (!payload || payload.tool_name !== 'AskUserQuestion' || !payload.tool_input || typeof payload.tool_input !== 'object') return null;
+  const s = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const list = Array.isArray(payload.tool_input.questions) ? payload.tool_input.questions : [payload.tool_input];
+  const questions = list.slice(0, 4).map((q) => ({
+    question: s(q && q.question, 200),
+    options: Array.isArray(q && q.options) ? q.options.slice(0, 6).map((o) => s(o && typeof o === 'object' ? o.label : o, 80)).filter(Boolean) : [],
+    multi: Boolean(q && q.multiSelect),
+  })).filter((q) => q.question);
+  return questions.length ? questions : null;
+}
+
 // Una tarea de la lista de Claude ya apuntada o cambiada (el plan del panel «Actividad»,
 // plan.js): su número (en TaskCreate, el que devuelve Claude Code), el texto y el estado. Si
 // vienen, también la descripción y el resultado que escribe Claude (ficha «Ver detalle»).
@@ -608,6 +622,7 @@ class HookServer {
         toolName: typeof payload.tool_name === 'string' ? payload.tool_name : null,
         fromAgent: typeof payload.agent_id === 'string', // de un agente, no del hilo principal
         toolInput: toolInputSummary(payload.tool_name, payload.tool_input),
+        ask: askOptions(payload),
         background: leavesRunning(payload.tool_name, payload.tool_input) || leftInBackground(eventName, payload),
         backgroundTask: backgroundTask(eventName, payload),
         backgroundStart: backgroundStart(eventName, payload),
@@ -773,4 +788,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks, BACKGROUND_NOTE };
+module.exports = { HookServer, jsonField, toolInputSummary, askOptions, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks, BACKGROUND_NOTE };

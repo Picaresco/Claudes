@@ -21,6 +21,31 @@ const NOTICE_LIMIT = 1700;
 //   logHooks (escribir cada aviso en la consola, solo al probar) y parts() → { netlog, autoBackground,
 //   review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator,
 //   planTracker, limits, growth, secrets, style, stopFlow, voiceCall }.
+// Lo que el compañero de voz cuenta cuando Claude espera al usuario en la pantalla. → { text, soft } o null.
+// Las opciones de un permiso son las de siempre de Claude Code: sí, sí y no volver a preguntar, o no y
+// decirle qué hacer (sin comprobar si cambian con cada versión: lo de la pantalla manda).
+function voiceNeed(event) {
+  if (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion' && Array.isArray(event.ask)) {
+    const text = event.ask.map((q) => {
+      const opts = q.options.length ? ` Opciones (${q.options.length}${q.multi ? ', se pueden elegir varias' : ''}): ${q.options.map((o, i) => `${i + 1}) ${o}`).join('; ')}.` : '';
+      return `Claude pregunta: «${q.question}»${opts}`;
+    }).join('\n');
+    return { text, soft: false };
+  }
+  if (event.event === 'PermissionRequest') {
+    if (event.toolName === 'AskUserQuestion') return null; // ya se contó con sus opciones
+    if (event.toolName === 'ExitPlanMode') return { text: 'Claude enseña su plan en la pantalla y pregunta si lo apruebas o sigue planeando.', soft: false };
+    if (!event.toolName) return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: false };
+    const input = (event.narr && event.narr.input) || {};
+    const what = String(input.description || input.file || input.command || input.url || input.summary || '').slice(0, 160);
+    return { text: `Claude pide permiso para usar ${event.toolName}${what ? ` (${what})` : ''}. Opciones en la pantalla: 1) Sí; 2) Sí, y no volver a preguntar por esto; 3) No, y decirle qué hacer.`, soft: false };
+  }
+  if (event.event === 'Notification' && ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(event.notificationType)) {
+    return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: true };
+  }
+  return null;
+}
+
 function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, opinionTool, logHooks = false, parts }) {
   const tabLabel = (id) => tabs.label(id);
   const lastSaid = new Map(); // pestaña → lo último que ha dicho Claude al pararse (para la voz)
@@ -67,10 +92,11 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
       turnsOpen.add(tabId);
     }
     if (event.event === 'StopFailure') turnsOpen.delete(tabId); // el Stop, al contestarlo (puede retenerse)
-    // En una conversación por voz, el compañero avisa de que Claude pide permiso o pregunta (voice-call.js).
-    if (voiceCall && (event.event === 'PermissionRequest' || (event.event === 'Notification' && ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(event.notificationType)))) {
-      voiceCall.needsYou(tabId, event.toolName ? `Claude pide permiso para usar ${event.toolName}.` : event.message || 'Claude necesita una respuesta en la pantalla.');
-    }
+    // En una conversación por voz, el compañero cuenta lo que Claude espera en la pantalla: la pregunta con
+    // sus opciones o el permiso que pide (voice-call.js). El aviso de Claude Code que llega después del
+    // mismo permiso no se repite (soft).
+    const need = voiceCall ? voiceNeed(event) : null;
+    if (need) voiceCall.needsYou(tabId, need.text, { soft: need.soft });
     if (newTurn) {
       review.turnStarted(tabId, event.prompt, event.request);
       testcheck.turnStarted(tabId, event.prompt);

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
-const { createWhisper, cleanTranscript, silentWav, serverArgs, FILES, BIN_URL, MODEL_URL, RELEASE } = require('../src/main/whisper-local');
+const { createWhisper, cleanTranscript, vocabulary, echoesPrompt, silentWav, serverArgs, FILES, BIN_URL, MODEL_URL, RELEASE } = require('../src/main/whisper-local');
 const { tempDir } = require('./helpers');
 
 test('lo que Whisper se inventa con el silencio o el ruido no cuenta como dicho', () => {
@@ -113,4 +113,14 @@ test('lo instalado se vuelve a mirar antes de arrancar: si alguien lo cambia, no
   assert.equal((await w.status()).installed, false);
   assert.equal((await w.start()).ok, false);
   assert.ok(!f.ran.includes('whisper-server.exe'));
+});
+
+test('a Whisper se le dan los nombres que se equivoca (y el del proyecto, limpio); si solo repite la lista, no cuenta', () => {
+  const v = vocabulary('Mi web <script>\n');
+  for (const word of ['Claude', 'ClaudHome', 'app', 'MCP', 'GitHub', 'Mi web script']) assert.ok(v.includes(word), word);
+  assert.ok(!/[<>\n]/.test(v));
+  assert.ok(!vocabulary('').includes('Proyecto'));
+  assert.equal(echoesPrompt('Codex, MCP, Windows.', v), true); // lo devolvió del silencio
+  assert.equal(echoesPrompt('Abre Codex y mira el MCP', v), false); // lo ha dicho el usuario
+  assert.equal(echoesPrompt('Claude', v), false); // una palabra sola sí puede decirla
 });

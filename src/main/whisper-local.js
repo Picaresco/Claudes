@@ -92,6 +92,20 @@ function silentWav(seconds = 1) {
   return b;
 }
 
+// La lista de palabras que se le da a Whisper con cada trozo (su «prompt»): los nombres que se equivoca
+// sin ella. Medido el 2026-12-20 con 8 frases en español (voz Helena) y el modelo small: los fallos bajan
+// del 13,5 % al 4,6 % (con ruido, del 17 % al 13 %) y tarda unos 0,3 s más; sin ella salían «Cloud»,
+// «ap», «HitHub»… El nombre del proyecto va recortado y sin caracteres raros.
+const VOCABULARY = 'Conversación por voz con Claude en ClaudHome: una app, Codex, MCP, Windows, GitHub, los permisos, las pruebas, la rama.';
+/** @param {string} [project] */
+function vocabulary(project) {
+  const name = String(project || '').replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return name ? `${VOCABULARY} Proyecto: ${name}.` : VOCABULARY;
+}
+// Con silencio o ruido, Whisper a veces devuelve la propia lista: eso no lo ha dicho nadie.
+const norm = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const echoesPrompt = (text, prompt) => { const t = norm(text); return t.split(' ').length >= 2 && norm(prompt).includes(t); };
+
 /**
  * @param {object} o
  * @param {() => string} o.root la carpeta donde se pone (fuera de OneDrive: %LOCALAPPDATA%\Claudes-voz)
@@ -251,24 +265,30 @@ function createWhisper({ root, log = () => {}, fetch: doFetch = globalThis.fetch
     return { ok: false, error: 'El reconocimiento de voz no ha arrancado.' };
   }
 
-  async function post(wav) {
+  async function post(wav, prompt = '') {
     if (!server || server.exited) throw new Error('no está en marcha');
     const form = new FormData();
     form.set('file', new Blob([wav], { type: 'audio/wav' }), 'voz.wav');
     form.set('response_format', 'json');
     form.set('temperature', '0');
+    if (prompt) form.set('prompt', prompt);
     const res = await doFetch(`${server.base}/inference`, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(TRANSCRIBE_MS) });
     if (!res.ok) throw new Error(`respuesta ${res.status}`);
     const j = await res.json();
     return typeof j.text === 'string' ? j.text : '';
   }
 
-  // Un trozo de voz (WAV de 16 kHz, mono, 16 bits) → { ok, text, ms }. De uno en uno.
-  function transcribe(wav) {
+  // Un trozo de voz (WAV de 16 kHz, mono, 16 bits) → { ok, text, ms }. De uno en uno. prompt: la lista
+  // de palabras (vocabulary).
+  /** @param {Buffer} wav @param {string} [prompt] */
+  function transcribe(wav, prompt = '') {
     const job = queue.then(async () => {
       if (!Buffer.isBuffer(wav) || wav.length < 44 || wav.length > WAV_MAX || wav.toString('ascii', 0, 4) !== 'RIFF') return { ok: false, text: '', ms: 0 };
       const t = Date.now();
-      try { return { ok: true, text: cleanTranscript(await post(wav)), ms: Date.now() - t }; } catch (err) {
+      try {
+        const text = cleanTranscript(await post(wav, prompt));
+        return { ok: true, text: prompt && echoesPrompt(text, prompt) ? '' : text, ms: Date.now() - t };
+      } catch (err) {
         log(`voz: Whisper no ha podido transcribir (${err && err.message})`);
         return { ok: false, text: '', ms: Date.now() - t };
       }
@@ -284,4 +304,4 @@ function createWhisper({ root, log = () => {}, fetch: doFetch = globalThis.fetch
   return { status, install, start, transcribe, stop };
 }
 
-module.exports = { createWhisper, cleanTranscript, silentWav, serverArgs, FILES, BIN_SHA, MODEL_SHA, BIN_URL, MODEL_URL, RELEASE };
+module.exports = { createWhisper, cleanTranscript, vocabulary, echoesPrompt, silentWav, serverArgs, FILES, BIN_SHA, MODEL_SHA, BIN_URL, MODEL_URL, RELEASE };

@@ -17,7 +17,7 @@ function setup({ whisperOk = true, companionOk = true } = {}) {
     install: async (progress) => { progress({ part: 'modelo', got: 1, total: 2 }); return { ok: true }; },
     start: async () => (whisperOk ? { ok: true } : { ok: false, error: 'no arranca' }),
     stop: () => { s.stopped += 1; },
-    transcribe: async (wav) => ({ ok: true, text: `oído ${wav.length}`, ms: 5 }),
+    transcribe: async (wav, prompt) => { s.prompts = [...(s.prompts || []), prompt]; return { ok: true, text: `oído ${wav.length}`, ms: 5 }; },
   };
   const companion = {
     open: () => companionOk,
@@ -118,6 +118,10 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   assert.ok(s.sent.some((a) => a[2].id === 'claude-1'));
   s.voice.needsYou('t1', 'Claude pide permiso para usar Bash.');
   assert.match(s.replies[s.replies.length - 1], /conteste en la pantalla/);
+  assert.match(s.replies[s.replies.length - 1], /cuántas son y cuáles/);
+  const before = s.replies.length;
+  assert.equal(s.voice.needsYou('t1', 'Claude needs your permission', { soft: true }), false); // el mismo permiso: no se repite
+  assert.equal(s.replies.length, before);
   s.voice.unsaid('t1');
   assert.equal(s.unsaid, 1);
 });
@@ -147,6 +151,7 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(3 * 1024 * 1024))).ok, false); // demasiado
   assert.equal((await handlers.get('voice:heard')(ok, 't1', 'no es audio')).ok, false);
   assert.equal((await handlers.get('voice:heard')(ok, 't1', new Uint8Array(44))).ok, true);
+  assert.match(s.prompts[s.prompts.length - 1], /ClaudHome.*Proyecto: Web\./); // con la lista de palabras y el proyecto
   await handlers.get('voice:openVoices')(ok);
   assert.deepEqual(opened, ['ms-settings:speech']); // solo esa dirección
 });
