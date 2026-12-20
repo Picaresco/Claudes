@@ -293,3 +293,53 @@ test('se reconoce cuándo habla de su pantalla, con tildes y sin confundir otras
   for (const yes of ['Mira mi pantalla, que esto sale mal', 'Fíjate aquí, en el botón', 'fijate en esto', '¿Ves lo que sale?', 'Hazme una captura', 'Mira esto.', 'En las pantallas de la app']) assert.equal(wantsScreen(yes), true, yes);
   for (const no of ['Crea una app de tareas', 'Mira, quiero un Tetris', 'capturar errores en el log', 'Cambia el botón a verde', '', 'No mires mi pantalla', 'no hagas una captura', 'No hace falta que veas la pantalla']) assert.equal(wantsScreen(no), false, no);
 });
+
+// Dos pantallas de /btw con Claude Code 2.1.353: pensando y con la respuesta.
+const BTW_PENSANDO = [
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 1500 palabras sobre un coche de carreras.",
+  "✽ Fiddle-faddling… (10s · ↓ 1.1k tokens)",
+  "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+  "  /btw ¿qué estás haciendo ahora mismo y cuánto te queda?",
+  "    ✽ Answering…",
+  "  esc to close"
+];
+const BTW_LISTO = [
+  "❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 1500 palabras sobre un coche de carreras.",
+  "✽ Fiddle-faddling… (16s · ↓ 1.8k tokens)",
+  "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔",
+  "  /btw ¿qué estás haciendo ahora mismo y cuánto te queda?",
+  "    No estoy haciendo nada en este momento. No tengo ninguna tarea en curso, ni herramientas ejecutándose, ni pasos pendientes en la lista de",
+  "    tareas.",
+  "    El cuento de unas 1500 palabras sobre un coche de carreras que pediste antes no aparece escrito en esta conversación. Parece que la petición",
+  "    quedó como pregunta lateral y no se respondió, así que no puedo darte un avance de ese trabajo.",
+  "    No sé cuánto te queda porque no hay un trabajo medible en marcha. El número de \"total_tokens\" que aparece en el contexto es el presupuesto de",
+  "    la sesión, no el avance de una tarea.",
+  "    ¿Quieres que escriba el cuento ahora, en español, de unas 1500 palabras?",
+  "    ★ Insight ─────────────────────────────────────",
+  "    Una pregunta lateral se responde en un solo mensaje y sin herramientas. Si pide algo largo, como un cuento, conviene que se responda en el",
+  "    hilo principal, porque si no queda sin respuesta, como ha pasado aquí.",
+  "    ─────────────────────────────────────────────────",
+  "  c to copy · f to fork · esc to close"
+];
+
+test('mientras Claude trabaja: el contador de la pantalla y el panel de /btw, pensando y con la respuesta', async () => {
+  const { spinnerStatus, btwPanel } = await load();
+  assert.equal(spinnerStatus(BTW_PENSANDO), '10s · 1.1k tokens');
+  assert.equal(spinnerStatus(['❯ hola', '  ⏸ manual mode on']), '');
+  assert.deepEqual(btwPanel(BTW_PENSANDO), { open: true, ready: false, answer: '' });
+  const p = btwPanel(BTW_LISTO);
+  assert.equal(p.open, true);
+  assert.equal(p.ready, true);
+  assert.match(p.answer, /^No estoy haciendo nada en este momento\./);
+  assert.ok(!/esc to close|\/btw/.test(p.answer));
+  assert.deepEqual(btwPanel(['❯ ', '  ⏸ manual mode on · esc to interrupt']), { open: false, ready: false, answer: '' }); // sin panel: no se pulsa Esc
+  // Lo de un /btw ya cerrado que siga arriba, sin el pie del panel, tampoco es un panel abierto.
+  assert.deepEqual(btwPanel(['  /btw ¿qué haces?', '    Escribo el cuento.', '❯ ', '  ⏸ manual mode on · esc to interrupt']), { open: false, ready: false, answer: '' });
+});
+
+test('una pregunta va al vuelo (/btw); una petición, como siempre', async () => {
+  const { isAside } = await load();
+  for (const q of ['¿Qué plan estás siguiendo?', 'dime el plan que sigue Claude', 'Por qué tarda tanto', 'cómo va', '¿para qué sirve ese archivo?', 'y eso es seguro?']) assert.equal(isAside(q), true, q);
+  for (const p of ['Cambia el color a rojo', '¿Puedes cambiar el color?', 'Haz el juego más rápido', 'vale', 'para un momento', '']) assert.equal(isAside(p), false, p);
+});
+

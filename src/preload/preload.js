@@ -170,12 +170,13 @@ contextBridge.exposeInMainWorld('api', {
   voiceEnd: (tabId, token) => ipcRenderer.invoke('voice:end', String(tabId), String(token || '')),
   voiceHeard: (tabId, wav) => ipcRenderer.invoke('voice:heard', String(tabId), wav instanceof Uint8Array ? wav : new Uint8Array(0)),
   voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
-  voiceTalk: (tabId, id, text) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || '')),
+  voiceTalk: (tabId, id, text, screen) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || ''), String(screen || '')),
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
   voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
   voiceScreen: (tabId, id, text) => ipcRenderer.invoke('voice:screen', String(tabId), String(id || ''), String(text || '')),
   voiceCapture: (tabId, token) => ipcRenderer.invoke('voice:capture', String(tabId), String(token || '')), // → { ok, files } o { ok: false, ask }
   voiceAllowScreen: (on) => ipcRenderer.invoke('voice:allowScreen', on === true),
+  voiceAside: (tabId, question, answer) => ipcRenderer.invoke('voice:aside', String(tabId), String(question || ''), String(answer || '')),
   voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
   voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
   onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero

@@ -201,3 +201,43 @@ export function describeChoices(choices) {
   const opts = choices.options.map((o) => `${o.n}) ${o.text}${o.selected ? ' [marcada]' : ''}`).join('; ');
   return `En la pantalla${head ? `: «${head}»` : ''}. Opciones (${choices.options.length}): ${opts}.`;
 }
+
+// ── Mientras Claude trabaja ──
+// El contador que pone Claude Code debajo de lo que hace: «✽ Fiddle-faddling… (10s · ↓ 1.1k tokens)»
+// (visto con la 2.1.353). → «10s · 1.1k tokens» o ''.
+const SPINNER = /^\s*\S\s+[^()]{1,60}…\s*\(([^()]*\d+\s*[smh][^()]*)\)/u;
+export function spinnerStatus(lines) {
+  const rows = Array.isArray(lines) ? lines.slice(-30) : [];
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const m = String(rows[i] || '').match(SPINNER);
+    if (m) return m[1].replace(/[↓↑]/g, '').replace(/\s+/g, ' ').replace(/\s*·\s*esc.*$/i, '').trim();
+  }
+  return '';
+}
+
+// ¿Es una pregunta para saber algo (el plan, por qué tarda, qué hace), y no una petición? Entonces, con
+// Claude trabajando, se le hace con /btw: contesta al vuelo sin dejar lo que hace (lo pidió el usuario
+// el 2026-12-20). Una petición («cambia», «haz», «pon»…) va como siempre y la verá al terminar.
+const ASK_START = /^\s*(¿|qu[eé]\s|c[oó]mo\s|cu[aá]nt|por\s?qu[eé]|para\s+qu[eé]|d[oó]nde\s|cu[aá]l|cu[aá]ndo|dime\s|cu[eé]ntame|expl[ií]came|sabes\s)/iu;
+const DO_START = /^\s*(¿\s*)?(puedes|podr[ií]as|cambia|haz|pon|quita|a[nñ]ade|crea|borra|arregla|sube|abre|para(?!\s+qu)|deja|usa|vuelve|prueba|instala)\b/iu;
+export const isAside = (text) => {
+  const t = String(text || '').trim();
+  if (!t || DO_START.test(t)) return false;
+  return ASK_START.test(t) || /\?\s*$/.test(t);
+};
+
+// El panel de /btw en la pantalla (2.1.353): «/btw pregunta», «✽ Answering…» mientras piensa, la respuesta
+// con sangría y el pie «c to copy · f to fork · esc to close». → { open, ready, answer }.
+export function btwPanel(lines) {
+  const rows = (Array.isArray(lines) ? lines : []).slice(-60).map((l) => String(l || '').replace(/\s+$/, ''));
+  let start = -1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) if (/^\s*\/btw\s/.test(rows[i])) { start = i; break; }
+  if (start < 0) return { open: false, ready: false, answer: '' };
+  let footer = -1;
+  for (let i = start + 1; i < rows.length; i += 1) if (/esc to close/i.test(rows[i])) { footer = i; break; }
+  if (footer < 0) return { open: false, ready: false, answer: '' };
+  const body = rows.slice(start + 1, footer);
+  if (body.some((r) => /Answering…|Answering\.\.\./i.test(r))) return { open: true, ready: false, answer: '' };
+  const answer = body.map((r) => r.trim()).filter((r) => r && !/^[─━╌]{3,}$/.test(r)).join(' ').replace(/\s+/g, ' ').trim();
+  return { open: true, ready: Boolean(answer), answer: answer.slice(0, 2000) };
+}

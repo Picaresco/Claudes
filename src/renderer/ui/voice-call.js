@@ -13,7 +13,7 @@
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
-import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, isAside, btwPanel } from './voice-turns.js';
 import { joinPaths } from './terminals.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
@@ -238,7 +238,45 @@ async function screenFor(c, text) {
 function deliver(text) {
   const c = call;
   if (!c) return;
-  screenFor(c, text).then((files) => sendWithShots(c, text, files)).catch(() => sendWithShots(c, text, []));
+  const view = viewOf(c.tabId);
+  // Una pregunta con Claude trabajando: con /btw, que contesta al vuelo sin dejar lo que hace.
+  if (view && view.status === 'working' && isAside(text) && !wantsScreen(text) && !c.held) { askAside(c, view, text).catch(() => { c.aside = false; }); return; }
+  afterAside(c).then(() => screenFor(c, text)).then((files) => sendWithShots(c, text, files)).catch(() => sendWithShots(c, text, []));
+}
+
+// ── Preguntas al vuelo (/btw) ──
+// Se escribe «/btw pregunta» y Claude Code abre un panel con la respuesta, sin parar a Claude (comprobado con
+// la 2.1.353; no queda en la conversación, por eso se lee de la pantalla). Se cierra con Esc solo si el
+// panel está a la vista: sin él, Esc pararía a Claude. Mientras tanto, lo demás que diga espera.
+const ASIDE_MS = 45000;
+const afterAside = (c) => new Promise((resolve) => {
+  const started = Date.now();
+  const wait = () => { if (!c.aside || call !== c || Date.now() - started > ASIDE_MS + 5000) resolve(null); else setTimeout(wait, 300); };
+  wait();
+});
+export async function askAside(c, view, question) {
+  if (c.aside) { await afterAside(c); }
+  c.aside = true;
+  const q = question.replace(/^[/!#\s]+/, '').slice(0, 500);
+  const stillOk = () => call === c && canSend(c.tabId) && viewOf(c.tabId) === view;
+  const sent = await new Promise((resolve) => {
+    sendSpoken({ text: `/btw ${q}`, stillOk, delay: SEND_DELAY_MS, paste: (t) => view.term.paste(t), enter: () => api.ptyWrite(view.tab.id, '\r'), done: (ok) => resolve(ok) });
+  });
+  if (!sent) { c.aside = false; api.voiceAside(c.tabId, q, '').catch(() => {}); return; }
+  api.log(`voz: se le pregunta a Claude al vuelo (/btw, ${q.length} caracteres)`);
+  const started = Date.now();
+  let answer = '';
+  while (call === c && Date.now() - started < ASIDE_MS) {
+    await new Promise((r) => { setTimeout(r, 500); });
+    let panel;
+    try { panel = btwPanel(termTail(view)); } catch { break; }
+    if (panel.ready) { answer = panel.answer; break; }
+  }
+  // Se cierra el panel, si sigue ahí (y solo entonces: un Esc de más pararía a Claude).
+  try { if (btwPanel(termTail(view)).open) api.ptyWrite(view.tab.id, '\x1b'); } catch { /* la pestaña se ha cerrado */ }
+  c.aside = false;
+  api.log(`voz: Claude contesta al vuelo en ${Math.round((Date.now() - started) / 100) / 10} s${answer ? '' : ' (sin respuesta)'}`);
+  if (call === c) api.voiceAside(c.tabId, q, answer).catch(() => {});
 }
 function sendWithShots(c, text, files) {
   if (call !== c) return;
@@ -282,7 +320,10 @@ async function onSegment(c, id, samples, last) {
   // A la vez: el compañero piensa y el modelo de decisión decide. Solo se dice si este dice que sí.
   const replyId = `u${(c.replyN += 1)}`;
   c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false });
-  api.voiceTalk(c.tabId, replyId, text).catch(() => {});
+  const tview = viewOf(c.tabId);
+  let counter = '';
+  try { if (tview && !tview.exited) counter = spinnerStatus(termTail(tview)); } catch { /* sin terminal */ }
+  api.voiceTalk(c.tabId, replyId, text, counter).catch(() => {}); // con el contador de la pantalla, si Claude trabaja
   const snap = c.turns.snapshot();
   const t = Date.now();
   const verdict = await api.voiceDecide(c.tabId, snap.text, recentSpoken(c)).catch(() => null);
@@ -304,7 +345,7 @@ async function startCall() {
   const tabId = view.tab.id;
   const c = {
     tabId, name: view.tab.name, token: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, mic: null, ctx: null, node: null, vad: null, turns: null, at: Date.now(), clock: null,
-    held: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
+    held: false, aside: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
     state: 'conectando', caption: '', heardText: '',
   };
   call = c;

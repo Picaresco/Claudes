@@ -153,6 +153,48 @@ test('lo que dice el compañero queda en el registro con las claves tapadas', as
   assert.ok(!said.includes(KEY));
 });
 
+test('el compañero sabe cómo va Claude mientras trabaja, y la respuesta al vuelo le llega como dato', async () => {
+  let t = 0;
+  const said = [];
+  const v = createVoiceCall({
+    whisper: { status: async () => ({}), install: async () => ({ ok: true }), start: async () => ({ ok: true }), stop: () => {}, transcribe: async () => ({}) },
+    companion: { open: () => true, close: () => {}, reply: async (text) => { said.push(text); return ''; }, unsaid: () => {}, decide: async () => null },
+    now: () => t,
+  });
+  await v.start('t1', 'A');
+  v.progress('t1', { event: 'UserPromptSubmit', prompt: 'Haz un juego de coches' });
+  v.progress('t1', { event: 'PostToolUse', toolName: 'TaskCreate', narr: { task: { id: '1', subject: 'Crear el archivo del juego', status: 'pending' } } });
+  v.progress('t1', { event: 'PostToolUse', toolName: 'TaskCreate', narr: { task: { id: '2', subject: 'Probarlo', status: 'pending' } } });
+  v.progress('t1', { event: 'PostToolUse', toolName: 'TaskUpdate', narr: { task: { id: '1', subject: '', status: 'in_progress' } } });
+  t = 90000;
+  v.progress('t1', { event: 'PreToolUse', toolName: 'Write', narr: { input: { file: 'C:\\juego\\index.html' } } });
+  v.progress('t1', { event: 'PreToolUse', toolName: 'Read', fromAgent: true, narr: { input: { file: 'otro.js' } } }); // de un agente: no cuenta
+  t = 120000;
+  const note = v.stateNote('t1', '2m 10s · 3.2k tokens');
+  assert.match(note, /trabajando desde hace 2 min en «Haz un juego de coches»/);
+  assert.match(note, /2 pasos y lleva 0 hechos; ahora, «Crear el archivo del juego»/);
+  assert.match(note, /escribiendo «index\.html» \(hace 30 s\)/);
+  assert.match(note, /En la pantalla: 2m 10s · 3\.2k tokens escritos/);
+  assert.match(note, /va en cola/);
+  v.talk('t1', 'u1', '¿cómo va?');
+  await tick();
+  assert.match(said[said.length - 1], /^\[ClaudHome · cómo va Claude ahora, por si te lo pregunta\][\s\S]*\n\n¿cómo va\?$/);
+  // La respuesta de /btw, como dato; sin respuesta, se dice.
+  v.aside('t1', '¿Qué plan sigues?', 'Primero el archivo y luego las pruebas.');
+  await tick();
+  assert.match(said[said.length - 1], /al vuelo[\s\S]*Pregunta: «¿Qué plan sigues\?»\nRespuesta de Claude: Primero el archivo/);
+  assert.ok(!said[said.length - 1].includes('cómo va Claude ahora')); // lo que cuenta ClaudHome va sin el estado delante
+  v.aside('t1', '¿Y eso?', '');
+  await tick();
+  assert.match(said[said.length - 1], /no ha podido contestar ahora/);
+  // Al terminar, ya no está trabajando: lo que dice va sin estado.
+  v.turnDone('t1', 'Hecho.');
+  assert.equal(v.stateNote('t1'), '');
+  v.talk('t1', 'u2', 'gracias');
+  await tick();
+  assert.equal(said[said.length - 1], 'gracias');
+});
+
 test('sin llamada no se transcribe, ni se decide, ni habla el compañero', async () => {
   const s = setup();
   assert.equal((await s.voice.heard('t1', new Uint8Array(10))).ok, false);
@@ -224,7 +266,7 @@ test('los canales de la voz solo atienden a la ventana de ClaudHome, con tope en
   const handlers = new Map();
   const opened = [];
   registerVoiceIpc({ ipcMain: { handle: (name, fn) => handlers.set(name, fn) }, voice: s.voice, isTrusted: (e) => e && e.app === true, shell: { openExternal: (u) => opened.push(u) } });
-  assert.deepEqual([...handlers.keys()].sort(), ['voice:allowScreen', 'voice:callStatus', 'voice:capture', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:screen', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
+  assert.deepEqual([...handlers.keys()].sort(), ['voice:allowScreen', 'voice:aside', 'voice:callStatus', 'voice:capture', 'voice:decide', 'voice:end', 'voice:heard', 'voice:install', 'voice:installVoice', 'voice:openVoices', 'voice:screen', 'voice:speak', 'voice:start', 'voice:talk', 'voice:unsaid']);
   for (const [name, fn] of handlers) await assert.rejects(async () => fn({ app: false }, 't1'), /no permitido/, name);
   const ok = { app: true };
   assert.deepEqual(await handlers.get('voice:start')(ok, 't1'), { ok: true, voice: false });

@@ -8,7 +8,7 @@ const MAX_WAV = 2 * 1024 * 1024; // un trozo nunca pasa de 18 s (unos 600 kB)
 /**
  * @param {object} o
  * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
- * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'installVoice' | 'speak' | 'screen' | 'capture' | 'allowScreen' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
+ * @param {Pick<ReturnType<typeof import('./voice-call').createVoiceCall>, 'status' | 'install' | 'installVoice' | 'speak' | 'screen' | 'capture' | 'allowScreen' | 'aside' | 'start' | 'end' | 'heard' | 'decide' | 'talk' | 'unsaid'>} o.voice
  * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
  * @param {Pick<import('electron').Shell, 'openExternal'>} o.shell
  */
@@ -25,7 +25,7 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
     return voice.heard(tab(tabId), wav);
   });
   ipcMain.handle('voice:decide', (e, tabId, text, recent) => { check(e); return voice.decide(tab(tabId), String(text || '').slice(0, 4000), Array.isArray(recent) ? recent : []); });
-  ipcMain.handle('voice:talk', (e, tabId, id, text) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000)); });
+  ipcMain.handle('voice:talk', (e, tabId, id, text, screen) => { check(e); return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000), String(screen || '').slice(0, 80)); });
   // Una frase del compañero → su WAV con la voz de Piper (o null: la ventana usa la de Windows).
   ipcMain.handle('voice:speak', (e, tabId, text) => { check(e); return voice.speak(tab(tabId), String(text || '').slice(0, 600)); });
   // La pregunta y las opciones que la ventana ha leído de la pantalla para un aviso de Claude (voice:needs).
@@ -33,6 +33,8 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
   // La foto de la pantalla (solo en la llamada y con permiso) y el permiso para hacerla.
   ipcMain.handle('voice:capture', (e, tabId, token) => { check(e); return voice.capture(tab(tabId), String(token || '').slice(0, 64)); });
   ipcMain.handle('voice:allowScreen', (e, on) => { check(e); return voice.allowScreen(on === true); });
+  // La respuesta de Claude a una pregunta al vuelo (/btw), leída de la pantalla.
+  ipcMain.handle('voice:aside', (e, tabId, question, answer) => { check(e); return voice.aside(tab(tabId), String(question || '').slice(0, 600), String(answer || '').slice(0, 2500)); });
   ipcMain.handle('voice:unsaid', (e, tabId) => { check(e); return voice.unsaid(tab(tabId)); });
   // La voz de Windows en español: instalarla (pide permiso de administrador; orden fija) o abrir sus ajustes.
   ipcMain.handle('voice:installVoice', (e) => { check(e); return voice.installVoice(); });

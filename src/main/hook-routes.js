@@ -97,6 +97,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
     // mismo permiso no se repite (soft).
     const need = voiceCall ? voiceNeed(event) : null;
     if (need) voiceCall.needsYou(tabId, need.text, { soft: need.soft });
+    if (voiceCall) voiceCall.progress(tabId, event); // cómo va Claude, por si el usuario lo pregunta
     if (newTurn) {
       review.turnStarted(tabId, event.prompt, event.request);
       testcheck.turnStarted(tabId, event.prompt);
