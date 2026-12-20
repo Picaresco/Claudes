@@ -13,7 +13,7 @@
 // Revisado por Codex, DeepSeek y GLM el 2026-12-20 (el Intro tardío, el eco, el orden de los trozos).
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
-import { createTurns, isEcho, sendSpoken } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, addUsage, usageCost } from './voice-turns.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
 const ECHO_MS = 20000; // lo que ha dicho el compañero en estos segundos puede volver por el micrófono
@@ -79,6 +79,7 @@ function onEvent(c, ev) {
       c.state = 'oyendo';
       break;
     case 'input_audio_buffer.speech_stopped':
+      c.stoppedAt = Date.now(); // para medir cuánto tarda en contestar
       c.turns.speechStopped();
       c.state = c.responding ? 'hablando' : 'escuchando';
       flushNotes(c);
@@ -94,11 +95,16 @@ function onEvent(c, ev) {
     case 'response.output_audio_transcript.done':
       if (typeof ev.transcript === 'string') c.spoken = [...c.spoken.filter((s) => Date.now() - s.at < ECHO_MS), { at: Date.now(), text: ev.transcript }].slice(-6);
       break;
+    case 'output_audio_buffer.started': // empieza a sonar su voz: lo que espera de verdad el usuario
+      if (c.stoppedAt) { c.waits.push(Date.now() - c.stoppedAt); c.stoppedAt = 0; }
+      return;
     case 'response.created':
       c.responding = true;
       c.state = 'hablando';
       break;
     case 'response.done':
+      c.usage = addUsage(c.usage, ev.response && ev.response.usage);
+      c.responses += 1;
       c.responding = false;
       c.state = c.turns.speaking ? 'oyendo' : 'escuchando';
       flushNotes(c);
@@ -121,7 +127,7 @@ async function startCall() {
   const view = viewOf(S.activeId);
   if (!view || !view.started || view.exited) { toast('Abre antes la sesión de Claude de esta pestaña.'); return; }
   const tabId = view.tab.id;
-  const c = { tabId, name: view.tab.name, pc: null, dc: null, mic: null, audio: null, turns: null, at: Date.now(), clock: null, notes: [], spoken: [], said: 0, responding: false, state: 'conectando' };
+  const c = { tabId, name: view.tab.name, pc: null, dc: null, mic: null, audio: null, turns: null, at: Date.now(), clock: null, notes: [], spoken: [], said: 0, responding: false, state: 'conectando', stoppedAt: 0, waits: [], usage: null, responses: 0 };
   c.turns = createTurns({ deliver, canSend: () => canSend(tabId) });
   call = c;
   paintVoice();
@@ -166,6 +172,11 @@ export function hangUp(message = 'Llamada colgada.') {
   if (!call) return;
   const was = call;
   call = null;
+  // El resumen, en el registro: cuánto ha durado, cuánto tardaba en contestar y lo gastado.
+  const secs = Math.round((Date.now() - was.at) / 1000);
+  const sorted = [...was.waits].sort((a, b) => a - b);
+  const mid = sorted.length ? sorted[Math.floor(sorted.length / 2)] : null;
+  if (was.responses || was.said) api.log(`voz: llamada de ${secs} s en «${was.name}»: ${was.responses} respuestas del compañero, ${was.said} mensajes a Claude${mid !== null ? `, tarda en contestar ${mid} ms de mediana (de ${sorted[0]} a ${sorted[sorted.length - 1]})` : ''}${was.usage ? `, unos ${usageCost(was.usage).toFixed(3)} $ (${JSON.stringify(was.usage)})` : ''}`);
   was.turns.reset();
   clearInterval(was.clock);
   try { if (was.dc) was.dc.close(); } catch { /* ya cerrado */ }

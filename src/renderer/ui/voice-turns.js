@@ -88,3 +88,27 @@ export function sendSpoken({ text, paste, enter, stillOk, done = () => {}, delay
     done(true);
   }, delay);
 }
+
+// Lo gastado en una llamada, de lo que cuenta OpenAI en cada respuesta (response.done → usage). Precios de
+// gpt-realtime-2.1 en dólares por millón de tokens, de la página de precios de OpenAI (2026-12-20).
+export const PRICES = { audioIn: 32, audioCached: 0.4, audioOut: 64, textIn: 4, textCached: 0.4, textOut: 24 };
+export function addUsage(total, usage) {
+  const t = total || { audioIn: 0, audioCached: 0, audioOut: 0, textIn: 0, textCached: 0, textOut: 0 };
+  if (!usage || typeof usage !== 'object') return t;
+  const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const inp = usage.input_token_details || {};
+  const cached = inp.cached_tokens_details || {};
+  const out = usage.output_token_details || {};
+  const audioCached = n(cached.audio_tokens);
+  const textCached = n(cached.text_tokens);
+  return {
+    audioIn: t.audioIn + Math.max(0, n(inp.audio_tokens) - audioCached),
+    audioCached: t.audioCached + audioCached,
+    audioOut: t.audioOut + n(out.audio_tokens),
+    textIn: t.textIn + Math.max(0, n(inp.text_tokens) - textCached),
+    textCached: t.textCached + textCached,
+    textOut: t.textOut + n(out.text_tokens),
+  };
+}
+// → dólares (aproximado: no cuenta la transcripción, que OpenAI cobra aparte y por minuto).
+export const usageCost = (u) => (u ? Object.keys(PRICES).reduce((sum, k) => sum + (u[k] || 0) * PRICES[k], 0) / 1e6 : 0);

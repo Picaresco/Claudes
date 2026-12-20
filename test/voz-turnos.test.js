@@ -160,3 +160,13 @@ test('si Claude saca un permiso entre pegar lo dicho e Intro, ese Intro no se pu
   c.advance(500);
   assert.deepEqual(log, ['false']); // ya había una pregunta: ni se pega
 });
+
+test('lo gastado en la llamada se suma de cada respuesta, sin contar dos veces lo que OpenAI cobra más barato', async () => {
+  const { addUsage, usageCost } = await load();
+  const usage = { input_token_details: { audio_tokens: 1000, text_tokens: 500, cached_tokens_details: { audio_tokens: 400, text_tokens: 100 } }, output_token_details: { audio_tokens: 2000, text_tokens: 50 } };
+  const total = addUsage(addUsage(null, usage), usage);
+  assert.deepEqual(total, { audioIn: 1200, audioCached: 800, audioOut: 4000, textIn: 800, textCached: 200, textOut: 100 });
+  assert.equal(usageCost(total).toFixed(6), ((1200 * 32 + 800 * 0.4 + 4000 * 64 + 800 * 4 + 200 * 0.4 + 100 * 24) / 1e6).toFixed(6));
+  assert.deepEqual(addUsage(total, null), total); // una respuesta sin uso no cambia nada
+  assert.equal(usageCost(null), 0);
+});
