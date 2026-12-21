@@ -256,7 +256,7 @@ export function renderStatusbar() {
 
   renderPlanLimits();
 
-  // El modelo y el esfuerzo de la pestaña activa: «Opus 5.5 · esfuerzo muy alto». Si no cabe,
+  // El modelo y el esfuerzo de la pestaña activa: «Opus 5.6 · esfuerzo muy alto». Si no cabe,
   // el esfuerzo es lo primero que se quita (se ve al pasar el ratón).
   const modelEl = $('#sb-model');
   const model = tab && views.get(tab.id) && views.get(tab.id).model;

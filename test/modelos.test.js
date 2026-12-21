@@ -8,12 +8,12 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { claudeFamilies, codexCatalog, pickCodex, fitEffort, exchange, probeClaude, probeCodex, createModels, CLAUDE_FIXED, CODEX_FIXED, CODEX_EFFORT } = require('../src/main/models');
 
-// Lo que contesta Claude Code 2.1.337 a «initialize» (recortado a lo que se lee).
+// Lo que contesta Claude Code a «initialize» (la forma, de la 2.1.337; los modelos, los de la 2.1.354, recortado a lo que se lee).
 const CLAUDE = [
-  { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks' },
-  { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5' },
+  { value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default (recommended)', description: 'Opus 5.6 · Best for everyday, complex tasks' },
+  { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' },
   { value: 'fable', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2' },
-  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' },
+  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6' },
   { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' },
   { value: 'claude-fable-5-1', resolvedModel: 'claude-fable-5-1', displayName: 'Fable 5.1' },
   { value: 'claude-opus-4-8', resolvedModel: 'claude-opus-4-8', displayName: 'Opus 4.8' },
@@ -30,9 +30,9 @@ const withModel = (list, ...more) => [...list, ...more.map((m) => ({ model: m.id
 
 test('de Claude Code se cogen las familias (opus, sonnet…), sin «default» ni los modelos antiguos', () => {
   assert.deepEqual(claudeFamilies(CLAUDE), [
-    { alias: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5' },
+    { alias: 'opus', id: 'claude-opus-5-6', name: 'Opus 5.6' },
     { alias: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2' },
-    { alias: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' },
+    { alias: 'sonnet', id: 'claude-sonnet-5-6', name: 'Sonnet 5.6' },
     { alias: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5' },
   ]);
   // Lo que ya está leído vuelve a pasar igual (así se comprueba también lo guardado).
@@ -40,7 +40,7 @@ test('de Claude Code se cogen las familias (opus, sonnet…), sin «default» ni
 });
 
 test('una respuesta de Claude Code rota, vacía o con mala intención no se usa', () => {
-  for (const bad of [null, undefined, 'opus', {}, [], [null, 3, 'x'], [{ value: 'claude-opus-5-5', resolvedModel: 'claude-opus-5-5' }]]) assert.equal(claudeFamilies(bad), null);
+  for (const bad of [null, undefined, 'opus', {}, [], [null, 3, 'x'], [{ value: 'claude-opus-5-6', resolvedModel: 'claude-opus-5-6' }]]) assert.equal(claudeFamilies(bad), null);
   const list = claudeFamilies([
     { value: 'opus', resolvedModel: 'claude-opus-6 --dangerously-skip-permissions', displayName: 'Opus 6' }, // no es un id
     { value: 'sonnet', resolvedModel: '-p', displayName: 'Sonnet' }, // parecería una opción
@@ -140,7 +140,7 @@ test('al arrancar se pregunta a los dos; si todo sigue igual, no se avisa de nad
   assert.deepEqual(snap.claude.map((m) => m.alias), ['opus', 'sonnet', 'haiku', 'fable']); // en el orden de siempre
   assert.deepEqual(snap.codex, { review: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' }, map: { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }, security: { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' } }); // y el de seguridad (escudo)
   assert.equal(s.data.models.codex.list.length, 5); // queda guardado para el arranque siguiente
-  assert.match(s.logs.join('\n'), /modelos: .*Opus 5\.5.*gpt-6\.2-astra/);
+  assert.match(s.logs.join('\n'), /modelos: .*Opus 5\.6.*gpt-6\.2-astra/);
 });
 
 test('un modelo nuevo de cada casa: se usa, se guarda y se avisa una sola vez', async () => {
@@ -153,8 +153,8 @@ test('un modelo nuevo de cada casa: se usa, se guarda y se avisa una sola vez', 
   assert.equal(s.models.codexModel('review'), 'gpt-6.3-astra');
   assert.equal(s.models.codexSecurity(), 'gpt-6.2-astra'); // lo de seguridad sigue con 6.2 mientras Codex lo ofrezca
   assert.equal(s.models.codexModel('map'), 'gpt-6.2-sol');
-  assert.deepEqual(snap.claude.map((m) => `${m.alias}=${m.id}`), ['opus=claude-opus-6', 'sonnet=claude-sonnet-5-5', 'haiku=claude-haiku-5-5', 'fable=claude-fable-5-2', 'nova=claude-nova-1']);
-  assert.deepEqual(snap.news, ['Opus 6 (antes Opus 5.5)', 'Nova 1 (nuevo)', 'GPT-6.3-Astra en Codex, para revisar y asesorar (antes GPT-6.2-Astra)']);
+  assert.deepEqual(snap.claude.map((m) => `${m.alias}=${m.id}`), ['opus=claude-opus-6', 'sonnet=claude-sonnet-5-6', 'haiku=claude-haiku-5-5', 'fable=claude-fable-5-2', 'nova=claude-nova-1']);
+  assert.deepEqual(snap.news, ['Opus 6 (antes Opus 5.6)', 'Nova 1 (nuevo)', 'GPT-6.3-Astra en Codex, para revisar y asesorar (antes GPT-6.2-Astra)']);
   assert.deepEqual(s.sent.map(([channel]) => channel), ['models:update']);
   assert.deepEqual(s.sent[0][1].news, snap.news);
   // Otro arranque con lo mismo: lo que no se ha visto sigue pendiente, pero no se repite.
@@ -191,7 +191,7 @@ test('cada cuenta de Claude tiene su lista, y una respuesta que llega tarde no s
   s.profile = 'trabajo';
   assert.deepEqual(s.models.claude().map((m) => m.alias), ['opus', 'sonnet', 'haiku', 'fable']); // aún sin preguntar: los de siempre
   let release;
-  s.claude = () => new Promise((resolve) => { release = () => resolve([{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' }]); });
+  s.claude = () => new Promise((resolve) => { release = () => resolve([{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6' }]); });
   const pending = s.models.refresh({ codex: false });
   await new Promise((resolve) => { setImmediate(resolve); });
   s.profile = 'principal'; // se cambia de cuenta mientras contestaba
@@ -332,21 +332,21 @@ const families = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'r
 test('la tarjeta enseña las familias de ahora, y una pestaña con el modelo de ahora pasa a seguir a su familia', async () => {
   const f = await families();
   assert.deepEqual(f.modelList().map((m) => m.alias), ['opus', 'sonnet', 'haiku', 'fable']); // las de siempre
-  assert.equal(f.modelName('claude-opus-5-5'), 'Opus 5.5');
-  assert.equal(f.modelKey('claude-opus-5-5'), 'opus');
+  assert.equal(f.modelName('claude-opus-5-6'), 'Opus 5.6'); // la de reserva: Opus 5.6 desde el 2026-12-22
+  assert.equal(f.modelKey('claude-opus-5-6'), 'opus');
   // Llega lo que dice Claude Code: Opus 6 y una familia nueva.
-  f.setModelList([{ alias: 'opus', id: 'claude-opus-6', name: 'Opus 6' }, { alias: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' }, { alias: 'nova', id: 'claude-nova-1', name: 'Nova 1' }]);
-  assert.deepEqual(f.modelList().map((m) => m.name), ['Opus 6', 'Sonnet 5.5', 'Nova 1']);
+  f.setModelList([{ alias: 'opus', id: 'claude-opus-6', name: 'Opus 6' }, { alias: 'sonnet', id: 'claude-sonnet-5-6', name: 'Sonnet 5.6' }, { alias: 'nova', id: 'claude-nova-1', name: 'Nova 1' }]);
+  assert.deepEqual(f.modelList().map((m) => m.name), ['Opus 6', 'Sonnet 5.6', 'Nova 1']);
   assert.match(f.modelList()[0].desc, /más capaz/); // la explicación, en español, por familia
   assert.equal(f.modelList()[2].desc, 'Otro modelo disponible en tu plan');
   assert.equal(f.modelName('opus'), 'Opus 6');
   assert.equal(f.modelKey('claude-opus-6'), 'opus'); // lo que dice la sesión (su id) se reconoce como la familia
-  assert.equal(f.modelKey('claude-opus-5-5'), 'claude-opus-5-5'); // el anterior ya es «uno antiguo»
-  assert.equal(f.modelName('claude-opus-5-5'), 'claude-opus-5-5');
+  assert.equal(f.modelKey('claude-opus-5-6'), 'claude-opus-5-6'); // el anterior ya es «uno antiguo»
+  assert.equal(f.modelName('claude-opus-5-6'), 'claude-opus-5-6');
   assert.equal(f.modelKey(null), null);
-  const tabs = [{ model: 'claude-opus-6' }, { model: 'claude-sonnet-5-5' }, { model: 'claude-opus-5-5' }, { model: null }, { model: 'nova' }];
+  const tabs = [{ model: 'claude-opus-6' }, { model: 'claude-sonnet-5-6' }, { model: 'claude-opus-5-6' }, { model: null }, { model: 'nova' }];
   assert.equal(f.followFamilies(tabs), 2);
-  assert.deepEqual(tabs.map((tab) => tab.model), ['opus', 'sonnet', 'claude-opus-5-5', null, 'nova']); // el antiguo, elegido a propósito, no se toca
+  assert.deepEqual(tabs.map((tab) => tab.model), ['opus', 'sonnet', 'claude-opus-5-6', null, 'nova']); // el antiguo, elegido a propósito, no se toca
   assert.equal(f.followFamilies(tabs), 0);
   // Una lista vacía o rota no borra la que hay.
   for (const bad of [null, [], [{ alias: 'x' }], 'opus']) f.setModelList(bad);
@@ -393,7 +393,7 @@ test('al cambiar de cuenta de Claude, la ventana pasa a lo de esa cuenta aunque 
   const s = setup();
   await s.models.refresh();
   s.profile = 'trabajo';
-  s.claude = [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' }];
+  s.claude = [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6' }];
   await s.models.refresh({ codex: false });
   s.profile = 'principal';
   await s.models.refresh({ codex: false });

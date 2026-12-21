@@ -12,8 +12,8 @@ const { gate: appGate } = require('./codex-gate');
 
 // Los de siempre: con los que trabaja ClaudHome mientras no sepa otra cosa.
 const CLAUDE_FIXED = [
-  { alias: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5' },
-  { alias: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' },
+  { alias: 'opus', id: 'claude-opus-5-6', name: 'Opus 5.6' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-6', name: 'Sonnet 5.6' },
   { alias: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5' },
   { alias: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2' },
 ];

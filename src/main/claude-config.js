@@ -50,8 +50,8 @@ function modelFrom(data) {
 // Las familias de Claude y su modelo de ahora, mientras no se sepa otra cosa: las de verdad las da
 // models.js (se las pregunta a Claude Code en cada arranque) y llegan en `families`.
 const FAMILIES = [
-  { alias: 'opus', id: 'claude-opus-5-5' },
-  { alias: 'sonnet', id: 'claude-sonnet-5-5' },
+  { alias: 'opus', id: 'claude-opus-5-6' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-6' },
   { alias: 'haiku', id: 'claude-haiku-5-5' },
 ];
 const familyOf = (families, model) => (Array.isArray(families) ? families : FAMILIES).find((f) => f && (f.alias === model || f.id === model)) || null;

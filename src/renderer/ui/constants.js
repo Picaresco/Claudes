@@ -43,8 +43,8 @@ export const MAX_TABS = 6;
 // al día sola (ui/model.js). `alias` es la familia: lo que guarda la pestaña, para seguir al modelo
 // nuevo de esa familia cuando salga.
 export const MODELS = [
-  { alias: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5', desc: 'El más capaz: tareas difíciles y código complejo' },
-  { alias: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', desc: 'Equilibrado: rápido y muy capaz para el día a día' },
+  { alias: 'opus', id: 'claude-opus-5-6', name: 'Opus 5.6', desc: 'El más capaz: tareas difíciles y código complejo' },
+  { alias: 'sonnet', id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', desc: 'Equilibrado: rápido y muy capaz para el día a día' },
   { alias: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5', desc: 'El más rápido y el que menos gasta: tareas sencillas' },
   { alias: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2', desc: 'Otro modelo disponible en tu plan' },
 ];

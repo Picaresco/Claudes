@@ -316,7 +316,7 @@ test('el modelo y el esfuerzo de la sesión salen de lo que Claude Code le pasa 
   // Lo que llega de verdad (capturado con Claude Code 2.1.331).
   assert.deepEqual(modelFrom({ model: { id: 'claude-haiku-5-5', display_name: 'Haiku 5.5' }, effort: { level: 'medium' }, fast_mode: false }),
     { id: 'claude-haiku-5-5', name: 'Haiku 5.5', effort: 'medium', fast: false });
-  assert.deepEqual(modelFrom({ model: { id: 'claude-opus-5-5' } }), { id: 'claude-opus-5-5', name: 'claude-opus-5-5', effort: null, fast: false });
+  assert.deepEqual(modelFrom({ model: { id: 'claude-opus-5-6' } }), { id: 'claude-opus-5-6', name: 'claude-opus-5-6', effort: null, fast: false });
   assert.equal(modelFrom({}), null);
   assert.equal(modelFrom(null), null);
 });
@@ -331,20 +331,20 @@ test('guardar el modelo y el esfuerzo como predeterminados de Claude Code, sin t
   process.env.CLAUDE_CONFIG_DIR = dir;
   t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
   const file = path.join(dir, 'settings.json');
-  fs.writeFileSync(file, JSON.stringify({ model: 'opus', theme: 'dark', modelSettings: { 'claude-opus-5-5': { effortLevel: 'xhigh' } } }));
-  assert.deepEqual(saveDefaultModel({ model: 'claude-sonnet-5-5', effort: 'high' }), { ok: true });
+  fs.writeFileSync(file, JSON.stringify({ model: 'opus', theme: 'dark', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' } } }));
+  assert.deepEqual(saveDefaultModel({ model: 'claude-sonnet-5-6', effort: 'high' }), { ok: true });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
-    model: 'sonnet', theme: 'dark', modelSettings: { 'claude-opus-5-5': { effortLevel: 'xhigh' }, 'claude-sonnet-5-5': { effortLevel: 'high' } },
+    model: 'sonnet', theme: 'dark', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' }, 'claude-sonnet-5-6': { effortLevel: 'high' } },
   });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'sonnet'); // el alias, como /model
   assert.deepEqual(saveDefaultModel({ model: 'claude-fable-5-2', effort: 'max' }), { ok: true });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'claude-fable-5-2'); // sin alias conocido, el id
   // Lo que no se puede leer no se sobrescribe; lo que no es válido no se guarda.
   fs.writeFileSync(file, '{ roto');
-  assert.equal(saveDefaultModel({ model: 'claude-opus-5-5', effort: 'low' }).ok, false);
+  assert.equal(saveDefaultModel({ model: 'claude-opus-5-6', effort: 'low' }).ok, false);
   assert.equal(fs.readFileSync(file, 'utf8'), '{ roto');
   assert.equal(saveDefaultModel({ model: 'opus; rm -rf', effort: 'low' }).ok, false);
-  assert.equal(saveDefaultModel({ model: 'claude-opus-5-5', effort: 'turbo' }).ok, false);
+  assert.equal(saveDefaultModel({ model: 'claude-opus-5-6', effort: 'turbo' }).ok, false);
 });
 
 test('el predeterminado de Claude Code se lee como id de modelo y su esfuerzo', (t) => {
@@ -357,8 +357,8 @@ test('el predeterminado de Claude Code se lee como id de modelo y su esfuerzo', 
   process.env.CLAUDE_CONFIG_DIR = dir;
   t.after(() => { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; });
   assert.deepEqual(defaultModel(), { model: null, effort: null }); // sin configuración
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'opus', modelSettings: { 'claude-opus-5-5': { effortLevel: 'xhigh' } } }));
-  assert.deepEqual(defaultModel(), { model: 'claude-opus-5-5', effort: 'xhigh' });
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'opus', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' } } }));
+  assert.deepEqual(defaultModel(), { model: 'claude-opus-5-6', effort: 'xhigh' });
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'claude-fable-5-2' }));
   assert.deepEqual(defaultModel(), { model: 'claude-fable-5-2', effort: null });
 });
@@ -382,8 +382,8 @@ test('con las familias que da Claude Code, el predeterminado se guarda como fami
   assert.deepEqual(saveDefaultModel({ model: 'claude-fable-5-2', effort: 'low' }, families), { ok: true });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'fable');
   assert.deepEqual(defaultModel(families), { model: 'claude-fable-5-2', effort: 'low' });
-  assert.deepEqual(saveDefaultModel({ model: 'claude-opus-5-5', effort: 'high' }, families), { ok: true });
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'claude-opus-5-5');
+  assert.deepEqual(saveDefaultModel({ model: 'claude-opus-5-6', effort: 'high' }, families), { ok: true });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'claude-opus-5-6');
   // Una lista que no vale (o un ajuste de otro tipo) no rompe nada.
   assert.deepEqual(saveDefaultModel({ model: 'opus', effort: 'low' }, 'x'), { ok: true });
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).model, 'opus');

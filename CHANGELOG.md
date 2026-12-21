@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.58.1 — 2026-12-22
+- Opus 5.6 y Sonnet 5.6 sustituyen a Opus 5.5 y Sonnet 5.5 al elegir el modelo de una pestaña. Las pestañas que tenían «Opus» o «Sonnet» pasan solas al nuevo; para verlos hace falta Claude Code 2.1.354 o posterior, que se actualiza solo.
+
 ## 0.58.0 — 2026-12-21
 - Nuevo botón «Git», al lado de Workflow: enseña de un vistazo la historia del proyecto, con la lista de commits y, a la izquierda, el árbol de ramas, la principal en azul y cada rama de su color.
 - Arriba ves en qué rama estás, cuántos commits lleva frente a la principal, cuántos archivos tienen cambios pendientes, cómo va frente a su rama remota y la última versión con etiqueta.
