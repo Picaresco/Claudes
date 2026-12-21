@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { createGitHistory, layoutLanes, parseRefs, countPending } = require('../src/main/git-history');
+const { createGitHistory, layoutLanes, parseRefs, parseBranches, countPending } = require('../src/main/git-history');
 const { registerGitIpc } = require('../src/main/git-ipc');
 const { findGit } = require('../src/main/git');
 const { tempDir } = require('./helpers');
@@ -204,6 +204,53 @@ test('una rama que recibe otra sigue con su color hasta abajo', () => {
   assert.equal(rows[5].color, 0);
 });
 
+test('las tarjetas de las ramas: lo que lleva cada una, dónde se separa de main y las que solo están en el servidor', { skip: noGit }, async (t) => {
+  const base = tempDir(t);
+  const r = repo(base);
+  const at = (rev) => run(r, 'rev-parse', rev).trim();
+  // Un «servidor» con una rama que aquí no está, y la copia de otra que sí.
+  const server = path.join(base, 'servidor.git');
+  run(base, 'init', '-q', '--bare', server);
+  run(r, 'remote', 'add', 'origin', server);
+  run(r, 'push', '-q', 'origin', 'main', 'vieja', 'vieja:solo-alli');
+  run(r, 'remote', 'set-head', 'origin', 'main');
+  const res = await createGitHistory().branches(r);
+  assert.equal(res.ok, true);
+  assert.equal(res.main, 'main');
+  assert.equal(res.more, 0);
+  const by = Object.fromEntries(res.branches.map((b) => [b.name, b]));
+  assert.deepEqual(Object.keys(by).sort(), ['arreglo', 'main', 'nueva', 'origin/solo-alli', 'vieja']); // ni origin/HEAD ni las copias
+  assert.equal(by.main.main, true);
+  // La tuya: tres commits propios (lo más nuevo, primero) y uno de main que le falta; se separa en la fusión.
+  assert.equal(by.nueva.current, true);
+  assert.deepEqual([by.nueva.ahead, by.nueva.behind], [3, 1]);
+  assert.deepEqual(by.nueva.own, ['Portada con carrusel', 'La portada se llama inicio', 'Botón de compra']);
+  assert.equal(by.nueva.base, at('main~1'));
+  assert.deepEqual([by.vieja.ahead, by.vieja.base], [1, at('v1.0.0')]);
+  // La que ya se unió no lleva nada suyo.
+  assert.deepEqual([by.arreglo.ahead, by.arreglo.own], [0, []]);
+  assert.equal(by['origin/solo-alli'].local, false);
+  assert.equal(by['origin/solo-alli'].ahead, 1);
+  // Si no se puede comparar, no se inventa.
+  const lost = await createGitHistory({ run: async (args, o) => (args[0] === 'rev-list' ? { ok: false, stdout: '' } : require('../src/main/git').runGit(args, o)) }).branches(r);
+  assert.equal(lost.branches.find((b) => b.name === 'nueva').ahead, null);
+  assert.deepEqual(await createGitHistory().branches(base), { ok: false }); // sin repositorio
+});
+
+test('con muchas ramas salen las de cambios más recientes, y siempre la principal y la tuya', async () => {
+  const hash = (i) => i.toString(16).padStart(40, '0');
+  const line = (name, i) => ['refs/heads/' + name, hash(i), 1000 - i, 'Ana', 'x', '', '', ''].join('\0');
+  const refs = [...Array.from({ length: 60 }, (_, i) => line(`r${i}`, i + 1)), line('mia', 90), line('main', 91)].join('\n');
+  const answers = { 'rev-parse': 'C:/p', 'symbolic-ref': 'mia', 'for-each-ref': refs, 'rev-list': '0 1', 'merge-base': hash(91), log: 'Algo' };
+  const res = await createGitHistory({ run: async (args) => ({ ok: true, stdout: answers[args[0]] }) }).branches('C:/p');
+  assert.equal(res.branches.length, 40);
+  assert.equal(res.more, 22);
+  assert.ok(res.branches.some((b) => b.main) && res.branches.some((b) => b.current) && res.branches.some((b) => b.name === 'r0'));
+  // Una rama del servidor enlazada a una de aquí con otro nombre no sale dos veces.
+  const twin = ['refs/heads/casa\0' + hash(1) + '\x001\0A\0x\0origin/trabajo\0gone\0', 'refs/remotes/origin/trabajo\0' + hash(1) + '\x001\0A\0x\0\0\0'].join('\n');
+  assert.deepEqual(parseBranches(twin).map((b) => [b.name, b.gone]), [['casa', true]]);
+});
+
 test('las referencias, los cambios pendientes y la forma de los datos', () => {
   assert.deepEqual(parseRefs('HEAD -> refs/heads/nueva, tag: refs/tags/v1, refs/remotes/origin/nueva, refs/remotes/origin/HEAD'), [
     { kind: 'head', name: 'HEAD' }, { kind: 'branch', name: 'nueva' }, { kind: 'tag', name: 'v1' }, { kind: 'remote', name: 'origin/nueva' },
@@ -218,6 +265,7 @@ test('los canales del panel: solo la ventana de la app y solo hashes de lo que s
   const fake = {
     history: async (folder, o) => { calls.push(['history', folder, o.scope]); return { ok: true, commits: [{ hash: 'a'.repeat(40) }] }; },
     commit: async (folder, hash) => { calls.push(['commit', folder, hash]); return { ok: true, hash }; },
+    branches: async (folder) => ({ ok: true, folder }),
   };
   let trusted = true;
   registerGitIpc({ ipcMain: { handle: (name, fn) => { handlers[name] = fn; } }, tabs: { get: (id) => (id === 't1' ? { folder: 'C:/p' } : null) }, isTrusted: () => trusted, git: fake });
@@ -227,7 +275,10 @@ test('los canales del panel: solo la ventana de la app y solo hashes de lo que s
   assert.deepEqual(await handlers['git:commit']({}, 't1', 'b'.repeat(40)), { ok: false }); // no estaba en la lista
   assert.deepEqual(await handlers['git:commit']({}, 't1', 'a'.repeat(7)), { ok: false });
   assert.deepEqual(await handlers['git:commit']({}, 't1', 'a'.repeat(40)), { ok: true, hash: 'a'.repeat(40) });
+  assert.deepEqual(await handlers['git:branches']({}, 't1'), { ok: true, folder: 'C:/p' });
+  assert.deepEqual(await handlers['git:branches']({}, 'otra'), { ok: false });
   trusted = false;
+  await assert.rejects(() => handlers['git:branches']({}, 't1'), /no permitido/);
   await assert.rejects(() => handlers['git:history']({}, 't1', {}), /no permitido/);
   await assert.rejects(() => handlers['git:commit']({}, 't1', 'a'.repeat(40)), /no permitido/);
 });

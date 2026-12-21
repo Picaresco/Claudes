@@ -75,7 +75,7 @@ npm start                         # la app desde el código
 | El escudo (seguridad por OpenRouter) | `guard.js`, `guard-key.js` (token cifrado), `guard-ipc.js`, `ui/guard.js` |
 | Claves en lo que escribe Claude o en lo que sale del equipo | `secrets.js`, `redact.js` |
 | SuperPowers | `superpowers.js`, `shell-changes.js`, `src/plugins/superpowers/` |
-| El panel «Git» (solo lee la historia) | `git-history.js` (lo que lee y el árbol, `layoutLanes`), `git-ipc.js`, `ui/git-panel.js` y `ui/git-words.js` (sus textos); pruebas, `git-historia.test.js` y `git-panel-textos.test.js` |
+| El panel «Git» (solo lee la historia) | `git-history.js` (lo que lee y el árbol, `layoutLanes`), `git-ipc.js`, `ui/git-panel.js`, `ui/git-branches.js` (las tarjetas de las ramas) y `ui/git-words.js` (sus textos); pruebas, `git-historia.test.js` y `git-panel-textos.test.js` |
 | Una parte de la ventana | `src/renderer/ui/<parte>.js`, `index.html`, `styles.css` (modo día y noche) |
 | Lo que se guarda | `store.js` (`state.json`, escritura atómica y copia) |
 | Actualización | `updater.js`, `install-update.js` |

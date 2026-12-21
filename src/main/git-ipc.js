@@ -1,5 +1,5 @@
-// Canales del panel «Git» (git-history.js): la historia del proyecto de una pestaña y el detalle de un
-// commit. Solo leen. Atienden solo a la ventana de ClaudHome (isTrusted) y miran siempre la carpeta de
+// Canales del panel «Git» (git-history.js): la historia del proyecto de una pestaña, sus ramas y el
+// detalle de un commit. Solo leen. Atienden solo a la ventana de ClaudHome (isTrusted) y miran siempre la carpeta de
 // la pestaña: la ventana no pasa rutas. Los registra ipc.js.
 // @ts-check
 const { createGitHistory, FULL_HASH } = require('./git-history');
@@ -9,7 +9,7 @@ const { createGitHistory, FULL_HASH } = require('./git-history');
  * @param {Pick<import('electron').IpcMain, 'handle'>} o.ipcMain
  * @param {Pick<InstanceType<typeof import('./tabs').Tabs>, 'get'>} o.tabs
  * @param {(event: any) => boolean} o.isTrusted ¿viene de la ventana de ClaudHome?
- * @param {Pick<ReturnType<typeof createGitHistory>, 'history' | 'commit'>} [o.git] (main.js le da el git de la app)
+ * @param {Pick<ReturnType<typeof createGitHistory>, 'history' | 'branches' | 'commit'>} [o.git] (main.js le da el git de la app)
  */
 function registerGitIpc({ ipcMain, tabs, isTrusted, git = createGitHistory() }) {
   const check = (e) => { if (!isTrusted(e)) throw new Error('no permitido'); };
@@ -30,6 +30,11 @@ function registerGitIpc({ ipcMain, tabs, isTrusted, git = createGitHistory() }) 
     const list = res && res.ok ? /** @type {{ commits?: { hash: string }[] }} */ (res).commits : null;
     if (Array.isArray(list) && asked.get(String(tabId)) === mine) seen.set(String(tabId), { folder, hashes: new Set(list.map((c) => c.hash)) });
     return res;
+  });
+  ipcMain.handle('git:branches', async (e, tabId) => {
+    check(e);
+    const folder = folderOf(tabId);
+    return folder ? git.branches(folder) : { ok: false };
   });
   ipcMain.handle('git:commit', async (e, tabId, hash) => {
     check(e);

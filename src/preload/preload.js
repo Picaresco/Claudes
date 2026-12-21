@@ -165,6 +165,7 @@ contextBridge.exposeInMainWorld('api', {
   voiceSet: (on) => ipcRenderer.invoke('voice:set', Boolean(on)),
   // El panel «Git» (git-ipc.js): solo lee. scope: 'all' | 'main' | 'mine'.
   gitHistory: (tabId, opts) => ipcRenderer.invoke('git:history', String(tabId), { scope: String((opts && opts.scope) || 'all'), limit: Number(opts && opts.limit) || 0 }),
+  gitBranches: (tabId) => ipcRenderer.invoke('git:branches', String(tabId)), // las tarjetas del lateral
   gitCommit: (tabId, hash) => ipcRenderer.invoke('git:commit', String(tabId), String(hash || '')),
 
   // Registro de depuración: interruptor y anotaciones de la interfaz.

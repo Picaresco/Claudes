@@ -439,13 +439,14 @@
     </div>
     <div id="git-chips" class="gp-chips" aria-live="polite"></div>
     <div id="git-main" class="gp-body">
+      <nav id="git-branches" class="gp-branches" aria-label="Ramas del proyecto"></nav>
       <div class="gp-list-box">
         <div id="git-list" class="gp-list" aria-label="Commits, lo más nuevo arriba"></div>
-        <div class="gp-foot"><span id="git-count"></span><button id="git-more" type="button" class="btn" hidden>Cargar anteriores</button></div>
+        <div class="gp-foot"><span id="git-count"></span><span id="git-where" aria-live="polite"></span><button id="git-more" type="button" class="btn" hidden>Cargar anteriores</button></div>
       </div>
       <aside class="gp-side">
         <div id="git-commit" class="gp-card" aria-live="polite"></div>
-        <div class="gp-help"><b>Cómo se lee</b><span>Arriba, lo más nuevo. Cada punto es un guardado (un commit) y cada color, una rama; la línea azul es la principal, la que se publica. Donde dos líneas se juntan, una rama se unió a otra.</span><span>Este panel solo enseña: para unir ramas, subir a GitHub o crear una pull request, pídeselo a Claude.</span></div>
+        <div class="gp-help"><b>Cómo se lee</b><span>Arriba, lo más nuevo. Cada punto es un guardado (un commit) y cada color, una rama; la línea azul es la principal, la que se publica. Donde dos líneas se juntan, una rama se unió a otra. Pulsa una rama de la izquierda para ir a su punto en la principal.</span><span>Este panel solo enseña: para unir ramas, subir a GitHub o crear una pull request, pídeselo a Claude.</span></div>
       </aside>
     </div>
     <div id="git-empty" class="gp-empty" hidden></div>

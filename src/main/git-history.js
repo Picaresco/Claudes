@@ -19,6 +19,7 @@ const LIMIT = 200; // commits que se leen de una vez
 const MAX_LIMIT = 2000; // con «Cargar anteriores», como mucho
 const MAX_FILES = 300; // archivos del detalle de un commit
 const MAX_BODY = 2000; // caracteres del mensaje largo
+const MAX_BRANCHES = 40; // tarjetas de ramas: las de cambios más recientes (cada una son hasta tres órdenes de git)
 const SCOPES = new Set(['all', 'main', 'mine']); // todas las ramas, solo main, solo la tuya
 const QUIET = ['--no-show-signature', '--no-use-mailmap', '--no-notes', '--no-color'];
 const FULL_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -65,6 +66,21 @@ function countPending(stdout) {
 function parseTrack(text) {
   const t = String(text || '');
   return { ahead: Number((t.match(/ahead (\d+)/) || [])[1] || 0), behind: Number((t.match(/behind (\d+)/) || [])[1] || 0), gone: t === 'gone' };
+}
+
+// La salida de for-each-ref para las tarjetas (una línea por rama, campos separados por NUL): las de este
+// equipo y las del servidor que no tienen copia aquí. Fuera, «origin/HEAD» (solo apunta a otra) y la
+// principal del servidor. → [{ name, local, hash, at, author, subject, upstream, gone }]
+function parseBranches(stdout, main = '') {
+  const all = String(stdout || '').split('\n').filter(Boolean).map((line) => {
+    const [ref, hash, at, author, subject, upstream, track, symref] = line.split('\0');
+    const local = ref.startsWith('refs/heads/');
+    return { name: ref.replace(/^refs\/(?:heads|remotes)\//, ''), local, hash: hash || '', at: Number(at) * 1000 || 0, author: (author || '').slice(0, 120), subject: (subject || '').slice(0, 300), upstream: upstream || '', gone: parseTrack(track).gone, points: Boolean(symref) };
+  }).filter((b) => FULL_HASH.test(b.hash) && !b.points);
+  const here = all.filter((b) => b.local);
+  const names = new Set([main, ...here.map((b) => b.name)].filter(Boolean));
+  const linked = new Set(here.map((b) => b.upstream).filter(Boolean));
+  return all.filter((b) => b.local || (!linked.has(b.name) && !names.has(b.name.replace(/^[^/]+\//, ''))));
 }
 
 // Los carriles del árbol, de arriba abajo (lo más nuevo, arriba). Cada fila dice en qué carril va su
@@ -203,6 +219,45 @@ function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), progr
     };
   }
 
+  // Las ramas, para las tarjetas del lateral: cuánto lleva cada una que la principal no tenga (ahead) y al
+  // revés (behind), los mensajes de lo suyo (own) y el último commit que comparten (base: donde se separan).
+  // Va aparte de history: son varias órdenes por rama, y la lista de commits no tiene que esperarlas.
+  async function branches(folder) {
+    if (!folder) return { ok: false };
+    const topRun = await git(['rev-parse', '--show-toplevel'], folder);
+    if (!topRun.ok) return { ok: false };
+    const top = topRun.stdout.trim();
+    const [sym, refsRun] = await Promise.all([
+      git(['symbolic-ref', '-q', '--short', 'HEAD'], top),
+      git(['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(objectname)%00%(committerdate:unix)%00%(authorname)%00%(contents:subject)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(symref)', 'refs/heads', 'refs/remotes'], top),
+    ]);
+    if (!refsRun.ok) return { ok: false };
+    const current = sym.ok ? sym.stdout.trim() : '';
+    const main = await mainBranch(top, parseBranches(refsRun.stdout).filter((b) => b.local));
+    const all = parseBranches(refsRun.stdout, main);
+    // La tuya y la principal, siempre y las primeras.
+    const rank = (b) => (b.local && b.name === current ? 0 : b.local && b.name === main ? 1 : 2);
+    const list = [0, 1, 2].flatMap((n) => all.filter((b) => rank(b) === n)).slice(0, MAX_BRANCHES);
+    const tip = (all.find((b) => b.local && b.name === main) || { hash: '' }).hash;
+
+    const measure = async (b) => {
+      const card = { ...b, current: b.local && b.name === current, main: b.local && b.name === main, ahead: /** @type {number | null} */ (null), behind: /** @type {number | null} */ (null), base: '', own: /** @type {string[]} */ ([]) };
+      if (!tip || card.main) return card;
+      const count = await git(['rev-list', '--left-right', '--count', `${tip}...${b.hash}`, '--'], top);
+      const [behind, ahead] = count.ok ? count.stdout.trim().split(/\s+/).map(Number) : [];
+      if (!Number.isFinite(ahead) || !Number.isFinite(behind)) return card; // no se sabe: la tarjeta no inventa nada
+      const [base, own] = await Promise.all([
+        ahead ? git(['merge-base', tip, b.hash], top) : { ok: true, stdout: b.hash }, // ya está toda en la principal
+        ahead ? git(['log', ...QUIET, '--no-merges', '-z', '-n3', '--format=%s', `${tip}..${b.hash}`, '--'], top) : { ok: true, stdout: '' },
+      ]);
+      return { ...card, ahead, behind, base: base.ok ? base.stdout.trim() : '', own: own.ok ? own.stdout.split('\0').map((s) => s.trim().slice(0, 200)).filter(Boolean) : [] };
+    };
+    // De seis en seis: en Windows cada orden es un programa que se abre.
+    const cards = [];
+    for (let i = 0; i < list.length; i += 6) cards.push(...await Promise.all(list.slice(i, i + 6).map(measure)));
+    return { ok: true, main, branches: cards, more: all.length - list.length };
+  }
+
   // El detalle de un commit: lo que dice y los archivos que cambió (con una fusión, frente a su primer
   // padre: lo que entró en la rama). hash: completo y comprobado por quien llama.
   async function commit(folder, hash) {
@@ -232,7 +287,7 @@ function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), progr
     return { ok: true, hash, author: author.slice(0, 120), at: Number(at) * 1000 || 0, subject: subject.slice(0, 300), body: body.join('\0').trim().slice(0, MAX_BODY), files: list, moreFiles: total > list.length, filesError: !files.ok };
   }
 
-  return { history, commit };
+  return { history, branches, commit };
 }
 
-module.exports = { createGitHistory, layoutLanes, parseRefs, countPending, FULL_HASH, LIMIT };
+module.exports = { createGitHistory, layoutLanes, parseRefs, parseBranches, countPending, FULL_HASH, LIMIT };

@@ -4,6 +4,14 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.59.0 — 2026-12-22
+- El panel «Git» tiene en el lateral una tarjeta por rama activa: qué trae, cuántos commits lleva por unir, cuántos le faltan de la principal y si está parada.
+- Al pulsar una rama, la lista va al punto de la principal donde se separa y resalta sus commits. Las que ya están unidas quedan plegadas debajo y llevan a donde se unieron.
+- Con la ventana estrecha, el panel «Git» vuelve a enseñar la lista de commits y la X se queda en su esquina.
+- Los avisos ya no tapan las últimas opciones de la rueda, y sus filas dejan de tocarse cuando no caben todas.
+- En modo día se leen mejor los textos de Codex de la barra inferior, y la terminal extra ya no enseña un recuadro de otro color.
+- La explicación de arriba en Workflow se lee en dos líneas en vez de cortarse.
+
 ## 0.58.2 — 2026-12-22
 - En el panel «Contexto», al cambiar algo con «Ver lo que recibe Claude» a la vista, el texto se prepara una sola vez en lugar de dos, y siempre ves lo último aunque una carpeta tarde en contestar.
 - Por dentro, el código queda más limpio: fuera los restos de Optimiza, estilos que ya no se usaban y piezas repetidas.

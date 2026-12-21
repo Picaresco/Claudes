@@ -31,6 +31,41 @@ test('las etiquetas de un commit: tu rama, main, «también en origin» si coinc
   assert.deepEqual(labels({ refs: [{ kind: 'head', name: 'HEAD' }] }, { branch: '' }), [{ kind: 'here', text: 'estás aquí (sin rama)' }]);
 });
 
+test('la tarjeta de una rama: qué trae, cuánto le falta y si ya está en main', async () => {
+  const { branchCard } = await load();
+  const now = new Date(2026, 11, 22, 12, 0).getTime();
+  const b = { name: 'portada', local: true, at: now - 3600000, subject: 'Carrusel', ahead: 3, behind: 1, own: ['Carrusel', 'Botón'], gone: false };
+  const open = branchCard(b, 'main', now);
+  assert.equal(open.state, 'open');
+  assert.equal(open.about, 'Trae: Carrusel y 2 commits más');
+  assert.equal(open.facts, '3 commits por unir · le falta 1 de main · hace 1 h');
+  assert.equal(branchCard({ ...b, ahead: 1, own: ['Carrusel'], behind: 0 }, 'main', now).about, 'Trae: Carrusel');
+  const card = (x) => branchCard({ ...b, ...x }, 'main', now);
+  assert.equal(card({ ahead: 0, own: [] }).state, 'merged');
+  assert.equal(card({ ahead: 0, own: [], current: true }).state, 'open'); // la tuya no se esconde entre las unidas
+  assert.match(card({ ahead: 0, behind: 0, own: [] }).about, /igual que main/);
+  assert.equal(card({ ahead: null, behind: null, own: [] }).state, 'unknown'); // sin comparar, no se inventa
+  assert.deepEqual(card({ at: now - 40 * 86400000 }).tags, [{ kind: 'still', text: 'parada' }]);
+  assert.deepEqual(card({ name: 'origin/portada', local: false }).tags, [{ kind: 'remote', text: 'solo en origin' }]);
+  assert.equal(card({ main: true }).state, 'main');
+});
+
+test('a dónde lleva cada rama: donde se separa de main o donde se unió, y sus propios commits', async () => {
+  const { branchPlace, joinPoint } = await load();
+  // main: a ← b ← m (une «arreglo»: x ← y) ← z ; «nueva» (n) sale de m. Lo más nuevo, arriba.
+  const c = (hash, main, ...parents) => ({ hash, main, parents });
+  const commits = [c('n', false, 'm'), c('z', true, 'm'), c('m', true, 'b', 'y'), c('y', false, 'x'), c('x', false, 'a'), c('b', true, 'a'), c('a', true)];
+  const nueva = branchPlace({ name: 'nueva', hash: 'n', ahead: 1, base: 'm' }, commits, 'z');
+  assert.deepEqual([nueva.target, [...nueva.own], nueva.text], ['m', ['n'], 'aquí se separa nueva']);
+  const arreglo = branchPlace({ name: 'arreglo', hash: 'y', ahead: 0, base: 'y' }, commits, 'z');
+  assert.deepEqual([arreglo.target, [...arreglo.own].sort(), arreglo.text], ['m', ['x', 'y'], 'aquí se unió arreglo']);
+  assert.equal(branchPlace({ name: 'vieja', hash: 'b', ahead: 0, base: 'b' }, commits, 'z').target, 'b'); // main siguió desde ella
+  assert.equal(branchPlace({ name: 'main', hash: 'z', main: true, ahead: null }, commits, 'z').target, 'z');
+  // Si su sitio no se ha leído aún, se dice, para cargar más.
+  assert.equal(branchPlace({ name: 'nueva', hash: 'n', ahead: 1, base: 'm' }, commits.slice(0, 2), 'z').target, '');
+  assert.equal(joinPoint(commits.slice(0, 3), 'y'), '');
+});
+
 test('las fechas, en corto', async () => {
   const { when } = await load();
   const now = new Date(2026, 11, 21, 15, 0).getTime();
