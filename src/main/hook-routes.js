@@ -20,35 +20,9 @@ const NOTICE_LIMIT = 1700;
 //   tellLeftOut(tabId, file, cwd), opinionTool (el nombre completo de la herramienta de segunda opinión),
 //   logHooks (escribir cada aviso en la consola, solo al probar) y parts() → { netlog, autoBackground,
 //   review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator,
-//   planTracker, limits, growth, secrets, style, stopFlow, voiceCall }.
-// Lo que el compañero de voz cuenta cuando Claude espera al usuario en la pantalla. → { text, soft } o null.
-// Las opciones de un permiso no se dicen aquí: cambian con cada versión de Claude Code (la 2.1.353 da tres
-// para crear un archivo y otras para una orden), así que la ventana las lee de la pantalla (voice-call.js).
-function voiceNeed(event) {
-  if (event.event === 'PreToolUse' && event.toolName === 'AskUserQuestion' && Array.isArray(event.ask)) {
-    const text = event.ask.map((q) => {
-      const opts = q.options.length ? ` Opciones (${q.options.length}${q.multi ? ', se pueden elegir varias' : ''}): ${q.options.map((o, i) => `${i + 1}) ${o}`).join('; ')}.` : '';
-      return `Claude pregunta: «${q.question}»${opts}`;
-    }).join('\n');
-    return { text, soft: false };
-  }
-  if (event.event === 'PermissionRequest') {
-    if (event.toolName === 'AskUserQuestion') return null; // ya se contó con sus opciones
-    if (event.toolName === 'ExitPlanMode') return { text: 'Claude enseña su plan en la pantalla y pregunta si lo apruebas o sigue planeando.', soft: false };
-    if (!event.toolName) return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: false };
-    const input = (event.narr && event.narr.input) || {};
-    const what = String(input.description || input.file || input.command || input.url || input.summary || '').slice(0, 160);
-    return { text: `Claude pide permiso para usar ${event.toolName}${what ? ` (${what})` : ''}.`, soft: false };
-  }
-  if (event.event === 'Notification' && ['permission_prompt', 'elicitation_dialog', 'agent_needs_input'].includes(event.notificationType)) {
-    return { text: event.message || 'Claude necesita una respuesta en la pantalla.', soft: true };
-  }
-  return null;
-}
-
+//   planTracker, limits, growth, secrets, style, stopFlow }.
 function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, opinionTool, logHooks = false, parts }) {
   const tabLabel = (id) => tabs.label(id);
-  const lastSaid = new Map(); // pestaña → lo último que ha dicho Claude al pararse (para la voz)
 
   // El usuario ha parado a Claude (Esc o un permiso rechazado): con Claude Code 2.1.335 o posterior
   // llega el hook Interrupt; con las anteriores, lo descubre interrupted.js. Se le dice a todo.
@@ -66,7 +40,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
 
   // Cada aviso, al llegar (antes de contestarlo): a quién le interesa.
   function onEvent(tabId, event) {
-    const { netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator, planTracker, limits, stopFlow, voiceCall } = parts();
+    const { netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator, planTracker, limits, stopFlow } = parts();
     if (logHooks) console.log('[hook]', event.event, event.prompt ? `«${event.prompt}»` : '');
     log(`hook de ${tabLabel(tabId)}: ${event.event}${event.toolName ? ` ${event.toolName}` : ''}${event.notificationType ? ` ${event.notificationType}` : ''}`);
     // El «Log» escribe en disco y puede leer la carpeta del proyecto: se hace después de
@@ -92,12 +66,6 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
       turnsOpen.add(tabId);
     }
     if (event.event === 'StopFailure') turnsOpen.delete(tabId); // el Stop, al contestarlo (puede retenerse)
-    // En una conversación por voz, el compañero cuenta lo que Claude espera en la pantalla: la pregunta con
-    // sus opciones o el permiso que pide (voice-call.js). El aviso de Claude Code que llega después del
-    // mismo permiso no se repite (soft).
-    const need = voiceCall ? voiceNeed(event) : null;
-    if (need) voiceCall.needsYou(tabId, need.text, { soft: need.soft });
-    if (voiceCall) voiceCall.progress(tabId, event); // cómo va Claude, por si el usuario lo pregunta
     if (newTurn) {
       review.turnStarted(tabId, event.prompt, event.request);
       testcheck.turnStarted(tabId, event.prompt);
@@ -154,9 +122,6 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
     if (!event.relayed) setImmediate(() => narrator.event(tabId, forActivity));
     if (planTracker) planTracker.event(tabId, forActivity); // el plan, al pie del panel
 
-    // Lo último que ha dicho Claude, para el compañero de voz al terminar del todo (respond): el aviso
-    // que va a la ventana ya no lo lleva.
-    if (event.event === 'Stop') lastSaid.set(tabId, event.narr ? event.narr.last : null);
     delete event.narr; // solo para el panel «Actividad»
     delete event.testRuns; // solo para la ficha del plan
     send('hook', tabId, event);
@@ -202,7 +167,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
   // edición de Claude, los avisos de buenas prácticas: si el archivo ha crecido hasta un escalón
   // (growth.js) o si lleva una clave escrita (secrets.js).
   const respond = async (tabId, eventName, event, signal) => {
-    const { planTracker, superpowers, testcheck, claims, review, loops, contexts, growth, secrets, style, voiceCall } = parts();
+    const { planTracker, superpowers, testcheck, claims, review, loops, contexts, growth, secrets, style } = parts();
     // Antes de cada herramienta que puede cambiar algo, el plan mira lo que cambió la anterior
     // (plan-files.js): como mucho 1,5 s, y casi siempre ya está mirado.
     if (eventName === 'PreToolUse') {
@@ -217,11 +182,7 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
       else if (event.testsAsk) answer = await testcheck.answer(tabId);
       else answer = await (event.claimAsk ? claims.answer(tabId) : review.onStop(tabId, event, signal));
       // El turno solo acaba si no se le retiene (no se deshace una mejora ni se crea un git local con Claude trabajando).
-      if (!(answer && answer.decision === 'block')) {
-        turnsOpen.delete(tabId);
-        if (voiceCall) voiceCall.turnDone(tabId, lastSaid.get(tabId)); // el compañero de voz cuenta lo que ha hecho
-        lastSaid.delete(tabId);
-      }
+      if (!(answer && answer.decision === 'block')) turnsOpen.delete(tabId);
       return answer;
     }
     // La tercera vez seguida que falla la misma orden: que pare y piense (loops.js).
@@ -268,10 +229,6 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
     // SuperPowers y una petición que parece un fallo: reproducirlo antes de arreglarlo.
     const bug = event && event.agentReport ? null : superpowers.bugHint(tabId);
     if (bug) lines.push(bug);
-    // Conversación por voz: con el primer mensaje de cada llamada, que habla por voz con Amancio; y con cada
-    // encargo de Amancio, las palabras exactas del usuario (voice-call.js).
-    const voice = voiceCall && !(event && event.agentReport) ? voiceCall.promptNote(tabId, event && event.prompt) : null;
-    if (voice) lines.push(voice);
     return lines.length ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: lines.join('\n\n') } } : null;
   };
 

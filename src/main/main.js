@@ -4,7 +4,7 @@
 // vez en una sesión (session-events.js), el git de SuperPowers (git-here.js), el entorno de los
 // ayudantes (account-env.js), el cierre (shutdown.js), lo que se sabe de cada pestaña (tabs.js) y de
 // Codex (codex-state.js), y los canales con la interfaz (ipc.js y los *-ipc.js de cada área).
-const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, Menu, clipboard, shell, screen, net, nativeImage, powerMonitor, session, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const pty = require('node-pty');
@@ -58,12 +58,6 @@ const { Tabs } = require('./tabs');
 const { createStopFlow } = require('./stop-flow');
 const { createGuard } = require('./guard');
 const { createGuardKey, validKey } = require('./guard-key');
-const { createVoiceCall } = require('./voice-call');
-const { createWhisper } = require('./whisper-local');
-const { createWindowsVoice } = require('./windows-voice');
-const { createPiper } = require('./piper-local');
-const { createScreenCapture } = require('./screen-capture');
-const { createCompanion } = require('./voice-companion');
 const { createAppLog, localStamp } = require('./applog');
 const { gitBash, shellList, childEnv } = require('./shells');
 const { createPtys } = require('./ptys');
@@ -105,7 +99,6 @@ let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (s
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
 let guardKeys = null; // el token de OpenRouter de los «Agentes de seguridad», cifrado (guard-key.js)
-let voiceCall = null; // la conversación por voz: Whisper local y Amancio (voice-call.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
@@ -281,7 +274,7 @@ const { createPty, startingWith } = createLauncher({
 // creado llega como null.
 const shutdownParts = () => ({
   app, ptys, profiles, codex, codexState, codexUpdate, ideas,
-  stopCards, narrator, workflow, hookServer, limits, systemUsage, updater, store, voiceCall,
+  stopCards, narrator, workflow, hookServer, limits, systemUsage, updater, store,
 });
 
 if (!app.requestSingleInstanceLock()) {
@@ -352,29 +345,6 @@ if (!app.requestSingleInstanceLock()) {
     // El token de OpenRouter de los «Agentes de seguridad», cifrado en la carpeta de datos (guard-key.js).
     guardKeys = createGuardKey({ safeStorage, file: path.join(app.getPath('userData'), 'openrouter.key') });
     guardKeys.ready(); // se descifra ya, una vez: hasta entonces el escudo solo tiene la variable de entorno
-    // La conversación por voz (voice-call.js): Whisper en el equipo, fuera de OneDrive (en pruebas, con
-    // los datos aparte), y el compañero con Haiku y la cuenta del usuario, como los demás ayudantes.
-    const voiceRecord = (entry) => { if (netlog) netlog.record(entry); };
-    let amancioCodex = null; // el Codex de Amancio (codex.js startCompanionServer)
-    const voiceRoot = () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz'));
-    // La voz, apagada en las versiones publicadas hasta que el usuario decida sacarla (lo pidió el
-    // 2026-12-21, tras publicarse sin querer en la 0.57.0): para probarla, CLAUDES_VOICE=1.
-    voiceCall = createVoiceCall({
-      enabled: process.env.CLAUDES_VOICE === '1',
-      whisper: createWhisper({ root: voiceRoot, log: appLog, netlog: voiceRecord }),
-      piper: createPiper({ root: voiceRoot, log: appLog, netlog: voiceRecord }), // la voz del compañero
-      // La decisión, siempre con Haiku y la suscripción del usuario (decisión del usuario del 2026-12-21).
-      // Amancio: con Codex si está instalado (su propio proceso, que se abre con la primera llamada) y, si no, Haiku.
-      companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, codex: () => { if (!codex.findCodex()) return null; if (!amancioCodex) amancioCodex = codex.startCompanionServer(appLog); return amancioCodex; } }),
-      windowsVoice: createWindowsVoice({ log: appLog }),
-      // La foto de la pantalla, con las imágenes pegadas; el permiso, en state.json (voiceScreen).
-      screenCapture: createScreenCapture({ desktopCapturer, screen, dir: () => path.join(app.getPath('temp'), 'Claudes-pegado'), stamp: localStamp }),
-      screenConsent: { get: () => { const v = store.get('voiceScreen'); return typeof v === 'boolean' ? v : undefined; }, set: (on) => store.set('voiceScreen', on) },
-      send, log: appLog,
-      awake: (on) => { const w = wm && wm.win; if (w && !w.isDestroyed()) w.webContents.setBackgroundThrottling(!on); },
-      netlog: voiceRecord,
-      projectOf: (tabId) => { const tab = tabs.get(tabId) || {}; return tab.name || (tab.folder ? path.basename(tab.folder) : ''); },
-    });
     // Codex como segundo revisor (review.js): se crea antes que el servidor de hooks.
     review = createReview({
       model: () => models.codexModel('review'),
@@ -487,7 +457,7 @@ if (!app.requestSingleInstanceLock()) {
       logHooks: DEV && Boolean(process.env.CLAUDES_LOG_HOOKS),
       parts: () => ({
         netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts,
-        narrator, planTracker, limits, growth, voiceCall, secrets, style, stopFlow,
+        narrator, planTracker, limits, growth, secrets, style, stopFlow,
       }),
     });
     hookServer = hooks.server;
@@ -656,7 +626,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
-      sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, voiceCall, style, limits, systemUsage, web,
+      sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, style, limits, systemUsage, web,
       previewer, netlog, updater, restartToUpdate, optimizeUndo, narrator, workflow, planTracker, ideas, powerStats, gitHistory, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();

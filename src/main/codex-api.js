@@ -12,10 +12,6 @@
 
 // Lo que se apaga: las funciones de Codex que actúan fuera de él o traen cosas del usuario.
 const OFF = ['computer_use', 'browser_use', 'browser_use_external', 'in_app_browser', 'apps', 'image_generation', 'plugins', 'hooks', 'remote_plugin', 'in_app_local_automation', 'skill_mcp_dependency_install', 'memories', 'goals', 'tool_suggest'];
-// El compañero de voz, además: sin ejecutar órdenes ni abrir archivos de imagen por su cuenta (la foto
-// de la pantalla se la pasa ClaudHome), sin agentes ni esperas. Comprobado con Codex 0.179.0 («codex
-// features list»): todas existen y salen apagadas en config/read.
-const COMPANION_OFF = ['shell_tool', 'unified_exec', 'view_image', 'multi_agent', 'sleep_tool', 'shell_snapshot'];
 const SERVER_NAME = /^[\w-]{1,64}$/;
 const IDLE = 90 * 1000;
 const START_TIMEOUT = 30 * 1000;
@@ -37,23 +33,21 @@ function mcpServers(text) {
 }
 
 // Con qué se lanza el servidor, o null si no se puede aislar.
-// extraOff: más funciones que apagar (las del compañero de voz: ejecutar órdenes y abrir imágenes).
-function serverArgs(configText, extraOff = []) {
+function serverArgs(configText) {
   const servers = mcpServers(configText);
   if (!servers) return null;
-  return ['app-server', ...[...OFF, ...extraOff].flatMap((f) => ['--disable', f]), ...servers.flatMap((n) => ['-c', `mcp_servers.${n}.enabled=false`]), '-c', 'notify=[]'];
+  return ['app-server', ...OFF.flatMap((f) => ['--disable', f]), ...servers.flatMap((n) => ['-c', `mcp_servers.${n}.enabled=false`]), '-c', 'notify=[]'];
 }
 
 // ¿La configuración efectiva (config/read) está aislada? Ningún servidor MCP encendido, sin
-// «notify» y sin ninguna de las funciones apagadas encendida. Las de extraOff tienen que salir apagadas
-// de verdad (false): si esa versión no las conoce, no se da por aislado.
-function isolatedConfig(config, extraOff = []) {
+// «notify» y sin ninguna de las funciones apagadas encendida.
+function isolatedConfig(config) {
   if (!config || typeof config !== 'object') return false;
   const servers = config.mcp_servers && typeof config.mcp_servers === 'object' ? Object.values(config.mcp_servers) : [];
   if (servers.some((s) => !s || s.enabled !== false)) return false;
   if (Array.isArray(config.notify) && config.notify.length) return false;
   const features = config.features && typeof config.features === 'object' ? config.features : {};
-  return !OFF.some((f) => features[f] === true) && extraOff.every((f) => features[f] === false);
+  return !OFF.some((f) => features[f] === true);
 }
 
 const NONE = { ok: false, code: null, text: '', log: '', message: '', failure: '', seconds: 0, aborted: false, timedOut: false, blocked: false, partial: false };
@@ -61,7 +55,7 @@ const keepTail = (text, max) => (text.length > max ? text.slice(-max) : text);
 
 // launch(args): lanza Codex con esos argumentos (el proceso) · configText(): su config.toml ·
 // authStamp(): huella de su sesión (si cambia, se abre otro proceso) · gate: codex-gate.js.
-function createCodexServer({ launch, configText = () => '', authStamp = () => null, gate, log = () => {}, idleMs = IDLE, now = Date.now, extraOff = [] }) {
+function createCodexServer({ launch, configText = () => '', authStamp = () => null, gate, log = () => {}, idleMs = IDLE, now = Date.now }) {
   // proc: el proceso al que van las consultas nuevas. Uno «retirado» (otra cuenta, o un turno que no
   // atendió la interrupción) ya no recibe nada y se cierra en cuanto acaben las suyas.
   let proc = null;
@@ -137,7 +131,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
 
   async function open() {
     if (closed) return null;
-    const args = serverArgs(configText(), extraOff);
+    const args = serverArgs(configText());
     if (!args) { say('Codex: hay un servidor MCP en su configuración que ClaudHome no sabe apagar; se usa el camino de siempre'); return null; }
     let child;
     try { child = launch(args); } catch { return null; }
@@ -168,7 +162,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
       await call(p, 'initialize', { clientInfo: { name: 'claudhome', title: 'ClaudHome', version: '1' } }, START_TIMEOUT);
       send(p, { method: 'initialized' });
       const conf = await call(p, 'config/read', { includeLayers: false }, START_TIMEOUT);
-      if (!isolatedConfig(conf && conf.config, extraOff)) {
+      if (!isolatedConfig(conf && conf.config)) {
         say('Codex: su servidor no queda aislado de la configuración del usuario; se usa el camino de siempre');
         kill(p);
         return null;
@@ -300,100 +294,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
   }
 
   const text = (t) => ({ type: 'text', text: String(t), text_elements: [] });
-
-  // Una conversación que se queda abierta (la del compañero de voz durante una llamada): un hilo efímero
-  // con sus instrucciones (developerInstructions) y un turno por mensaje, de uno en uno, con los trozos de
-  // la respuesta según llegan (item/agentMessage/delta). Medido el 2026-12-20 con gpt-6-luna en «medium»:
-  // primera palabra a los 0,79 s de mediana y respuesta entera a los 1,8 s. Mientras está abierta, el
-  // proceso no se cierra por estar parado. → { ask, close, open } o null si no se puede.
-  async function chat({ cwd, model = null, effort = null, instructions = '' }) {
-    const p = await ensure();
-    if (!p) return null;
-    p.active += 1;
-    clearTimeout(p.idle);
-    let threadId = null;
-    let ended = false;
-    let current = null; // el turno en marcha
-    const close = () => {
-      if (ended) return;
-      ended = true;
-      if (current) current.finish('closed');
-      if (threadId) { p.threads.delete(threadId); if (!p.dead) call(p, 'thread/unsubscribe', { threadId }).catch(() => {}); }
-      p.active -= 1;
-      settled(p);
-    };
-    try {
-      const th = await call(p, 'thread/start', { ...(model ? { model } : {}), modelProvider: 'openai', cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true, ...(instructions ? { developerInstructions: String(instructions) } : {}) });
-      threadId = th && th.thread && th.thread.id;
-    } catch { /* abajo */ }
-    if (!threadId) { close(); return null; }
-    // Un turno cada vez: el siguiente no empieza hasta que el anterior acaba de verdad. Si uno pasa de
-    // tiempo, se le contesta a quien preguntó, se interrumpe y se espera a que Codex lo cierre (su final
-    // no se mezcla con el siguiente); si ni así acaba, la conversación se cierra.
-    p.threads.set(threadId, {
-      event(m) {
-        const c = current;
-        if (!c) return;
-        const it = m.params && m.params.item;
-        if (m.method === 'item/agentMessage/delta' && m.params && typeof m.params.delta === 'string' && !c.answered) { c.text += m.params.delta; try { c.onDelta(m.params.delta); } catch { /* de quien escucha */ } }
-        if (m.method === 'item/completed' && it && it.type === 'agentMessage' && typeof it.text === 'string') c.text = it.text;
-        if (m.method === 'error' && m.params && m.params.error) c.failure = String(m.params.error.message || c.failure);
-        if (m.method === 'turn/completed' && m.params && m.params.turn) {
-          if (m.params.turn.error && m.params.turn.error.message) c.failure = String(m.params.turn.error.message);
-          c.finish(m.params.turn.status);
-        }
-      },
-      gone() { close(); },
-    });
-    let queue = Promise.resolve();
-    // Un mensaje: el texto y, si se dan, imágenes del equipo (rutas completas, como la foto de la
-    // pantalla) y un esquema para la respuesta. → { ok, text, failure, unavailable }.
-    function ask({ prompt, images = [], schema = null, onDelta = () => {}, timeout = 30000 }) {
-      let answer;
-      const answered = new Promise((resolve) => { answer = resolve; });
-      const turn = () => new Promise((release) => {
-        if (ended || p.dead) { answer({ ok: false, text: '', failure: 'Codex se ha cerrado', unavailable: true }); release(); return; }
-        const c = {
-          text: '', failure: '', onDelta, turnId: null, answered: false, over: false, late: false, timer: null, grace: null,
-          reply(status) {
-            if (c.answered) return;
-            c.answered = true;
-            const ok = status === 'completed';
-            answer({ ok, text: c.text.trim(), failure: ok ? '' : c.failure || `Codex no ha terminado (${status})`, unavailable: status === 'closed' });
-          },
-          finish(status) {
-            c.reply(status);
-            if (c.over) return;
-            c.over = true;
-            clearTimeout(c.timer);
-            clearTimeout(c.grace);
-            if (current === c) current = null;
-            release();
-          },
-        };
-        current = c;
-        c.timer = setTimeout(() => {
-          c.reply('timeout');
-          c.late = true; // si aún no se sabe su número, se interrumpe en cuanto llegue
-          if (c.turnId) call(p, 'turn/interrupt', { threadId, turnId: c.turnId }).catch(() => {});
-          c.grace = setTimeout(() => { c.finish('timeout'); close(); }, INTERRUPT_GRACE);
-          if (c.grace.unref) c.grace.unref();
-        }, timeout);
-        call(p, 'turn/start', { threadId, input: [text(prompt), ...images.map((path) => ({ type: 'localImage', path }))], ...(effort ? { effort } : {}), ...(schema ? { outputSchema: schema } : {}) })
-          .then((st) => {
-            c.turnId = (st && st.turn && st.turn.id) || null;
-            if (c.late && c.turnId && !c.over) call(p, 'turn/interrupt', { threadId, turnId: c.turnId }).catch(() => {});
-          })
-          .catch((err) => { c.failure = String((err && err.message) || err); c.finish('failed'); });
-      });
-      queue = queue.then(turn, turn);
-      return answered;
-    }
-    return { ask, close, get open() { return !ended && !p.dead; } };
-  }
-
   return {
-    chat,
     // Una consulta: el texto, y si se dan, imágenes y audios del equipo (rutas completas).
     ask: ({ prompt, images = [], audios = [], ...rest }) => run({
       ...rest,
@@ -415,4 +316,4 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
   };
 }
 
-module.exports = { createCodexServer, serverArgs, isolatedConfig, mcpServers, OFF, COMPANION_OFF };
+module.exports = { createCodexServer, serverArgs, isolatedConfig, mcpServers, OFF };

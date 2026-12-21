@@ -99,7 +99,6 @@ test('la ventana abre en el modo guardado y cambia su fondo al pulsar el botón'
       this.webContents = new EventEmitter();
       this.webContents.send = () => {};
       this.webContents.setWindowOpenHandler = () => {};
-      this.webContents.session = { setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {} };
     }
     loadFile() { return undefined; }
     show() {}

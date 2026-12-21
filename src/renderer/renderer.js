@@ -1,13 +1,12 @@
 // Interfaz de Claudes: pestañas, vista dividida, terminal extra, recientes y avisos.
 // Este archivo es la entrada: restaura el estado guardado y conecta los módulos de ui/.
-import { wireActivity, setActivity, activityShown, showActivity } from './ui/activity.js';
+import { wireActivity, setActivity } from './ui/activity.js';
 import { wireSuperpowers, setSuperpowers } from './ui/superpowers.js';
 import { ignite } from './ui/sp-ignite.js';
 import { wireIdeas, setIdea } from './ui/ideas.js';
 import { wireZoom } from './ui/zoom.js';
 import { wireBackground } from './ui/background.js';
-import { wireTheme, themeMode, setMode } from './ui/theme.js';
-import { wireVoice, setAppControls } from './ui/voice-call.js';
+import { wireTheme } from './ui/theme.js';
 import { wireAccounts } from './ui/accounts.js';
 import { savedMark } from './ui/account-switch.js';
 import { wireInstructions } from './ui/instructions.js';
@@ -19,13 +18,13 @@ import { EFFORT_LEVELS } from './ui/constants.js';
 import { renderCodex, codexInfo } from './ui/codex.js';
 import { setOptimizeHint } from './ui/optimize.js';
 import { COLORS, BASE_FONT, MAX_RECENTS } from './ui/constants.js';
-import { addToContext, addLinks, toggleContext } from './ui/context.js';
+import { addToContext, addLinks } from './ui/context.js';
 import { renderDebug } from './ui/debug.js';
 import { api, $ } from './ui/dom.js';
 import { wireTabs, wireChrome, wireDialog, wireKeyboard } from './ui/events.js';
 import { setLimitsSnap, renderPlanLimits } from './ui/limits.js';
 import { wireLog } from './ui/log.js';
-import { wireWorkflow, workflowNote, workflowShownFor } from './ui/workflow.js';
+import { wireWorkflow } from './ui/workflow.js';
 import { wireGit } from './ui/git-panel.js';
 import { baseName } from './ui/newtab.js';
 import { wireRainbow } from './ui/rainbow.js';
@@ -34,7 +33,6 @@ import { renderTabs, renderStatusbar, layout } from './ui/render.js';
 import { onHook, onPtyExit, onReviewResult } from './ui/session-events.js';
 import { createView } from './ui/sessions.js';
 import { sleepAfterMs, setSleepAfterMs, sleepIdleSessions } from './ui/sleep.js';
-import { toggleExtra } from './ui/views.js';
 import { S, views, terms, info, setInfo, byId, clamp, touchMru, toast, save, folders } from './ui/state.js';
 import { setStatus } from './ui/status.js';
 import { activate, closeAll } from './ui/tabs.js';
@@ -223,32 +221,6 @@ async function init() {
   wireZoom();
   wireBackground(); // al pulsar «En segundo plano», la lista con lo que sigue y su tiempo
   wireTheme(); // el botón del sol y la luna: modo día o noche
-  wireVoice(); // «Hablar»: la conversación por voz (ui/voice-call.js)
-  // Lo de ClaudHome que Amancio puede manejar cuando el usuario se lo pide por voz: lo mismo que pulsar
-  // cada botón, en la pestaña de la llamada. El flujo se abre de la pestaña que se ve: antes, se va a ella.
-  setAppControls({
-    status: (tabId) => {
-      const tab = byId(tabId);
-      return {
-        superpowers: Boolean(tab && tab.superpowers === true),
-        workflow: workflowShownFor(tabId), workflowNote: workflowNote(tabId),
-        context: Boolean(tab && tab.contextOpen),
-        activity: activityShown(),
-        terminal: Boolean(tab && tab.extraOpen),
-        day: themeMode() === 'day',
-      };
-    },
-    superpowers: (tabId, on) => setSuperpowers(tabId, on),
-    workflow: (tabId, on) => {
-      if (!on) { $('#dlg-workflow').close(); return; }
-      if (S.activeId !== tabId) activate(tabId);
-      $('#btn-workflow').click();
-    },
-    context: (tabId, on) => { const view = views.get(tabId); if (view) toggleContext(view, on); },
-    activity: (_tabId, on) => showActivity(on),
-    terminal: (tabId, on) => { const view = views.get(tabId); if (view && Boolean(view.tab.extraOpen) !== on) toggleExtra(view); },
-    day: (_tabId, on) => setMode(on ? 'day' : 'night'),
-  });
   wireAccounts();
   wireInstructions().catch((err) => api.log(`instrucciones: ${err.message}`));
   wireGuard().catch((err) => api.log(`agentes de seguridad: ${err.message}`)); // el escudo y su token

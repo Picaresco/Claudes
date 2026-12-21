@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { createGate } = require('../src/main/codex-gate');
-const { createCodexServer, serverArgs, isolatedConfig, COMPANION_OFF } = require('../src/main/codex-api');
+const { createCodexServer, serverArgs, isolatedConfig } = require('../src/main/codex-api');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-api-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -62,8 +62,6 @@ process.stdin.on('data', (d) => {
         if (m.method === 'review/start') {
           item(threadId, { type: 'exitedReviewMode', id: 'r', review: 'Resumen.\\n\\nFull review comments:\\n\\n- [P1] Algo — a.js:1-1\\n  Explicación.' });
         } else {
-          // La respuesta también a trozos, como la manda Codex (lo usa la conversación del compañero).
-          for (const delta of ['Respuesta ', 'a: ' + text]) say({ method: 'item/agentMessage/delta', params: { threadId, turnId: 't-' + threadId, itemId: 'a1', delta } });
           item(threadId, { type: 'agentMessage', id: 'a0', text: 'borrador' });
           item(threadId, { type: 'agentMessage', id: 'a1', text: 'Respuesta a: ' + text });
         }
@@ -84,11 +82,11 @@ const requests = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(
 const sent = (method) => requests().filter((r) => r.method === method);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function make(t, { env = {}, idleMs = 60000, configText = '', gate = createGate(), stamp = () => 1, extraOff = [] } = {}) {
+function make(t, { env = {}, idleMs = 60000, configText = '', gate = createGate(), stamp = () => 1 } = {}) {
   fs.rmSync(log, { force: true });
   const launched = [];
   const server = createCodexServer({
-    gate, idleMs, configText: () => configText, authStamp: stamp, extraOff,
+    gate, idleMs, configText: () => configText, authStamp: stamp,
     launch: (args) => { launched.push(args); return spawn(process.execPath, [FAKE, ...args], { env: { ...process.env, ...env }, windowsHide: true }); },
     log: () => {},
   });
@@ -388,74 +386,3 @@ test('si un turno no atiende la interrupción, los de las otras pestañas termin
   assert.equal((await server.ask({ cwd: tmp, prompt: 'siguiente', timeout: 10000 })).ok, true);
   assert.equal(launched.length, 2); // lo siguiente, en otro Codex
 });
-
-// ── La conversación del compañero de voz (chat) ──
-const OFF_CONFIG = (value) => JSON.stringify({ mcp_servers: {}, notify: [], features: Object.fromEntries(COMPANION_OFF.map((f) => [f, value])) });
-
-test('el compañero: su Codex se lanza sin ejecutar órdenes ni abrir imágenes, y solo vale si salen apagadas', () => {
-  const args = serverArgs('', COMPANION_OFF).join(' ');
-  for (const f of ['shell_tool', 'unified_exec', 'view_image']) assert.ok(args.includes(`--disable ${f}`), f);
-  assert.equal(isolatedConfig(JSON.parse(OFF_CONFIG(false)), COMPANION_OFF), true);
-  // Si esa versión no las conoce (no salen) o salen encendidas, no se da por aislado.
-  assert.equal(isolatedConfig({ mcp_servers: {}, notify: [], features: {} }, COMPANION_OFF), false);
-  assert.equal(isolatedConfig(JSON.parse(OFF_CONFIG(true)), COMPANION_OFF), false);
-  assert.equal(isolatedConfig({ mcp_servers: {}, notify: [], features: {} }), true); // el de siempre, como antes
-});
-
-test('el compañero: una conversación abierta, con sus instrucciones, turnos en orden, trozos, imagen y esquema', async (t) => {
-  const { server } = make(t, { env: { FALSO_CONFIG: OFF_CONFIG(false) }, extraOff: COMPANION_OFF });
-  const chat = await server.chat({ cwd: tmp, model: 'gpt-6-luna', effort: 'medium', instructions: 'Eres el compañero.' });
-  assert.ok(chat && chat.open);
-  const started = sent('thread/start');
-  assert.equal(started.length, 1);
-  assert.equal(started[0].params.developerInstructions, 'Eres el compañero.');
-  assert.equal(started[0].params.sandbox, 'read-only');
-  assert.equal(started[0].params.ephemeral, true);
-  const deltas = [];
-  const schema = { type: 'object' };
-  // Dos a la vez: el segundo espera a que acabe el primero (un turno cada vez en el hilo).
-  const [a, b] = await Promise.all([
-    chat.ask({ prompt: 'hola', schema, onDelta: (d) => deltas.push(d) }),
-    chat.ask({ prompt: 'mira', images: [path.join(tmp, 'foto.png')] }),
-  ]);
-  assert.deepEqual([a.ok, a.text], [true, 'Respuesta a: hola']);
-  assert.deepEqual(deltas, ['Respuesta ', 'a: hola']);
-  assert.equal(b.ok, true);
-  const turns = sent('turn/start');
-  assert.equal(turns.length, 2);
-  assert.equal(sent('thread/start').length, 1); // el mismo hilo para los dos
-  assert.deepEqual(turns[0].params.outputSchema, schema);
-  assert.equal(turns[0].params.effort, 'medium');
-  assert.deepEqual(turns[1].params.input[1], { type: 'localImage', path: path.join(tmp, 'foto.png') });
-  // Uno que no acaba: se interrumpe al pasar de tiempo y el siguiente sigue en el mismo hilo.
-  const slow = await chat.ask({ prompt: 'lento', timeout: 300 });
-  assert.equal(slow.ok, false);
-  // La interrupción sale en cuanto se sabe el número del turno (con el equipo cargado, un poco después).
-  for (const until = Date.now() + 5000; !sent('turn/interrupt').length && Date.now() < until;) await pause(50);
-  assert.ok(sent('turn/interrupt').length >= 1);
-  assert.equal((await chat.ask({ prompt: 'otra' })).text, 'Respuesta a: otra');
-  chat.close();
-  assert.equal(chat.open, false);
-  assert.equal((await chat.ask({ prompt: 'tras colgar' })).unavailable, true);
-});
-
-test('el compañero: sin las órdenes apagadas de verdad no hay conversación', async (t) => {
-  const { server } = make(t, { env: { FALSO_CONFIG: JSON.stringify({ mcp_servers: {}, notify: [], features: {} }) }, extraOff: COMPANION_OFF });
-  assert.equal(await server.chat({ cwd: tmp, model: 'gpt-6-luna' }), null);
-});
-
-test('el compañero: mientras la conversación está abierta, el proceso no se cierra por estar parado', async (t) => {
-  const { server, launched } = make(t, { env: { FALSO_CONFIG: OFF_CONFIG(false) }, extraOff: COMPANION_OFF, idleMs: 100 });
-  const chat = await server.chat({ cwd: tmp });
-  await pause(400);
-  assert.equal(server.open, true);
-  assert.equal((await chat.ask({ prompt: 'sigue' })).ok, true);
-  assert.equal(launched.length, 1);
-  chat.close();
-  await waitForClosed(server);
-});
-async function waitForClosed(server) {
-  const until = Date.now() + 3000;
-  while (server.open && Date.now() < until) await pause(50);
-  assert.equal(server.open, false);
-}

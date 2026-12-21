@@ -9,7 +9,7 @@ const { localStamp } = require('./applog');
 const { gate } = require('./codex-gate');
 const { packageVersion } = require('./codex-update');
 const { CODEX_EFFORT } = require('./models');
-const { createCodexServer, COMPANION_OFF } = require('./codex-api');
+const { createCodexServer } = require('./codex-api');
 
 // El Codex abierto y compartido (codex-api.js): las consultas, la revisión y los límites van por él
 // y, si no se puede usar (no arranca o no queda aislado), por el camino de antes (codex exec).
@@ -28,21 +28,6 @@ function startServer(log = () => {}) {
     },
   });
   return server;
-}
-// El del compañero de voz: un proceso aparte, con su conversación abierta durante la llamada y sin
-// ejecutar órdenes (COMPANION_OFF). Aparte para que una llamada no espere a una revisión, ni al revés.
-function startCompanionServer(log = () => {}) {
-  return createCodexServer({
-    extraOff: COMPANION_OFF,
-    gate, log, authStamp: () => authStamp(),
-    configText: () => { try { return fs.readFileSync(configPath(), 'utf8'); } catch { return ''; } },
-    launch: (args) => {
-      const exe = findCodex();
-      if (!exe) return null;
-      const l = launcher(exe);
-      return spawn(l.command, [...l.prefix, ...args], { cwd: os.homedir(), env: reviewEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: l.shell });
-    },
-  });
 }
 // La carpeta con su ruta completa (sin nombres abreviados de Windows), que es la que reconoce la zona protegida.
 const realDir = (cwd) => { try { return fs.realpathSync.native(cwd); } catch { return cwd; } };
@@ -743,6 +728,6 @@ module.exports = {
   detect, findCodex, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
   ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, SECRET_ENV, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
-  messageTracker, newestGeneratedImage, useServer, startServer, startCompanionServer,
+  messageTracker, newestGeneratedImage, useServer, startServer,
   get server() { return server; },
 };

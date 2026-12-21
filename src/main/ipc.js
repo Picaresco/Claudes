@@ -1,8 +1,7 @@
 // Comunicación con la interfaz: registra los canales que atiende el proceso principal (los que usa
 // preload.js). Cada área tiene su archivo: las sesiones (session-ipc.js), las cuentas
 // (accounts-ipc.js), Codex y SuperPowers (advisor-ipc.js), los paneles (panels-ipc.js), el contexto
-// (context-ipc.js), los ajustes (settings-ipc.js), el escudo (guard-ipc.js) y la conversación por voz
-// (voice-ipc.js). Aquí queda lo común:
+// (context-ipc.js), los ajustes (settings-ipc.js) y el escudo (guard-ipc.js). Aquí queda lo común:
 // la ventana, los diálogos, el portapapeles, las notificaciones, el «Log» y abrir archivos, con las
 // dos reglas que comparten (fromApp y openTarget). Cada canal hace poco: delega en el módulo de lo
 // suyo. Se registran una vez, al arrancar, con todo ya creado.
@@ -18,7 +17,6 @@ const { registerAdvisorIpc } = require('./advisor-ipc');
 const { registerPanelsIpc } = require('./panels-ipc');
 const { registerContextIpc } = require('./context-ipc');
 const { registerSettingsIpc } = require('./settings-ipc');
-const { registerVoiceIpc } = require('./voice-ipc');
 const { registerGitIpc } = require('./git-ipc');
 
 /**
@@ -39,7 +37,6 @@ const { registerGitIpc } = require('./git-ipc');
  * @property {Pick<ReturnType<typeof import('./review').createReview>, 'stopGuard'>} review
  * @property {Pick<InstanceType<typeof import('./netlog').NetLog>, 'entries' | 'todayFile'> | null} netlog
  * @property {Parameters<typeof createGuardIpc>[0]['keys']} guardKeys el token de OpenRouter (guard-key.js)
- * @property {Parameters<typeof registerVoiceIpc>[0]['voice']} voiceCall la conversación por voz (voice-call.js)
  * @property {Parameters<typeof registerGitIpc>[0]['git']} [gitHistory] la historia de git del panel «Git» (git-history.js), con el git de la app
  */
 /**
@@ -54,7 +51,7 @@ const { registerGitIpc } = require('./git-ipc');
 function registerIpc(deps) {
   const {
     electron: { app, ipcMain, dialog, Notification, clipboard, shell },
-    DEV, store, wm, pasteboard, logsDir, appLog, send, sessions, shellList, review, netlog, guardKeys, voiceCall,
+    DEV, store, wm, pasteboard, logsDir, appLog, send, sessions, shellList, review, netlog, guardKeys,
   } = deps;
   // Los diálogos van sobre la ventana: ya existe, porque es ella quien los pide.
   const win = () => /** @type {import('electron').BrowserWindow} */ (wm.win);
@@ -104,9 +101,7 @@ function registerIpc(deps) {
     && e.senderFrame && e.senderFrame === e.sender.mainFrame && /^file:/i.test(e.senderFrame.url));
   const envKey = () => { const key = process.env.OPENROUTER_API_KEY; return key && validKey(key) ? key.trim() : null; };
   createGuardIpc({ ipcMain, keys: guardKeys, store, isTrusted: fromApp, envKey, onOff: () => review.stopGuard(), log: appLog });
-  // La conversación por voz, también solo de la ventana de ClaudHome (voice-ipc.js).
-  registerVoiceIpc({ ipcMain, voice: voiceCall, isTrusted: fromApp, shell });
-  // El panel «Git», también solo de la ventana de ClaudHome: lee la historia del proyecto (git-ipc.js).
+  // El panel «Git», solo de la ventana de ClaudHome: lee la historia del proyecto (git-ipc.js).
   registerGitIpc({ ipcMain, tabs: deps.tabs, isTrusted: fromApp, git: deps.gitHistory || undefined });
 
   ipcMain.on('status:summary', (_e, value) => {

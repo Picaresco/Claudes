@@ -27,10 +27,7 @@ function paintButton() {
   btn.title = label;
 }
 
-export const themeMode = () => mode;
-
-// También lo usa Amancio cuando el usuario se lo pide por voz (ui/voice-call.js).
-export async function setMode(next) {
+async function setMode(next) {
   mode = next === 'day' ? 'day' : 'night';
   document.documentElement.dataset.theme = mode;
   for (const view of views.values()) {

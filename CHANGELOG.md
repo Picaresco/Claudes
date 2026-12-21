@@ -4,18 +4,12 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
-## 0.57.1 — 2026-12-21
-- La conversación por voz con Amancio se guarda por ahora: los cascos de arriba y su opción en la rueda dejan de verse hasta que esté lista para todos. No se pierde nada de lo descargado.
-
-## 0.57.0 — 2026-12-21
-- Nuevo, en pruebas: habla con Amancio, tu compañero de voz. Los cascos de arriba, con «Amancio» al lado, abren una llamada en la pestaña de delante: le hablas sin pulsar nada, entiende lo que quieres y le escribe a Claude el encargo con todo el contexto.
-- Amancio te cuenta lo que hace Claude en palabras sencillas y, cuando Claude te pide permiso o te da a elegir, te lee las opciones y te explica cada una. La elección la haces tú en la pantalla.
-- Tu voz se pasa a texto en tu equipo y la voz de Amancio también se hace en él: el audio no sale de tu equipo. La primera vez, dos tarjetas te guían para descargar lo necesario.
-- Con Codex instalado, Amancio usa tu plan de ChatGPT y puede ver tu pantalla cuando hablas de ella (la primera vez te pregunta si le dejas). Sin Codex, usa tu cuenta de Claude y no la ve.
-- Puedes preguntarle cómo va Claude, pedirle que lo pare o hacerle a Claude una pregunta al vuelo sin que deje lo que está haciendo.
-- También te enciende o apaga SuperPowers, abre o cierra el Workflow, el panel Contexto, Actividad o la terminal y cambia entre el modo día y el modo noche, siempre que se lo pidas.
-- Amancio distingue lo que es para él de una charla con otra persona, una llamada, la tele o su propio eco. Si le interrumpes, baja la voz hasta callarse, y si sigues hablando tras pedirle algo, junta todo antes de mandárselo a Claude.
-- Junto a su nombre, una línea hace de su boca: se mueve con su voz cuando habla y se ilumina cuando hablas tú.
+## 0.58.0 — 2026-12-21
+- Nuevo botón «Git», al lado de Workflow: enseña de un vistazo la historia del proyecto, con la lista de commits y, a la izquierda, el árbol de ramas, la principal en azul y cada rama de su color.
+- Arriba ves en qué rama estás, cuántos commits lleva frente a la principal, cuántos archivos tienen cambios pendientes, cómo va frente a su rama remota y la última versión con etiqueta.
+- Al elegir un commit ves lo que dice y los archivos que cambió, con lo añadido y lo quitado. Puedes ver todas las ramas, solo la principal o solo la tuya, buscar por texto, nombre o hash y cargar commits anteriores.
+- El panel solo enseña: para unir ramas, subir a GitHub o crear una pull request, pídeselo a Claude.
+- La conversación por voz que llegó en la 0.57.0 era solo una prueba y se quita del todo.
 
 ## 0.56.3 — 2026-12-20
 - «Optimiza» desaparece: ya no pide permiso ni prepara mejoras en segundo plano, así que tampoco gasta de tu plan. En 17 días no llegó a ofrecer ninguna, porque necesitaba que el proyecto tuviera pruebas que pasaran en una copia aparte.

@@ -14,8 +14,6 @@ function fakeWindow({ onCrash = async () => {}, now, load = () => undefined } = 
       this.webContents = new EventEmitter();
       this.webContents.send = (...args) => state.sent.push(args);
       this.webContents.setWindowOpenHandler = () => {};
-      // Los permisos (el micrófono de la conversación por voz): se apuntan los manejadores.
-      this.webContents.session = { setPermissionRequestHandler: (fn) => { state.permissionRequest = fn; }, setPermissionCheckHandler: (fn) => { state.permissionCheck = fn; } };
       this.webContents.reload = () => { state.reloads += 1; };
     }
     loadFile() { return load(); }

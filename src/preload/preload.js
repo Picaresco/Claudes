@@ -163,29 +163,9 @@ contextBridge.exposeInMainWorld('api', {
   // Micrófono para dictar con la barra espaciadora mantenida.
   voiceGet: () => ipcRenderer.invoke('voice:get'),
   voiceSet: (on) => ipcRenderer.invoke('voice:set', Boolean(on)),
-  // Conversación por voz (src/main/voice-call.js): Whisper en el equipo, el compañero y su decisión.
   // El panel «Git» (git-ipc.js): solo lee. scope: 'all' | 'main' | 'mine'.
   gitHistory: (tabId, opts) => ipcRenderer.invoke('git:history', String(tabId), { scope: String((opts && opts.scope) || 'all'), limit: Number(opts && opts.limit) || 0 }),
   gitCommit: (tabId, hash) => ipcRenderer.invoke('git:commit', String(tabId), String(hash || '')),
-  voiceCallStatus: () => ipcRenderer.invoke('voice:callStatus'),
-  voiceInstall: () => ipcRenderer.invoke('voice:install'),
-  voiceStart: (tabId, token) => ipcRenderer.invoke('voice:start', String(tabId), String(token || '')),
-  voiceEnd: (tabId, token) => ipcRenderer.invoke('voice:end', String(tabId), String(token || '')),
-  voiceHeard: (tabId, wav) => ipcRenderer.invoke('voice:heard', String(tabId), wav instanceof Uint8Array ? wav : new Uint8Array(0)),
-  voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
-  voiceTalk: (tabId, id, text, screen, opts) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || ''), String(screen || ''), { shot: Boolean(opts && opts.shot === true), app: String((opts && opts.app) || ''), needs: Boolean(opts && opts.needs === true), more: Boolean(opts && opts.more === true) }),
-  voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
-  voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
-  voiceScreen: (tabId, id, text) => ipcRenderer.invoke('voice:screen', String(tabId), String(id || ''), String(text || '')),
-  voiceCapture: (tabId, token) => ipcRenderer.invoke('voice:capture', String(tabId), String(token || '')), // → { ok, files } o { ok: false, ask }
-  voiceAllowScreen: (on) => ipcRenderer.invoke('voice:allowScreen', on === true),
-  voiceAside: (tabId, question, answer) => ipcRenderer.invoke('voice:aside', String(tabId), String(question || ''), String(answer || '')),
-  voiceInstallVoice: () => ipcRenderer.invoke('voice:installVoice'),
-  voiceOpenVoices: () => ipcRenderer.invoke('voice:openVoices'),
-  onVoiceSay: on('voice:say'), // (tabId, { id, delta } o { id, done, text }): lo que va diciendo el compañero
-  onVoiceNeeds: on('voice:needs'), // (tabId, { id }): Claude espera al usuario; la ventana lee la pantalla
-  onVoiceSubmitted: on('voice:submitted'), // (tabId): a Claude le ha llegado un mensaje de esa pestaña
-  onVoiceProgress: on('voice:progress'), // ({ part, got, total }): la descarga de Whisper
 
   // Registro de depuración: interruptor y anotaciones de la interfaz.
   debugGet: () => ipcRenderer.invoke('debug:get'),

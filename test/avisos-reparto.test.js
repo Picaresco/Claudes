@@ -11,7 +11,7 @@ const { tempDir } = require('./helpers');
 const { fakes } = require('./fakes');
 
 const PARTS = ['netlog', 'autoBackground', 'review', 'testcheck', 'superpowers', 'shellChanges', 'claims', 'loops', 'contexts',
-  'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow', 'voiceCall'];
+  'narrator', 'planTracker', 'limits', 'growth', 'secrets', 'style', 'stopFlow'];
 
 // Lo que devuelven por defecto las piezas que la app usa como valor.
 const DEFAULTS = {
@@ -174,30 +174,6 @@ test('con cada mensaje se le dice a Claude lo que tenga que saber, menos en el i
   assert.deepEqual(said, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'estilo\n\ncodex\n\npoderes\n\nfallo' } });
   const report = await s.post('UserPromptSubmit', { prompt: '<agent-message>hecho</agent-message>' });
   assert.equal(report.hookSpecificOutput.additionalContext, 'estilo');
-});
-
-test('en una conversación por voz, el compañero sabe cuándo termina Claude de verdad y cuándo pide permiso', async (t) => {
-  const block = { decision: 'block', reason: 'pruebas' };
-  const s = await setup(t, { answers: { 'review.onStop': () => (s.held ? block : null), 'voiceCall.promptNote': 'por voz' } });
-  s.held = true;
-  await s.post('Stop', { last_assistant_message: 'a medias' });
-  assert.deepEqual(s.of('voiceCall.turnDone'), []); // retenido: aún no ha terminado
-  s.held = false;
-  await s.post('Stop', { last_assistant_message: 'He arreglado el login.' });
-  assert.deepEqual(s.of('voiceCall.turnDone'), [['t1', 'He arreglado el login.']]);
-  await s.post('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm test', description: 'Pasar las pruebas' } });
-  await s.post('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission' });
-  await s.post('Notification', { notification_type: 'idle_prompt', message: 'esperando' });
-  // Una pregunta con opciones: se cuentan, y su permiso no se repite.
-  await s.post('PreToolUse', { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: '¿Qué base de datos?', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false }] } });
-  await s.post('PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: {} });
-  const told = s.of('voiceCall.needsYou');
-  assert.equal(told.length, 3);
-  assert.equal(told[0][1], 'Claude pide permiso para usar Bash (Pasar las pruebas).'); // las opciones, de la pantalla
-  assert.deepEqual(told[1], ['t1', 'Claude needs your permission', { soft: true }]); // el aviso genérico, que la llamada no repite
-  assert.equal(told[2][1], 'Claude pregunta: «¿Qué base de datos?» Opciones (2): 1) SQLite; 2) Postgres.');
-  const said = await s.post('UserPromptSubmit', { prompt: 'hola' });
-  assert.equal(said.hookSpecificOutput.additionalContext, 'por voz');
 });
 
 // ── Herramientas ─────────────────────────────────────────────────────

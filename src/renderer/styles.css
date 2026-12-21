@@ -1892,47 +1892,6 @@ dialog.wz { width: 780px; overflow: hidden; }
 :root[data-theme="day"] .wf-sens text { fill: #8E3FB5 !important; }
 :root[data-theme="day"] .idea-title { color: var(--txt); }
 
-/* ── Conversación por voz (ui/voice-call.js) ─────────────────────────
-   Los cascos de arriba con el nombre de Amancio: en llamada, verdes, con su boca al lado (ui/voice-mouth.js,
-   del color del texto del lienzo) y, mientras habla el usuario, laten. */
-.voice-btn { width: auto; gap: 7px; padding: 0 10px; font-size: 13px; }
-.voice-name { font-weight: 600; white-space: nowrap; }
-.voice-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.voice-label[hidden] { display: none; }
-.voice-mouth { display: block; width: 64px; height: 18px; color: var(--ok); }
-.voice-mouth[hidden] { display: none; }
-.voice-btn[aria-pressed="true"] { border-color: var(--ok); color: var(--txt); background: rgba(127, 212, 160, 0.12); font-weight: 600; }
-.voice-btn[aria-pressed="true"] svg { color: var(--ok); }
-.voice-btn[data-state="oyendo"] svg { animation: voice-beat 1.2s ease-in-out infinite; }
-.voice-btn:disabled { opacity: 0.55; cursor: default; }
-@keyframes voice-beat { 50% { transform: scale(1.18); } }
-@media (prefers-reduced-motion: reduce) { .voice-btn svg { animation: none !important; } }
-/* Las dos tarjetas de preparación, una al lado de la otra; la hecha, con su número en verde. */
-dialog.vk { width: 760px; }
-dialog.vk.vk-ask { width: 520px; }
-.vk-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--txt); margin: 4px 0 0; }
-.vk-check input { margin-top: 3px; }
-.vk-box { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px 20px; }
-.vk-top { display: flex; align-items: center; justify-content: space-between; }
-.vk-top h1 { font-size: 18px; font-weight: 600; }
-.vk-intro, .vk-note { font-size: 13px; color: var(--dim); }
-.vk-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 0; list-style: none; }
-@media (max-width: 760px) { .vk-cards { grid-template-columns: 1fr; } }
-.vk-card { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; padding: 14px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 10px; }
-.vk-card h2 { font-size: 15px; font-weight: 600; }
-.vk-card p { font-size: 13px; color: var(--dim); }
-.vk-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--line2); color: var(--txt); font-size: 13px; font-weight: 700; }
-.vk-card[data-done="true"] .vk-num { background: var(--ok); color: var(--ink); }
-.vk-card[data-done="true"] { border-color: rgba(127, 212, 160, 0.45); }
-.vk-bar { width: 100%; height: 8px; accent-color: var(--ok); }
-.vk-state { min-height: 1em; font-size: 12px; color: var(--txt); }
-.vk-acts { display: flex; justify-content: flex-end; gap: 8px; }
-.vk-row { display: flex; flex-wrap: wrap; gap: 8px; }
-/* Los subtítulos de la llamada, en una línea bajo la barra de la pestaña. */
-.voice-caption { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--dim); }
-.voice-caption[hidden] { display: none; }
-#voice-caption-it { color: var(--txt); }
-
 /* ── El panel «Git» (ui/git-panel.js) ────────────────────────────────
    La historia del proyecto: la lista de commits con el árbol a la izquierda y el detalle a la derecha.
    Los colores del árbol: gp-c0, la rama principal (azul, como en el ejemplo elegido); gp-c1…6, las demás. */
