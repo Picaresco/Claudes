@@ -27,7 +27,7 @@ function registerVoiceIpc({ ipcMain, voice, isTrusted, shell }) {
   ipcMain.handle('voice:decide', (e, tabId, text, recent) => { check(e); return voice.decide(tab(tabId), String(text || '').slice(0, 4000), Array.isArray(recent) ? recent : []); });
   // shot: con la foto de la pantalla de hace poco (la que guarda voice-call.js: la ventana no da rutas).
   // opts: { shot, app, needs } (con la foto de hace poco; lo que hay abierto en ClaudHome; si espera al usuario).
-  ipcMain.handle('voice:talk', (e, tabId, id, text, screen, opts) => { check(e); const o = opts && typeof opts === 'object' ? opts : {}; return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000), String(screen || '').slice(0, 80), { shot: o.shot === true, app: String(o.app || '').slice(0, 400), needs: o.needs === true }); });
+  ipcMain.handle('voice:talk', (e, tabId, id, text, screen, opts) => { check(e); const o = opts && typeof opts === 'object' ? opts : {}; return voice.talk(tab(tabId), String(id || ''), String(text || '').slice(0, 4000), String(screen || '').slice(0, 80), { shot: o.shot === true, app: String(o.app || '').slice(0, 400), needs: o.needs === true, more: o.more === true }); });
   // Una frase del compañero → su WAV con la voz de Piper (o null: la ventana usa la de Windows).
   ipcMain.handle('voice:speak', (e, tabId, text) => { check(e); return voice.speak(tab(tabId), String(text || '').slice(0, 600)); });
   // La pregunta y las opciones que la ventana ha leído de la pantalla para un aviso de Claude (voice:needs).

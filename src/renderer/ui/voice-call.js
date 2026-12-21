@@ -451,12 +451,17 @@ async function onSegment(c, id, samples, last) {
   const snap = c.turns.snapshot();
   const words = snap.text;
   if (!words) return;
+  // Sigue hablando en el mismo turno tras pedirle ya una respuesta: esa ya no hará nada (turnClosed solo
+  // atiende la última), y Amancio lo sabe para repetir el encargo si sigue valiendo (MORE_NOTE). Se mira por
+  // el turno, no por las respuestas guardadas: una que se calla al hablar encima se borra antes (lo vio Codex).
+  const more = c.askedTurn === snap.turn;
+  c.askedTurn = snap.turn;
   // Si habla de su pantalla, la foto antes (con su permiso): la ven Amancio y Claude.
   let files = [];
   if (wantsScreen(words)) { files = await screenFor(c, words).catch(() => []); if (call !== c) return; }
   const replyId = `u${(c.replyN += 1)}`;
-  c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false, words, files, action: '', task: '', closed: '', acted: false });
-  api.voiceTalk(c.tabId, replyId, words, counterOf(c), { shot: files.length > 0, app: appStatus(c), needs: waitsYou(c) }).catch(() => {}); // con el contador de la pantalla, si Claude trabaja o espera, y lo que hay abierto
+  c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false, words, files, action: '', task: '', closed: '', acted: false, more });
+  api.voiceTalk(c.tabId, replyId, words, counterOf(c), { shot: files.length > 0, app: appStatus(c), needs: waitsYou(c), more }).catch(() => {}); // con el contador de la pantalla, si Claude trabaja o espera, lo que hay abierto y si sigue hablando
   const t = Date.now();
   const verdict = await api.voiceDecide(c.tabId, words, recentSpoken(c)).catch(() => null);
   if (call !== c) return;
@@ -510,8 +515,8 @@ async function look(c, r) {
   if (call !== c) return;
   if (!files.length) { note(c, '[ClaudHome] No se ha podido ver su pantalla (no ha dado permiso o no ha salido la foto). Díselo en corto y sigue con lo que ha dicho.'); return; }
   const id = `${own ? 'p' : 'm'}${(c.replyN += 1)}`;
-  c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: r.words, files, action: '', task: '', closed: r.closed, acted: false });
-  api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), { shot: true, app: appStatus(c), needs: waitsYou(c) }).catch(() => {});
+  c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: r.words, files, action: '', task: '', closed: r.closed, acted: false, more: r.more });
+  api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), { shot: true, app: appStatus(c), needs: waitsYou(c), more: Boolean(r.more) }).catch(() => {});
 }
 // El usuario ha pedido que Claude pare: un solo Esc (dos seguidos abren otro menú de Claude Code), solo si
 // está trabajando, sin panel de /btw y sin nada que contestar en la pantalla (ahí Esc lo cancelaría).
@@ -603,7 +608,7 @@ async function startCall() {
   const tabId = view.tab.id;
   const c = {
     tabId, name: view.tab.name, token: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, mic: null, ctx: null, node: null, vad: null, turns: null, at: Date.now(), clock: null,
-    held: false, aside: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
+    held: false, aside: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, askedTurn: -1, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
     state: 'conectando', caption: '', heardText: '',
   };
   call = c;

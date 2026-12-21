@@ -17,6 +17,7 @@
 const fs = require('fs');
 const { redact } = require('./redact');
 const { vocabulary } = require('./whisper-local');
+const { MORE_NOTE } = require('./voice-companion');
 
 const NOTE_MAX = 2500; // lo que se le cuenta al compañero de cada respuesta de Claude
 const SCREEN_MS = 3500; // lo que se espera a que la ventana lea las opciones de la pantalla (ella mira 3 s)
@@ -291,7 +292,8 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   // usuario para comprobar que sigue siendo lo que quería. opts.shot: con la foto de hace poco (solo Codex).
   // opts.needs: la pestaña espera al usuario en la pantalla. opts.app: lo que hay encendido o abierto en ClaudHome (ui/voice-turns.js appStateText), para «app»,
   // que solo vale de lo que dice el usuario y sale a la ventana como { app } (no es un encargo).
-  /** @param {string} tabId @param {string} id @param {string} text @param {string} [screen] @param {{ shot?: boolean, app?: string, needs?: boolean }} [opts] */
+  // opts.more: el usuario sigue hablando tras una respuesta a la parte de antes, que ya no hará nada (MORE_NOTE).
+  /** @param {string} tabId @param {string} id @param {string} text @param {string} [screen] @param {{ shot?: boolean, app?: string, needs?: boolean, more?: boolean }} [opts] */
   function talk(tabId, id, text, screen, opts = {}) {
     const call = live(tabId);
     if (!call) return false;
@@ -303,7 +305,8 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     // Lo que dice el usuario va con el estado de Claude delante, si está trabajando (solo para Amancio).
     const state = fromUser ? stateNote(tabId, screen, Boolean(opts && opts.needs)) : '';
     const shown = fromUser ? clip(String((opts && opts.app) || '').replace(/[^\p{L}\p{N} .,:;()«»-]/gu, '').trim(), 400) : '';
-    const heads = [state && `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}`, shown && `[ClaudHome · lo que hay ahora en ClaudHome] ${shown}`].filter(Boolean);
+    const more = fromUser && Boolean(opts && opts.more); // también tras mirar la pantalla («m…»)
+    const heads = [state && `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}`, shown && `[ClaudHome · lo que hay ahora en ClaudHome] ${shown}`, more && `[ClaudHome · ${MORE_NOTE}]`].filter(Boolean);
     const images = (fromUser || key.startsWith('p')) && opts && opts.shot && call.engine === 'codex' ? recentShot(String(tabId)) : [];
     if (images.length && !call.shotNoted) {
       call.shotNoted = true;

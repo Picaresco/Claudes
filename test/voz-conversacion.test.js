@@ -8,7 +8,7 @@ const { createVoiceCall, PROMPT_NOTE } = require('../src/main/voice-call');
 const { registerVoiceIpc } = require('../src/main/voice-ipc');
 // Lo que contesta Amancio de mentira: sin encargo, solo lo que dice.
 const amancio = (say) => ({ action: 'conversar', say, task: '', by: 'haiku' });
-const { openHaiku, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, parseReply, sayStream, REPLY_SCHEMA, CODEX_MODEL, CODEX_EFFORT, APP_COMMANDS } = require('../src/main/voice-companion');
+const { openHaiku, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, parseReply, sayStream, REPLY_SCHEMA, CODEX_MODEL, CODEX_EFFORT, APP_COMMANDS, MORE_NOTE } = require('../src/main/voice-companion');
 
 const KEY = `sk-proj-${'a1B2'.repeat(12)}`;
 
@@ -549,6 +549,19 @@ test('Amancio: «parar» solo si lo pide el usuario; tras lo que cuenta Claude, 
   assert.deepEqual(parseReply('{"accion":"parar","decir":"Lo paro.","encargo":""}'), { action: 'parar', say: 'Lo paro.', task: '' });
   assert.match(COMPANION('Web', { sees: true }), /«parar», solo si el usuario pide expresamente/);
   assert.match(COMPANION('Web'), /queda en cola/);
+});
+
+// Prueba del usuario del 2026-12-21: «Le pido a Claude que revise…», siguió con «¿lo ves?» y la última respuesta
+// («ya se lo he pedido») no traía el encargo, así que no salió nada.
+test('Amancio: si el usuario sigue hablando, sabe que lo de antes no ha salido (y solo con lo del usuario)', async () => {
+  const s = await amancioCall({ answer: () => ({ action: 'encargar', say: 'Se lo paso.', task: 'Arregla la caída de los bloques.', by: 'codex' }) });
+  s.voice.talk('t1', 'u1', 'los bloques no caen, arréglalo');
+  s.voice.talk('t1', 'u2', 'los bloques no caen, arréglalo. ¿Lo ves?', '', { more: true });
+  s.voice.turnDone('t1', 'Ya está.');
+  await tick();
+  assert.ok(!s.asked[0].text.includes(MORE_NOTE));
+  assert.match(s.asked[1].text, /\[ClaudHome · el usuario sigue hablando: [^\]]*ponlo otra vez entero en «encargo»[^\]]*haz caso a lo último\]\n\nlos bloques no caen, arréglalo\. ¿Lo ves\?$/);
+  assert.ok(!s.asked[2].text.includes(MORE_NOTE)); // lo que cuenta Claude, nunca
 });
 
 test('Amancio: maneja ClaudHome («app») solo si lo pide el usuario, con un nombre de la lista y sin encargo', async () => {

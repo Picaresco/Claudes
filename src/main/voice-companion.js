@@ -23,6 +23,11 @@
 //     25 frases (órdenes de ClaudHome, abrir cosas del proyecto, ambiguas, una charla con un compañero y
 //     luego con él, tele, teléfono, inventos de Whisper, eco): antes, 22/25, y una charla de oficina acabó
 //     preguntada a Claude; ahora, 24/25 dos veces (lo que se escapa, la impresora, no llega a Claude).
+//   - Si el usuario sigue hablando tras una respuesta, solo vale la última (la del turno entero): MORE_NOTE
+//     se lo dice, para que repita el encargo si sigue valiendo. Medido el 2026-12-21 con ocho casos (la
+//     escena real en tres trozos, «¿lo ves?», «gracias», añade algo, se arrepiente, cambia de idea…): la
+//     escena real, de 1/6 sin el aviso («ya se lo he pedido», sin encargo) a 6/6; los otros siete, de 45/48
+//     a 41/41, y «no se lo mandes» se respeta siempre (8/8).
 // @ts-check
 const fs = require('fs');
 const { spawn: nodeSpawn } = require('child_process');
@@ -51,6 +56,11 @@ const REPLY_SCHEMA = {
   properties: { accion: { type: 'string', enum: ACTIONS }, decir: { type: 'string' }, encargo: { type: 'string' } },
 };
 const NAME = 'Amancio';
+// Va delante de lo que dice el usuario cuando sigue hablando tras una respuesta de Amancio a la parte de
+// antes (voice-call.js talk, opts.more): esa respuesta ya no hace nada. En la prueba del usuario del
+// 2026-12-21, Amancio dijo «le pido a Claude que revise…», el usuario siguió con «¿lo ves?» y la última
+// respuesta («ya se lo he pedido») no traía el encargo: no salió nada.
+const MORE_NOTE = 'el usuario sigue hablando: abajo va todo lo que lleva dicho. Lo que contestaste a la parte de antes no ha llegado a hacerse: lo tuyo sale solo cuando termina de hablar, y solo lo de esta respuesta. Si lo que ibas a encargar o preguntar a Claude sigue valiendo, ponlo otra vez entero en «encargo», con lo que añada ahora; si pide que no lo mandes o cambia de idea, haz caso a lo último';
 
 // sees: si ve la foto de la pantalla (Codex) o no (Haiku).
 const COMPANION = (project, { sees = false } = {}) => [
@@ -335,4 +345,4 @@ function createCompanion({ findClaude, env, workDir, log = () => {}, spawn = nod
   };
 }
 
-module.exports = { createCompanion, openHaiku, parseJudge, judgeInput, parseReply, sayStream, COMPANION, JUDGE, REPLY_SCHEMA, ACTIONS, APP_COMMANDS, NAME, CODEX_MODEL, CODEX_EFFORT };
+module.exports = { createCompanion, openHaiku, parseJudge, judgeInput, parseReply, sayStream, COMPANION, JUDGE, REPLY_SCHEMA, ACTIONS, APP_COMMANDS, NAME, MORE_NOTE, CODEX_MODEL, CODEX_EFFORT };

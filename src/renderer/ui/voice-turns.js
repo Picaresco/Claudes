@@ -31,6 +31,7 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
   const gone = new Set(); // los trozos de mensajes ya enviados o descartados
   let speaking = false;
   let version = 0; // cambia con cada trozo: una decisión vieja no vale
+  let turn = 0; // cambia con cada mensaje que sale o se descarta: los trozos con el mismo son del mismo turno
   let waited = 0;
   let timer = null;
   let why = 'quiet'; // por qué se cierra: «done» (ha terminado), «long» (iba a seguir) o «quiet» (sin decisión)
@@ -38,7 +39,7 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
   const joined = () => cleanSpoken(parts.map((p) => p.text || '').join(' '));
   const arm = (ms) => { if (timer) clearTimer(timer); timer = setTimer(fire, Math.max(0, ms)); };
   const stop = () => { if (timer) clearTimer(timer); timer = null; };
-  const forget = () => { for (const p of parts) if (p.id !== null) gone.add(p.id); parts = []; waited = 0; version += 1; };
+  const forget = () => { for (const p of parts) if (p.id !== null) gone.add(p.id); parts = []; waited = 0; version += 1; turn += 1; };
 
   function fire() {
     timer = null;
@@ -65,8 +66,8 @@ export function createTurns({ deliver, canSend = () => true, quietMs = QUIET_MS,
       else if (said) parts.push({ id, text: said });
       version += 1;
     },
-    // Lo que se lleva dicho, con su versión, para pedir la decisión.
-    snapshot() { return { text: joined(), version }; },
+    // Lo que se lleva dicho, con su versión (para pedir la decisión) y su turno.
+    snapshot() { return { text: joined(), version, turn }; },
     // La decisión para esa versión: { done, forClaude } o null (entonces, la regla fija).
     decided(forVersion, verdict) {
       if (forVersion !== version || speaking || !verdict) return false;

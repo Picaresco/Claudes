@@ -228,6 +228,22 @@ test('una decisión vieja (ha seguido hablando desde entonces) no vale, y sin de
   assert.deepEqual(s.sent, []);
   s.advance(200); // 4,5 s desde la última palabra (900 + 3 600)
   assert.deepEqual(s.sent, ['Pon el título en mayúsculas.']);
+  // Los trozos de un mismo turno comparten su número (así se sabe si sigue hablando: MORE_NOTE), y el
+  // siguiente, aunque repita y amplíe lo de antes, ya es otro.
+  assert.equal(old.turn, s.turns.snapshot().turn - 1);
+  s.turns.speechStarted(3);
+  s.turns.speechStopped(900);
+  s.turns.heard(3, 'Pon el título en mayúsculas y en rojo.');
+  const next = s.turns.snapshot();
+  assert.notEqual(next.turn, old.turn);
+  s.turns.speechStarted(4);
+  s.turns.heard(4, '¿Me oyes?');
+  assert.equal(s.turns.snapshot().turn, next.turn);
+  // Lo que se descarta (no era para Claude) también cierra el turno.
+  s.turns.decided(s.turns.snapshot().version, null);
+  s.turns.speechStopped(900);
+  s.turns.decided(s.turns.snapshot().version, { done: true, forClaude: false });
+  assert.notEqual(s.turns.snapshot().turn, next.turn);
 });
 
 test('lo que dice el compañero se lee por frases enteras según llegan', async () => {
