@@ -80,11 +80,12 @@ const promptHead = (text) => String(text || '').replace(/^(\s*(\[Image #\d+\]|"?
  * @param {(line: string) => void} [o.log]
  * @param {(entry: { tabId: string, kind: string, target: string, detail?: string, dest: string, external?: boolean, size?: number }) => void} [o.netlog]
  * @param {(tabId: string) => string} [o.projectOf] el nombre del proyecto de la pestaña
+ * @param {boolean} [o.enabled] la voz se puede usar (por ahora, solo con CLAUDES_VOICE=1: main.js)
  * @param {() => number} [o.now]
  * @param {(fn: () => void, ms: number) => any} [o.setTimer]
  * @param {(t: any) => void} [o.clearTimer]
  */
-function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCapture, screenConsent, send = () => {}, awake = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
+function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCapture, screenConsent, enabled = true, send = () => {}, awake = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
   // Las llamadas: una a la vez (un micrófono). Cada una lleva la marca que le pone la ventana (token): un
   // «colgar» que llega tarde de una llamada ya colgada no cuelga la siguiente. Se reserva antes de esperar
   // a Whisper, así que colgar mientras se abre también vale.
@@ -97,7 +98,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   // installed: Whisper, lo que hace falta para llamar; voice: la voz de Piper (sin ella, la de Windows).
   async function status() {
     const [w, v] = await Promise.all([whisper.status(), piper ? piper.status() : Promise.resolve({ installed: false, installing: false, bytes: 0 })]);
-    return { ...w, installing: w.installing || v.installing, voice: v.installed, screen: screenConsent ? screenConsent.get() : undefined, bytes: (w.installed ? 0 : w.bytes) + (v.installed ? 0 : v.bytes), active: [...calls.keys()] };
+    return { ...w, enabled, installing: w.installing || v.installing, voice: v.installed, screen: screenConsent ? screenConsent.get() : undefined, bytes: (w.installed ? 0 : w.bytes) + (v.installed ? 0 : v.bytes), active: [...calls.keys()] };
   }
   // Una sola descarga para todo: Whisper y después la voz. Si la voz falla, se puede llamar igual.
   async function install() {
@@ -114,6 +115,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   function start(tabId, token = '') {
     const id = String(tabId || '');
     const mark = String(token || '');
+    if (!enabled) return Promise.resolve({ ok: false, error: 'La conversación por voz está apagada en esta versión.' });
     if (!id) return Promise.resolve({ ok: false, error: 'No hay pestaña para la llamada.' });
     for (const other of calls.keys()) if (other !== id) return Promise.resolve({ ok: false, error: 'Ya hay una llamada abierta en otra pestaña: cuélgala antes.' });
     const had = calls.get(id);

@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.57.1 — 2026-12-21
+- La conversación por voz con Amancio se guarda por ahora: los cascos de arriba y su opción en la rueda dejan de verse hasta que esté lista para todos. No se pierde nada de lo descargado.
+
 ## 0.57.0 — 2026-12-21
 - Nuevo, en pruebas: habla con Amancio, tu compañero de voz. Los cascos de arriba, con «Amancio» al lado, abren una llamada en la pestaña de delante: le hablas sin pulsar nada, entiende lo que quieres y le escribe a Claude el encargo con todo el contexto.
 - Amancio te cuenta lo que hace Claude en palabras sencillas y, cuando Claude te pide permiso o te da a elegir, te lee las opciones y te explica cada una. La elección la haces tú en la pantalla.

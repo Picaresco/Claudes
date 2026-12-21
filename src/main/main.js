@@ -356,7 +356,10 @@ if (!app.requestSingleInstanceLock()) {
     const voiceRecord = (entry) => { if (netlog) netlog.record(entry); };
     let amancioCodex = null; // el Codex de Amancio (codex.js startCompanionServer)
     const voiceRoot = () => (process.env.CLAUDES_USER_DATA ? path.join(app.getPath('userData'), 'voz') : path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'Claudes-voz'));
+    // La voz, apagada en las versiones publicadas hasta que el usuario decida sacarla (lo pidió el
+    // 2026-12-21, tras publicarse sin querer en la 0.57.0): para probarla, CLAUDES_VOICE=1.
     voiceCall = createVoiceCall({
+      enabled: process.env.CLAUDES_VOICE === '1',
       whisper: createWhisper({ root: voiceRoot, log: appLog, netlog: voiceRecord }),
       piper: createPiper({ root: voiceRoot, log: appLog, netlog: voiceRecord }), // la voz del compañero
       // La decisión, siempre con Haiku y la suscripción del usuario (decisión del usuario del 2026-12-21).

@@ -32,6 +32,7 @@ let progress = null; // lo que lleva descargado la preparación
 let voiceInstalling = false; // instalando la voz en español
 let voiceNote = ''; // lo que se dice de esa instalación
 let downloadError = ''; // por qué falló la última descarga
+let voiceOn = false; // la voz se puede usar (src/main/main.js: por ahora, solo con CLAUDES_VOICE=1)
 let mouth = null; // la boca de Amancio en el botón (voice-mouth.js), al abrir la primera llamada
 const mouthOf = () => mouth || (mouth = createMouth($('#btn-voice-mouth')));
 
@@ -712,7 +713,7 @@ const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${
 export function paintVoice() {
   const button = $('#btn-voice');
   if (!button) return;
-  button.hidden = !live(S.activeId);
+  button.hidden = !voiceOn || !live(S.activeId);
   const here = Boolean(call && call.tabId === S.activeId);
   button.dataset.state = call ? (here ? call.state : 'otra') : 'off';
   // En llamada, la boca de Amancio (voice-mouth.js); mientras conecta, el texto. El estado y el tiempo, en el título.
@@ -815,5 +816,8 @@ export function wireVoice() {
   api.onVoiceNeeds(onVoiceNeeds);
   api.onVoiceSubmitted((tabId) => { if (call && call.tabId === tabId) call.held = false; });
   api.onVoiceProgress(onVoiceProgress);
+  // Apagada, ni los cascos ni su opción en la rueda.
+  $('#voice-setup-btn').hidden = true;
+  api.voiceCallStatus().then((s) => { voiceOn = Boolean(s && s.enabled); $('#voice-setup-btn').hidden = !voiceOn; paintVoice(); }).catch(() => {});
   window.addEventListener('beforeunload', () => hangUp(null));
 }
