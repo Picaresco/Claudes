@@ -491,6 +491,7 @@ function act(c, id, r) {
   if (call !== c || r.acted || !r.done || !r.closed || r.dropped) return;
   r.acted = true;
   if (r.action === 'mirar') { look(c, r).catch(() => {}); return; }
+  if (r.action === 'parar') { stopClaude(c, r).catch(() => {}); return; }
   if ((r.action === 'encargar' || r.action === 'preguntar') && r.task) deliver(c, r.task, { ask: r.action === 'preguntar', files: r.files });
 }
 // Amancio pide ver la pantalla: la foto (con permiso) y vuelve a contestar con ella; lo que diga entonces
@@ -504,6 +505,26 @@ async function look(c, r) {
   const id = `${own ? 'p' : 'm'}${(c.replyN += 1)}`;
   c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: r.words, files, action: '', task: '', closed: r.closed, acted: false });
   api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), true).catch(() => {});
+}
+// El usuario ha pedido que Claude pare: un solo Esc (dos seguidos abren otro menú de Claude Code), solo si
+// está trabajando, sin panel de /btw y sin nada que contestar en la pantalla (ahí Esc lo cancelaría).
+// Comprobado con la 2.1.353: se para al momento y lo que había en cola se manda solo justo después.
+// Cuando ya no trabaja, va lo que haya pedido (r.task), como un encargo normal.
+async function stopClaude(c, r) {
+  const view = viewOf(c.tabId);
+  if (!view || call !== c) return;
+  if (view.status !== 'working') { api.log(`voz: Claude no está trabajando (${view.status}): no hace falta pararlo`); if (r.task) deliver(c, r.task, { files: r.files }); return; }
+  await afterAside(c);
+  if (call !== c || viewOf(c.tabId) !== view) return;
+  const closed = await closeBtw(view, () => call === c && viewOf(c.tabId) === view).catch(() => false);
+  if (!closed || view.status !== 'working') { note(c, '[ClaudHome] No se ha podido parar a Claude ahora (hay algo abierto en la pantalla o ya no trabaja). Díselo en corto.'); return; }
+  api.ptyWrite(view.tab.id, '\x1b');
+  api.log('voz: se para a Claude con Esc (lo ha pedido el usuario)');
+  const until = Date.now() + 8000;
+  while (Date.now() < until && call === c && view.status === 'working') await wait(200);
+  if (call !== c) return;
+  if (view.status === 'working') { note(c, '[ClaudHome] Claude no se ha parado todavía. Díselo en corto.'); return; }
+  if (r.task) deliver(c, r.task, { files: r.files });
 }
 // Algo que ClaudHome le cuenta a Amancio para que lo diga (sin encargo).
 function note(c, text) {

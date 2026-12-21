@@ -302,11 +302,13 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
         let task = mayAct && r ? cleanTask(r.task) : '';
         if (fromUser && r && r.task && !task) log(`voz: Amancio ha escrito un encargo demasiado largo (${String(r.task).length} caracteres) y no se manda`);
         if ((action === 'encargar' || action === 'preguntar') && !task) action = 'conversar';
+        if (action === 'parar' && !fromUser) { action = 'conversar'; task = ''; } // parar, solo si lo pide el usuario
         if (action === 'mirar' && (!mayAct || call.engine !== 'codex' || /^[mp]/.test(key))) action = 'conversar'; // una vez, y solo quien la ve
         if (own && (task || action === 'mirar')) call.proactive += 1;
         // Lo que ha dicho y lo que encarga, en el registro (recortado y sin claves): para seguir y revisar
         // las conversaciones (lo pidió el usuario).
         log(`voz: Amancio dice${fromUser ? '' : ' (de Claude)'}${own && (task || action === 'mirar') ? ' (por su cuenta)' : ''}: «${clip(redact(String(said || '').replace(/\s+/g, ' ').trim()), 300) || '(nada)'}»${r && r.by ? ` [${r.by}]` : ''}`);
+        if (action === 'parar') log('voz: Amancio para a Claude (lo ha pedido el usuario)');
         if (task) {
           log(`voz: Amancio ${action === 'preguntar' ? 'pregunta' : 'encarga'} a Claude: «${clip(redact(task), 300)}»`);
           const list = (expected.get(String(tabId)) || []).filter((e) => now() - e.at <= EXPECT_MS);

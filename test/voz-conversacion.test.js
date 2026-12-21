@@ -530,3 +530,18 @@ test('Amancio: si Codex falla, sigue con Haiku (que no ve la pantalla); sin Code
   assert.deepEqual(await none.open('Web'), { ok: true, engine: 'haiku' });
   none.close();
 });
+
+test('Amancio: «parar» solo si lo pide el usuario; tras lo que cuenta Claude, nunca', async () => {
+  const s = await amancioCall({ answer: () => ({ action: 'parar', say: 'Lo paro.', task: 'Enséñame lo que llevas.', by: 'codex' }) });
+  s.voice.talk('t1', 'u1', 'para ya y enséñame lo que llevas');
+  await tick();
+  assert.deepEqual([s.done('u1').action, s.done('u1').task], ['parar', 'Enséñame lo que llevas.']);
+  assert.ok(s.logs.includes('voz: Amancio para a Claude (lo ha pedido el usuario)'));
+  s.voice.turnDone('t1', 'Sigo con el cuento.');
+  await tick();
+  assert.deepEqual([s.done('claude-1').action, s.done('claude-1').task], ['conversar', '']);
+  // «parar» sin nada después vale (solo se para).
+  assert.deepEqual(parseReply('{"accion":"parar","decir":"Lo paro.","encargo":""}'), { action: 'parar', say: 'Lo paro.', task: '' });
+  assert.match(COMPANION('Web', { sees: true }), /«parar», solo si el usuario pide expresamente/);
+  assert.match(COMPANION('Web'), /queda en cola/);
+});
