@@ -885,4 +885,4 @@ function createNarrator({
   return { event, review, exited, captured, shellChanged, setEnabled, isEnabled: () => isOn, get, forget, stop };
 }
 
-module.exports = { createNarrator, passText, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh, ARGS };
+module.exports = { createNarrator, passText, showables, seenFile, describe, commandLabel, shortName, readTranscript, buildPrompt, parseLines, firstSentence, similar, fresh };

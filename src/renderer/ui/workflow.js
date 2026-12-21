@@ -12,6 +12,7 @@ import { api, $, el } from './dom.js';
 import { S, byId } from './state.js';
 import { focusTerminal } from './views.js';
 import { layoutMap, wrap, chipSize, unmark, CHIP_MAX } from './workflow-layout.js';
+import { hhmm } from './words.js';
 
 // fondo: trabaja en segundo plano; credencial: pide una sesión, un token o una clave (no es un
 // aviso); regla: bloquea o prohíbe.
@@ -48,7 +49,6 @@ const LOD_OF = [1, 2, 2, 3, 3];
 const MIN_PX = [0, 0.85, 1.35, 2.1, 3.2]; // píxeles por unidad del lienzo, como mínimo, en cada nivel
 let steps = [1, 1.6, 2.6, 4.1, 6.6]; // los de este mapa en esta ventana (computeSteps)
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 const mmss = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 let current = null; // { tabId, key, snap, drawnAt }

@@ -997,7 +997,7 @@ body.dragging #workspace * { pointer-events: none; }
 /* La inicial de la cuenta en uso, también en «Claude» de la barra (con más de una cuenta). */
 .acct-mini { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 15px; height: 15px; margin-right: -3px; border-radius: 50%; font-size: 9px; font-weight: 700; color: var(--ink); }
 @media (prefers-reduced-motion: reduce) {
-  .acct-menu, .acct-note, .acct-add, .acct-on::before, .acct-wait::before { animation: none; }
+  .acct-menu, .acct-note, .acct-on::before, .acct-wait::before { animation: none; }
   .acct-card, .acct-ring-fill { transition: none; }
   .acct-card:not(.acct-active):hover { transform: none; }
 }
@@ -1426,9 +1426,8 @@ dialog .btn-primary { background: var(--txt); }
 .wf-cd.k { fill: var(--wf-key) !important; }
 .wf-cd.s { fill: var(--wf-sens) !important; }
 .wf-cd.f { fill: var(--wf-back) !important; }
-.wf-shieldi, .wf-sensi { color: var(--wf-sens); }
+.wf-shieldi { color: var(--wf-sens); }
 .wf-bgi { color: var(--wf-back); }
-.wf-starti { color: var(--ok); }
 .wf-cd.l { fill: var(--warn) !important; }
 .wf-cf { font-family: var(--mono) !important; font-size: 7px; fill: var(--mute) !important; }
 .wf-ar path { fill: none; vector-effect: non-scaling-stroke; }

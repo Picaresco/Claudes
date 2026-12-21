@@ -15,7 +15,7 @@
 //   carpeta entera (lo de fuera de ClaudHome, las conversaciones nuevas) se recorre cada minuto.
 const fs = require('fs');
 const path = require('path');
-const { configDir } = require('./claude-config');
+const { projectsDir } = require('./claude-config');
 
 const HOUR = 60 * 60 * 1000;
 const WINDOWS = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR };
@@ -28,8 +28,6 @@ const CONFIRM_EVERY = 60 * 1000; // la hora de un dato que no cambia se pone al 
 const SETTLE = 60 * 1000; // un aviso que llega tarde lo hace por segundos: pasado esto, una lectura nueva es posterior
 const MAX_SOURCES = 200; // pestañas de las que se recuerda lo último que dijeron
 const FIELDS = ['input', 'output', 'cacheWrite', 'cacheRead'];
-
-const projectsDir = () => path.join(configDir(), 'projects');
 
 // Conversación a la que pertenece un archivo: <id>.jsonl o <id>\subagents\agent-….jsonl.
 function sessionOfFile(file) {

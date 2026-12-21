@@ -25,13 +25,14 @@ function registerContextIpc({ electron: { ipcMain, dialog }, wm, contexts, ptys,
   ipcMain.handle('context:describe', (_e, items) => contexts.describe(items));
   ipcMain.handle('context:look', (_e, items) => contexts.look(items));
   ipcMain.handle('context:prompt', async (_e, tabId, name, context) => (await contexts.build(String(tabId), name, context)).text);
+  // Devuelve lo que recibirá Claude: si el panel lo está enseñando, no hay que prepararlo otra vez.
   ipcMain.handle('context:update', async (_e, tabId, name, context) => {
-    if (typeof tabId !== 'string') return false;
+    if (typeof tabId !== 'string') return null;
     const result = await contexts.update(tabId, name, context);
     // Con la sesión abierta se reescriben sus ajustes con los permisos nuevos (por si
     // Claude Code los recarga); el resumen se lo da el hook con el siguiente mensaje.
     if (ptys.has(tabId)) hookServer.settingsFile(tabId, sessionSettings(tabId, result.allow));
-    return true;
+    return result.text;
   });
   ipcMain.handle('context:link', (_e, url) => web.linkInfo(url));
   ipcMain.handle('context:pick', async (_e, kind) => {

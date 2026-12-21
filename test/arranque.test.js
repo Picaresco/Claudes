@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { createPtys } = require('../src/main/ptys');
+const { waitFor } = require('./helpers');
 
 const load = () => import(pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'lifecycle.js')).href);
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -99,15 +100,14 @@ function stubborn({ tries = 3 } = {}) {
 }
 
 test('si el proceso no sale al cerrar, se sigue insistiendo sin avisar; cuando sale, se olvida', async () => {
-  const { ptys, state } = stubborn();
+  const { ptys, state } = stubborn({ tries: 1000 }); // que no se agoten con el equipo cargado
   ptys.spawn('t1', 'claude.exe', [], { ...options, tag: () => ({ session: 'conv', profile: 'cuenta-2' }) });
   assert.deepEqual(ptys.lingering(), []); // mientras está abierta, no es un resto
   assert.equal(await ptys.kill('t1'), false);
   assert.deepEqual(ptys.lingering(), [{ id: 't1', pid: 1000, session: 'conv', profile: 'cuenta-2' }]);
-  await pause(25);
-  assert.ok(state.forced.length >= 2, `se ha vuelto a forzar: ${state.forced.length}`);
+  await waitFor(() => state.forced.length >= 2); // se ha vuelto a forzar
   state.living = false; // por fin
-  await pause(40);
+  await waitFor(() => !ptys.has('t1'));
   assert.equal(ptys.has('t1'), false);
   assert.deepEqual(ptys.lingering(), []);
   assert.deepEqual(state.sent.filter(([channel]) => channel === 'pty:stuck'), []);
@@ -120,7 +120,7 @@ test('si no sale tras insistir, se avisa una sola vez, con el nombre de la pesta
   const { ptys, state } = stubborn({ tries: 2 });
   ptys.spawn('t1', 'claude.exe', [], options);
   assert.equal(await ptys.kill('t1'), false);
-  await pause(80);
+  await waitFor(() => state.sent.some(([channel]) => channel === 'pty:stuck'));
   assert.deepEqual(state.sent.filter(([channel]) => channel === 'pty:stuck'), [['pty:stuck', 't1', { name: '«t1»', pid: 1000 }]]);
   assert.equal(state.forced.length, 3); // el del cierre y los dos de insistir
   assert.ok(state.logs.some((text) => /sigue abierto/.test(text)), state.logs.join(' | '));

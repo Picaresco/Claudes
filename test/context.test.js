@@ -666,7 +666,7 @@ test('los Excel y PowerPoint también se pasan a texto; uno dañado sale sin él
 });
 
 test('un Word que no se acaba de leer (en una carpeta de red) no deja la sesión esperando', async (t) => {
-  const { ctx } = makeContext(t, { textTimeout: 40 });
+  const { ctx, tabDir } = makeContext(t, { textTimeout: 40 });
   const file = path.join(tempDir(t), 'lento.docx');
   fs.writeFileSync(file, word('Por fin'));
   const { readFile } = fs.promises;
@@ -679,7 +679,10 @@ test('un Word que no se acaba de leer (en una carpeta de red) no deja la sesión
   assert.ok(text.includes(`- ${file} — documento de Word\n`));
   go();
   mock.mock.restore();
-  const after = await ctx.update('t1', 'Proyecto', { note: '', items: [{ path: file }] }); // la próxima vez, sí
+  // La lectura que se quedó a medias termina por detrás; con ella hecha, la próxima vez sale a la primera.
+  const texts = () => (fs.existsSync(tabDir) ? fs.readdirSync(tabDir).filter((name) => name.startsWith('lento.docx')) : []);
+  await waitFor(() => texts().some((name) => fs.readFileSync(path.join(tabDir, name), 'utf8').includes('Por fin')));
+  const after = await ctx.update('t1', 'Proyecto', { note: '', items: [{ path: file }] });
   assert.match(fs.readFileSync(/su texto está en (.+)$/m.exec(after.text)[1], 'utf8'), /Por fin/);
 });
 

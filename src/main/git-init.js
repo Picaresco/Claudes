@@ -27,6 +27,7 @@ const { findGit, runGit } = require('./git');
 const { scanText, decodeText } = require('./secrets');
 const { repoRoot } = require('./review');
 const { removeTree } = require('./fs-tree');
+const { samePath } = require('./paths');
 
 const MAX_FILES = 5000;
 const MAX_TOTAL = 200 * 1024 * 1024;
@@ -101,20 +102,7 @@ function describeLeft(left) {
     : `Las carpetas ${listed} se han quedado fuera porque por su nombre parecen de resultados generados: Codex no revisará lo que cambie en ellas.`;
 }
 
-// Lo que por su nombre suele llevar claves (de EXCLUDE): ni siquiera un archivo que git ya sigue
-// se guarda con ese nombre. Las plantillas (.env.example…) no las llevan.
-const SECRET_DIRS = new Set(['.ssh', '.aws']);
-const SECRET_NAMES = ['.env', '.env.*', '*.pem', '*.key', '*.pfx', '*.p12', '.npmrc', '.pypirc', '.netrc', 'credentials*.json', 'service-account*.json']
-  .map((p) => new RegExp(`^${p.replace(/[.+^$()|[\]{}\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i'));
-const TEMPLATE = /^\.env\.(example|sample|template|dist)$/i;
-function secretName(rel) {
-  const parts = rel.split('/');
-  const name = parts.pop();
-  return parts.some((dir) => SECRET_DIRS.has(dir.toLowerCase())) || (!TEMPLATE.test(name) && SECRET_NAMES.some((re) => re.test(name)));
-}
-
 const win = process.platform === 'win32';
-const same = (a, b) => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
 // ¿Está `child` dentro de `parent` (o es la misma)? Por componentes, sin distinguir mayúsculas en Windows.
 function inside(child, parent) {
   if (!parent) return false;
@@ -125,10 +113,10 @@ function inside(child, parent) {
 // Por qué no se debe convertir esta carpeta en un repositorio (null si se puede).
 function unsuitable(dir, env = process.env, home = os.homedir()) {
   if (dir.startsWith('\\\\') || dir.startsWith('//')) return 'es una carpeta de red';
-  if (same(path.parse(dir).root.replace(/[\\/]+$/, ''), dir.replace(/[\\/]+$/, ''))) return 'es la raíz de un disco';
-  if (same(dir, home)) return 'es tu carpeta de usuario';
+  if (samePath(path.parse(dir).root.replace(/[\\/]+$/, ''), dir.replace(/[\\/]+$/, ''))) return 'es la raíz de un disco';
+  if (samePath(dir, home)) return 'es tu carpeta de usuario';
   const general = ['Desktop', 'Escritorio', 'Documents', 'Documentos', 'Downloads', 'Descargas', 'Pictures', 'Imágenes', 'Music', 'Música', 'Videos', 'Vídeos', 'Favorites', 'Links', 'Saved Games', 'Contacts', 'Searches'];
-  if (general.some((name) => same(dir, path.join(home, name)))) return 'es una carpeta general del usuario (Escritorio, Documentos, Descargas…)';
+  if (general.some((name) => samePath(dir, path.join(home, name)))) return 'es una carpeta general del usuario (Escritorio, Documentos, Descargas…)';
   for (const key of ['OneDrive', 'OneDriveCommercial', 'OneDriveConsumer']) {
     if (env[key] && inside(dir, path.resolve(env[key]))) return 'está sincronizada con OneDrive (git dentro de OneDrive puede estropearse)';
   }
@@ -172,17 +160,16 @@ async function inspect(full, rel) {
 }
 
 // Revisa el contenido de esos blobs tal como los tiene git (no los archivos, que pueden haber
-// cambiado): ninguno con claves ni demasiado grande para revisarlo (los binarios, sí), y entre
-// todos no más de maxTotal. Se leen por tandas de MAX_BATCH. entries: [{ sha, rel }].
-// → null si está bien, o { problem: 'unreadable' | 'secret' | 'big' | 'total', rel }.
-async function scanBlobs(git, entries, { maxTotal = Infinity } = {}) {
+// cambiado): ninguno con claves ni demasiado grande para revisarlo (los binarios, sí). Se leen por
+// tandas de MAX_BATCH. entries: [{ sha, rel }].
+// → null si está bien, o { problem: 'unreadable' | 'secret' | 'big', rel }.
+async function scanBlobs(git, entries) {
   if (!entries.length) return null;
   const unreadable = { problem: 'unreadable', rel: null };
   const sizes = await git(['cat-file', '--batch-check=%(objecttype) %(objectsize)'], { input: entries.map((e) => `${e.sha}\n`).join('') });
   const lines = sizes.stdout.trim().split('\n').map((line) => line.split(' '));
   if (!sizes.ok || lines.length !== entries.length || lines.some(([type, n]) => type !== 'blob' || !Number.isFinite(Number(n)))) return unreadable;
   const lengths = lines.map(([, n]) => Number(n));
-  if (lengths.reduce((a, b) => a + b, 0) > maxTotal) return { problem: 'total', rel: null };
   let batch = [];
   let total = 0;
   const review = async () => {
@@ -241,17 +228,17 @@ const busy = new Map(); // una sola vez a la vez por carpeta
 // 'exists' (ya lo era), 'created', 'skipped' (no se debe: reason) o 'failed' (reason). excluded:
 // los que parecen llevar una clave; unchecked: los que no se han podido revisar; left: las carpetas
 // que se quedan fuera por llamarse dist, build o coverage (leftFolders). run: runGit.
-// message y label: el mensaje del commit y quién lo pide en el registro (por defecto, SuperPowers).
-/** @param {string} folder @param {{ run?: Function, log?: (text: string) => void, env?: object, home?: string, git?: string | null, drives?: Function, maxFiles?: number, maxTotal?: number, message?: string, label?: string }} [options] */
-function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL, message = MESSAGE, label = 'SuperPowers' } = {}) {
+// label: quién lo pide, para el registro (por defecto, SuperPowers).
+/** @param {string} folder @param {{ run?: Function, log?: (text: string) => void, env?: object, home?: string, git?: string | null, drives?: Function, maxFiles?: number, maxTotal?: number, label?: string }} [options] */
+function ensureRepo(folder, { run = runGit, log = () => {}, env = process.env, home = os.homedir(), git = findGit(), drives = networkDrives, maxFiles = MAX_FILES, maxTotal = MAX_TOTAL, label = 'SuperPowers' } = {}) {
   const key = win ? String(folder).toLowerCase() : String(folder);
   const prev = busy.get(key) || Promise.resolve();
-  const next = prev.then(() => create(folder, { run, log, env, home, git, drives, maxFiles, maxTotal, message, label }));
+  const next = prev.then(() => create(folder, { run, log, env, home, git, drives, maxFiles, maxTotal, label }));
   busy.set(key, next.catch(() => {}));
   return next;
 }
 
-async function create(folder, { run: launch, log, env, home, git, drives, maxFiles, maxTotal, message = MESSAGE, label = 'SuperPowers' }) {
+async function create(folder, { run: launch, log, env, home, git, drives, maxFiles, maxTotal, label }) {
   if (typeof folder !== 'string' || !folder) return { state: 'failed', reason: 'la carpeta no es válida' };
   if (repoRoot(folder)) return { state: 'exists' };
   if (!git) return { state: 'skipped', reason: 'git no está instalado en este equipo' };
@@ -330,7 +317,7 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   const wrong = await checkTree(run, tree.stdout.trim(), chosen);
   if (wrong) return undo(wrong);
   const who = ['user.name=ClaudHome', 'user.email=claudhome@localhost', 'core.quotepath=off'];
-  const commit = await run(['commit-tree', tree.stdout.trim(), '-m', message], { config: who });
+  const commit = await run(['commit-tree', tree.stdout.trim(), '-m', MESSAGE], { config: who });
   if (!commit.ok) return fail('git commit-tree', commit);
   // Solo si la rama sigue sin ningún commit (los ceros): no se pisa uno hecho mientras tanto.
   const sha = commit.stdout.trim();
@@ -345,4 +332,4 @@ async function create(folder, { run: launch, log, env, home, git, drives, maxFil
   return { state: 'created', files: chosen.size, excluded, unchecked, left };
 }
 
-module.exports = { ensureRepo, describeLeft, outsidePhoto, unsuitable, inside, literal, leftOut, secretName, inspect, scanBlobs, hasKey, isBinary, networkDrives, MARK, MAX_FILES, MAX_TOTAL, MAX_SCAN };
+module.exports = { ensureRepo, describeLeft, outsidePhoto, unsuitable, inside, literal, leftOut, inspect, hasKey, networkDrives, MARK, MAX_FILES };

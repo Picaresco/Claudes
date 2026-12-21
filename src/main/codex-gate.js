@@ -91,4 +91,4 @@ function createGate({ maxWait = MAX_WAIT, now = Date.now, timers = { set: setTim
 // El de la app: todo lo que lanza Codex pasa por aquí.
 const gate = createGate();
 
-module.exports = { createGate, gate, MAX_WAIT };
+module.exports = { createGate, gate };

@@ -1,9 +1,9 @@
 // Ficha «Ver detalle» del plan: los textos y las cuentas, sin tocar la página (los datos salen de
 // src/main/plan-detail.js; los pinta plan-sheet.js). Lo que no se sabe es NONE: nunca se inventa.
+import { plural } from './words.js';
 
 export const NONE = '—';
 export const STATE = { done: 'Hecho', work: 'En curso', todo: 'Pendiente' };
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 export function duration(ms) {
   const s = Math.max(0, Math.round(ms / 1000));

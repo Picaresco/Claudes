@@ -32,7 +32,7 @@ export const codexModels = () => codexPicks;
 export const onCodexModels = (fn) => { codexListeners.push(fn); };
 
 // Lo que dice el proceso principal de los modelos (al abrir la ventana y cada vez que lo comprueba).
-export function applyModels(snap) {
+function applyModels(snap) {
   if (!snap || typeof snap !== 'object') return;
   setModelList(snap.claude);
   codexPicks = snap.codex && typeof snap.codex === 'object' ? snap.codex : codexPicks;
@@ -52,7 +52,7 @@ const effortName = (level) => (EFFORT_LEVELS.find((e) => e.level === level) || {
 // ¿La pestaña sigue el predeterminado que se guardó desde la tarjeta? (la casilla, marcada)
 export const followsDefault = (tab) => Boolean(tab && tab.modelDefault && !tab.model && !tab.effort);
 export const compactOf = (tab) => (tab && Number.isFinite(tab.compact) ? tab.compact : DEFAULT_COMPACT);
-export const compactText = (pct) => (pct === null ? 'autocompactar automático' : `autocompactar al ${pct} %`);
+const compactText = (pct) => (pct === null ? 'autocompactar automático' : `autocompactar al ${pct} %`);
 
 // Reinicia la sesión de la pestaña con lo elegido (retoma su conversación).
 function restartWith(view) {

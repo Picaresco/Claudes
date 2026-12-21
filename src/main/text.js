@@ -10,4 +10,10 @@ function cutLine(text, max) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-module.exports = { oneLine, cutLine };
+// Solo el final (lo último es lo que cuenta en un registro o en una salida larga).
+const keepTail = (text, max) => (text.length > max ? text.slice(-max) : text);
+
+// Solo el principio, diciendo que falta el resto. Respeta los saltos de línea (cutLine no).
+const clipText = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[… recortado]` : text);
+
+module.exports = { oneLine, cutLine, keepTail, clipText };

@@ -60,4 +60,4 @@ function notDone(result) {
   return null;
 }
 
-module.exports = { notDone, refusalIn };
+module.exports = { notDone };

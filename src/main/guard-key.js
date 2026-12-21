@@ -114,4 +114,4 @@ function createGuardKey({ safeStorage, file, legacyFile = KEY_FILE }) {
   return { ready, get, has: () => Boolean(get()), set, clear, canStore, legacy, removeLegacy };
 }
 
-module.exports = { createGuardKey, validKey, KEY_FORMAT };
+module.exports = { createGuardKey, validKey };

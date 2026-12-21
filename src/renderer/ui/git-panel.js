@@ -171,7 +171,7 @@ async function load() {
   paint();
 }
 
-export function openGit() {
+function openGit() {
   const tab = byId(S.activeId);
   if (!tab) return;
   const again = current && current.tabId === tab.id;

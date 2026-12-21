@@ -37,6 +37,8 @@ const { scanText, scanBuffer, decodeText, splitDiff } = require('./secrets');
 const { CODEX_EFFORT } = require('./models');
 const { notDone } = require('./codex-refusal');
 const { parseFindings, mergeFindings, REVIEW_FORMAT } = require('./guard');
+const { clipText: clip } = require('./text');
+const { samePath } = require('./paths');
 
 // Lo que se envía a OpenRouter de los archivos que señala Claude (el escudo): solo los del proyecto,
 // de texto, sin claves y no muy grandes. Lo comprobado es exactamente lo que se envía.
@@ -151,9 +153,6 @@ const ADVISOR_ON = 'ClaudHome · Codex asesora (activado por el usuario): tienes
 const ADVISOR_EVERY = 30; // mensajes tras los que se le vuelve a recordar en una conversación larga
 const ADVISOR_OFF = 'ClaudHome · Codex asesora desactivado por el usuario: ya no pidas segundas opiniones a Codex (la herramienta mcp__claudhome-codex__segunda_opinion se negará). Si el usuario te la pide, dile que lo active en la rueda de opciones, «Codex asesora».';
 
-// Lo que cuenta como código para revisar: lo del aviso de crecimiento y las páginas HTML.
-const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[… recortado]` : text);
-
 // ¿Está la carpeta dentro de un repositorio git? Se mira en disco (una carpeta o archivo
 // .git en ella o en alguna superior) en vez de lanzar git: en Windows, un programa lanzado
 // con la carpeta del proyecto como directorio de trabajo se busca primero en ella, y un
@@ -169,8 +168,9 @@ function repoRoot(cwd) {
   }
 }
 const isGitRepo = (cwd) => repoRoot(cwd) !== null;
-// Para comparar repositorios: en Windows, sin distinguir mayúsculas.
-const sameRepo = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+// Cada hallazgo, por su título y su archivo (sin las líneas, que cambian al corregir), para no contarlo dos veces.
+const findingId = (f) => `${f.title}|${String(f.location || '').replace(/:[0-9-]+$/, '')}`;
 
 // Una salida sin hallazgos que en realidad dice que no ha podido revisar.
 // («could not find any issues» sí es un veredicto: no encontró nada).
@@ -346,7 +346,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       if (rel.startsWith('..') || path.isAbsolute(rel)) return;
     }
     if (tab.reviewRepo === undefined) tab.reviewRepo = repo;
-    else if (tab.reviewRepo === null || !sameRepo(tab.reviewRepo, repo)) tab.reviewRepo = null; // de varios sitios
+    else if (tab.reviewRepo === null || !samePath(tab.reviewRepo, repo)) tab.reviewRepo = null; // de varios sitios
     tab.edited = true;
     tab.reviewEdits = (tab.reviewEdits || 0) + 1;
     if (known && !inferred) (tab.reviewFiles = tab.reviewFiles || new Set()).add(path.normalize(full).toLowerCase());
@@ -564,8 +564,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       return null;
     }
     log(`revisión de Codex: ${v.count} hallazgos en ${result.seconds} s`);
-    // ids: cada hallazgo por su título y su archivo (sin las líneas, que cambian al corregir), para no contarlo dos veces.
-    const ids = v.state === 'found' ? parsed.findings.map((f) => `${f.title}|${String(f.location || '').replace(/:[0-9-]+$/, '')}`) : [];
+    const ids = v.state === 'found' ? parsed.findings.map(findingId) : [];
     post({ state: v.state, count: v.count, priorities: v.priorities, seconds: result.seconds, file, partial, ...(ids.length ? { ids } : {}) });
     if (v.state !== 'found') return null;
     const reason = reasonFor(parsed, result.text, result.effort, result.model);
@@ -600,7 +599,7 @@ function createReview({ tabs, store, usable, codex, send, log, logsDir, detailed
       return null;
     }
     log(`escudo: ${valid.length ? `${names} han encontrado` : 'sin respuesta útil del escudo; quedan'} ${findings.length} posibles problemas`);
-    const ids = findings.map((f) => `${f.title}|${String(f.location || '').replace(/:[0-9-]+$/, '')}`);
+    const ids = findings.map(findingId);
     post({ state: 'found', count: findings.length, priorities: findings.map((f) => f.priority), seconds, delegated: valid.length > 0, who: names || null, ids });
     const merged = { summary: valid.map((x) => x.parsed.summary).filter(Boolean).join(' '), findings };
     const intro = valid.length

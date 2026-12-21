@@ -15,15 +15,15 @@
 const fs = require('fs');
 const path = require('path');
 const { runGit } = require('./git');
+const { samePath } = require('./paths');
 
 const MAX_COPIES = 20;
 const MAX_LINE = 4096; // una ruta no ocupa más
-const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const isNetwork = (p) => /^[\\/]{2}/.test(p);
 
 // La ruta real (sin enlaces), o null si no existe o es de red y `near` no está en el mismo recurso.
 async function realOf(file, near) {
-  if (isNetwork(file) && !same(path.parse(path.resolve(file)).root, path.parse(path.resolve(near)).root)) return null;
+  if (isNetwork(file) && !samePath(path.parse(path.resolve(file)).root, path.parse(path.resolve(near)).root)) return null;
   try { return await fs.promises.realpath(file); } catch { return null; }
 }
 async function readLine(file) {
@@ -53,7 +53,7 @@ async function copyOf(entry) {
   if (path.basename(pointer).toLowerCase() !== '.git') return null;
   const folder = await realOf(path.dirname(pointer), entry);
   const back = folder && await gitdirOf(folder);
-  return back && same(back, entry) ? folder : null;
+  return back && samePath(back, entry) ? folder : null;
 }
 
 // La carpeta principal del repositorio, dada su carpeta común (ruta real), o null.
@@ -62,7 +62,7 @@ async function mainOf(common) {
   const { ok, stdout } = await runGit(['config', '--file', path.join(common, 'config'), '--get', 'core.worktree']);
   const folder = ok && stdout.trim() ? await realOf(path.resolve(common, stdout.trim()), common) : null;
   const back = folder && await gitdirOf(folder);
-  return back && same(back, common) ? folder : null;
+  return back && samePath(back, common) ? folder : null;
 }
 
 // Las carpetas (rutas reales) de las copias de trabajo del repositorio en el que está `folder`.
@@ -81,19 +81,19 @@ async function worktreeRoots(folder) {
     if (!entry) return [];
     const isCopy = path.basename(path.dirname(entry)) === 'worktrees';
     const own = isCopy ? await copyOf(entry) : await mainOf(entry);
-    if (!own || !same(own, root)) return [];
+    if (!own || !samePath(own, root)) return [];
     common = isCopy ? path.dirname(path.dirname(entry)) : entry;
   }
   if (!common) return [];
   const out = [];
-  const add = (dir) => { if (dir && out.length < MAX_COPIES && !out.some((x) => same(x, dir))) out.push(dir); };
+  const add = (dir) => { if (dir && out.length < MAX_COPIES && !out.some((x) => samePath(x, dir))) out.push(dir); };
   add(await mainOf(common));
   const list = path.join(common, 'worktrees');
   let names = [];
   try { names = await fs.promises.readdir(list); } catch { /* no tiene copias */ }
   for (const name of names.slice(0, 200)) {
     const entry = path.join(list, name);
-    if (same((await realOf(entry, common)) || '', entry)) add(await copyOf(entry)); // sin ningún enlace por medio
+    if (samePath((await realOf(entry, common)) || '', entry)) add(await copyOf(entry)); // sin ningún enlace por medio
   }
   return out;
 }

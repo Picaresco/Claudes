@@ -10,6 +10,7 @@ const { gate } = require('./codex-gate');
 const { packageVersion } = require('./codex-update');
 const { CODEX_EFFORT } = require('./models');
 const { createCodexServer } = require('./codex-api');
+const { keepTail, clipText } = require('./text');
 
 // El Codex abierto y compartido (codex-api.js): las consultas, la revisión y los límites van por él
 // y, si no se puede usar (no arranca o no queda aislado), por el camino de antes (codex exec).
@@ -140,7 +141,6 @@ function accessReport(stdout, stderr) {
 const MAX_LINE = 8 * 1024 * 1024; // una línea más larga (una salida enorme) se salta entera
 const MAX_TEXT = 4 * 1024 * 1024; // texto de una revisión: como mucho, lo último
 const MAX_LOG = 256 * 1024; // registro de errores y progreso: solo lo último
-const keepTail = (text, max) => (text.length > max ? text.slice(-max) : text);
 
 // Va pasando las líneas completas de una salida a `onLine` sin acumularla.
 function lineReader(onLine) {
@@ -614,7 +614,6 @@ function stopReviews() {
 const ANSWER_TIMEOUT = 9 * 60 * 1000; // por debajo de lo que espera el hook de los planes (hooks.js)
 const MAX_PROMPT = 60000;
 const SCOPES = { codigo: 'código', seguridad: 'seguridad', plan: 'plan o enfoque', flujo: 'flujo de trabajo', problema: 'un problema sin resolver', otro: 'otro' };
-const clipText = (text, max) => (text.length > max ? `${text.slice(0, max)}\n[… recortado]` : text);
 
 // Lo que se le pide a Codex cuando Claude quiere una segunda opinión.
 function opinionPrompt({ question, scope, files }) {
@@ -727,7 +726,7 @@ function parseReview(text) {
 module.exports = {
   detect, findCodex, generateImage, IMAGE_TOOL, reviewChanges, parseReview, stopReviews, chatgptLogin,
   askCodex, opinionPrompt, planPrompt, lastAgentMessage, lineReader, OPINION_TOOL, SCOPES, ISOLATED, launcher, userSetting,
-  ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, SECRET_ENV, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
-  messageTracker, newestGeneratedImage, useServer, startServer,
+  ANSWER_TIMEOUT, GENERATE_TIMEOUT, reviewEnv, readLimits, limitsFrom, authStamp, accessReport, sandboxConfigured, configPath,
+  useServer, startServer,
   get server() { return server; },
 };

@@ -13,13 +13,13 @@ let loaded = false; // hasta que llegan las guardadas no se puede guardar (el cu
 let opener = null; // desde dónde se abrió el editor, para devolverle el foco al guardar
 
 // Cuántas hay: cada línea con algo escrito.
-export const countInstructions = (text) => String(text || '').split('\n').filter((line) => line.trim()).length;
+const countInstructions = (text) => String(text || '').split('\n').filter((line) => line.trim()).length;
 const plural = (n) => `${n} ${n === 1 ? 'instrucción' : 'instrucciones'}`;
 
 const menu = () => $('#settings-menu');
 const area = () => $('#instr-text');
 const dirty = () => area().value !== current.text;
-export const editingInstructions = () => menu().classList.contains('editing');
+const editingInstructions = () => menu().classList.contains('editing');
 
 // Lo que se ve debajo de «Para todos los proyectos» y en la tira del panel «Contexto».
 function paint() {
@@ -58,7 +58,7 @@ function editorState() {
 
 // Abre el editor dentro de la rueda (también desde el panel «Contexto»). Lo escrito sin guardar se
 // conserva si la rueda se cerró sin querer.
-export function openInstructions(e) {
+function openInstructions(e) {
   opener = e && e.currentTarget instanceof HTMLElement && e.currentTarget.closest('.ctx') ? e.currentTarget : null;
   if (menu().hidden) openSettings();
   area().maxLength = current.max;

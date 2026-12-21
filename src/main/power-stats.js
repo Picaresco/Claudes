@@ -10,7 +10,7 @@
 // las elige el usuario, así que no son comparables con las demás; «volvió a cambiar algo» no es
 // «arregló un fallo» (por eso se separa el código de las pruebas, desde esa fecha: detail), y los
 // hallazgos de Codex no están confirmados ni tienen con qué compararse.
-const path = require('path');
+const { folderKey: keyOf } = require('./paths');
 
 const MAX_SECONDS = 4 * 3600; // una tarea que se queda abierta no infla la media
 // detail: tareas en las que ya se apuntó qué tocó tras la pasada (code: código; added: pruebas).
@@ -19,7 +19,6 @@ const blank = () => ({ turns: 0, seconds: 0, fixed: 0, tested: 0, green: 0, deta
 function createPowerStats({ store, now = () => Date.now() }) {
   const all = store.get('powerStats', {}) || {};
   const save = () => store.set('powerStats', all);
-  const keyOf = (folder) => path.resolve(folder).toLowerCase();
   const project = (folder) => {
     const key = keyOf(folder);
     if (!all[key]) all[key] = { with: blank(), without: blank(), codex: 0, since: now() };

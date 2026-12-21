@@ -290,8 +290,6 @@ export function openAccountWizard({ mode = 'add', acc = null } = {}) {
   (mode === 'login' ? $('#wz-next') : $('#wz-email')).focus();
 }
 
-export const accountWizardOpen = () => Boolean(st);
-
 // use(acc): ponerla en uso, como al pulsar su tarjeta (accounts.js).
 export function wireAccountWizard({ use }) {
   onUse = use;

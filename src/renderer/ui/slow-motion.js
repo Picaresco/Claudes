@@ -21,7 +21,7 @@
 // Se prueba en test/animaciones.test.js.
 
 export const STEP_MS = 125; // 8 saltos por segundo
-export const IDLE_MS = 500; // sin ninguna a la vista, se mira de vez en cuando por si aparece
+const IDLE_MS = 500; // sin ninguna a la vista, se mira de vez en cuando por si aparece
 const NAMES = new Set([
   'spin', 'plan-spin', // ruedas de «trabajando»
   'dot-attn', 'act-pulse', // puntos que laten (te necesita, ha terminado, Actividad)

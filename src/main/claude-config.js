@@ -6,6 +6,8 @@ const path = require('path');
 
 // La carpeta de configuración de Claude Code: ~/.claude, salvo que CLAUDE_CONFIG_DIR diga otra.
 const configDir = (env = process.env) => env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+// Donde Claude Code guarda las conversaciones, una carpeta por proyecto.
+const projectsDir = () => path.join(configDir(), 'projects');
 
 // Configuración de Claude Code del usuario (~/.claude/settings.json), o {}.
 function userSettings() {
@@ -100,4 +102,4 @@ function defaultModel(families = FAMILIES) {
   return { model: id, effort: per && typeof per.effortLevel === 'string' ? per.effortLevel : null };
 }
 
-module.exports = { configDir, userSettings, usageFrom, modelFrom, saveDefaultModel, defaultModel };
+module.exports = { configDir, projectsDir, userSettings, usageFrom, modelFrom, saveDefaultModel, defaultModel };

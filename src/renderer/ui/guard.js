@@ -33,7 +33,7 @@ function say(text, bad = false) {
 }
 
 // Abre el cuadro del token dentro de la rueda.
-export function openGuardEditor() {
+function openGuardEditor() {
   if (menu().hidden) openSettings();
   menu().classList.add('guarding');
   $('#guard-editor').hidden = false;
@@ -120,7 +120,7 @@ function warnUnsaved(res) {
   if (res && res.saveError) toast('Ojo: no se ha podido guardar en disco. Vale para esta sesión, pero al reiniciar ClaudHome podría volver lo de antes.', 15000);
 }
 
-export async function toggleGuard() {
+async function toggleGuard() {
   if (info.enabled) {
     const off = await api.guardSet(false);
     renderGuard(off);

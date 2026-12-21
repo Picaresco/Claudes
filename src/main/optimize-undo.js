@@ -200,4 +200,4 @@ async function sweep(root, { remove = removeTreeAsync } = {}) {
   return removed;
 }
 
-module.exports = { createUndo, undoApplied, checkProject, midOperation, identity, gitExe, sweep, appliedOf, C_LOCALE, WHO };
+module.exports = { createUndo, undoApplied, checkProject, gitExe, sweep, appliedOf };

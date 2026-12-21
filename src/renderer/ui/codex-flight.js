@@ -7,6 +7,7 @@
 // decide flight-queue.js. Sin vuelo si el sistema pide reducir el movimiento.
 import { $ } from './dom.js';
 import { createFlights, callOf } from './flight-queue.js';
+import { center, reduced } from './motion.js';
 import { views, visibleIds } from './state.js';
 
 const GLYPHS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ0101100111';
@@ -14,14 +15,8 @@ const pick = () => GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
 // Cinco fotogramas de «información» (5×3 caracteres) que se recorren en bucle.
 const FRAMES = Array.from({ length: 5 }, () => Array.from({ length: 15 }, pick));
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const RULE = /^\s*[─━]{8,}/; // las rayas del cuadro donde se escribe a Claude
-
-function center(node) {
-  const r = node.getBoundingClientRect();
-  return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
-}
 
 // Justo detrás del final del texto de la línea de la llamada (o, si no se ve, de la última línea
 // de la conversación, encima del cuadro de escribir). null si la terminal no se ve.

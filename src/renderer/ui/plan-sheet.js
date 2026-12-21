@@ -17,6 +17,8 @@ import { focusTerminal } from './views.js';
 import {
   NONE, STATE, timeText, titleText, namesText, testInfo, fileRows, fileChips, marks, planNotes, meterText, grid, pageOf, tabWindow, largest,
 } from './plan-sheet-data.js';
+import { reduced } from './motion.js';
+import { hhmm } from './words.js';
 
 const ROW_TIERS = [[], ['lean'], ['lean', 'leaner'], ['lean', 'leaner', 'leanest']]; // cómo se recorta el Resumen
 const CARD_TIERS = [ // y las tarjetas (files: archivos por página)
@@ -51,10 +53,8 @@ let byKey = false; // abierta con el teclado: al cerrarla, el foco vuelve a su b
 let switched = 0; // el último cambio de vista
 
 const dialog = () => $('#dlg-plan');
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const indexOf = (id) => data.steps.findIndex((s) => s.id === id);
 const at = () => Math.max(0, indexOf(current));
-const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 const elapsed = () => Date.now() - data.at;
 
 // ── Piezas ──
@@ -366,7 +366,7 @@ function go(index) {
   drawCards();
   keepFocus();
   // Un salto largo no pasa por las de en medio: la tarjeta entra desde su lado.
-  if (far && !still()) {
+  if (far && !reduced()) {
     const card = cards.get(current);
     card.animate([{ opacity: 0, transform: `${card.style.transform} translateX(${far * 60}px)` }, { opacity: 1, transform: card.style.transform }], { duration: 320, easing: 'cubic-bezier(.2,.85,.25,1)' });
   }
@@ -479,7 +479,7 @@ function show(which, id = null) {
   const mine = ++switched;
   for (const node of [inn, out]) for (const anim of node.getAnimations()) anim.cancel();
   keepFocus();
-  if (same || still()) { out.hidden = true; return; }
+  if (same || reduced()) { out.hidden = true; return; }
   const dir = toDetail ? 1 : -1;
   out.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-40 * dir}px) scale(.98)` }], { duration: 260, easing: 'ease-in', fill: 'forwards' })
     .onfinish = (e) => { if (mine === switched) out.hidden = true; e.target.cancel(); };
@@ -519,7 +519,7 @@ export async function openPlanSheet(tabId, { keyboard = false, visible = () => t
   $('#ps-close').focus();
   ticker = setInterval(tick, 1000);
   poll = setInterval(() => { if (!refresh) load(); }, POLL); // al pedirlos, se mira la carpeta si hace rato
-  if (still()) return;
+  if (reduced()) return;
   box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out', pseudoElement: '::backdrop' });
   box.animate([{ transform: fromButton(), opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 460, easing: 'cubic-bezier(.2,.9,.25,1)' });
   const rows = [...$('#ps-rows').querySelectorAll('.ps-row')];
@@ -532,7 +532,7 @@ export function closePlanSheet({ now = false } = {}) {
   asked += 1; // lo que se estuviera pidiendo ya no vale
   const box = dialog();
   if (!box.open || (closing && !now)) return;
-  if (now || still()) { box.close(); return; }
+  if (now || reduced()) { box.close(); return; }
   closing = true;
   box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: 'ease-in', fill: 'forwards', pseudoElement: '::backdrop' });
   box.animate([{ transform: 'none', opacity: 1 }, { transform: fromButton(), opacity: 0 }], { duration: 320, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })

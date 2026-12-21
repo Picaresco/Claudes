@@ -74,4 +74,4 @@ function cronsInTail(tail, jsonField) {
   return Array.isArray(value) ? value : undefined;
 }
 
-module.exports = { cronChange, cronsInTail, MAX_JOBS };
+module.exports = { cronChange, cronsInTail };

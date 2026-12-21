@@ -7,7 +7,7 @@
 const MAX_NOTE = 8000;
 
 export const MAX_CONTEXT_ITEMS = 100;
-export const emptyContext = () => ({ note: '', items: [] });
+const emptyContext = () => ({ note: '', items: [] });
 
 export function cleanContext(raw) {
   const ctx = emptyContext();
@@ -60,14 +60,14 @@ export function folderKey(cwd) {
   return `${unc ? '\\\\' : ''}${parts.join('\\')}`.toLowerCase();
 }
 
-export const isEmptyContext = (ctx) => !ctx || (!ctx.note && !(ctx.items && ctx.items.length));
+const isEmptyContext = (ctx) => !ctx || (!ctx.note && !(ctx.items && ctx.items.length));
 
 const itemKey = (item) => (typeof item.url === 'string' ? item.url : String(item.path || '').toLowerCase());
 
 // Junta en `into` (que se cambia) lo de `from`: la nota, si no estaba ya entera (seen: las notas ya
 // juntadas), va detrás; los documentos y enlaces que no tenga, al final. Lo que no cabe (más de 8000
 // caracteres o de max elementos) se devuelve, para no perderlo. → { note, items } de lo que sobra.
-export function mergeInto(into, from, max = MAX_CONTEXT_ITEMS, seen = new Set([(into.note || '').trim()])) {
+function mergeInto(into, from, max = MAX_CONTEXT_ITEMS, seen = new Set([(into.note || '').trim()])) {
   const left = { note: '', items: [] };
   if (isEmptyContext(from)) return left;
   const note = (from.note || '').trim();

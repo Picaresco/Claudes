@@ -477,6 +477,7 @@ src/main/          proceso principal, una pieza por archivo
   clipboard.js       qué hay que pegar
   applog.js          registro de depuración
   text.js            ayudas de texto sin dependencias
+  paths.js           comparar rutas y carpetas en Windows
   workflow.js        botón «Workflow»: el mapa de cómo funciona el proyecto
   workflow-digest.js «Workflow»: lo que se envía al modelo para dibujar el mapa
   updater.js, install-update.js   actualización

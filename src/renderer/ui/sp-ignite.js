@@ -6,6 +6,7 @@
 // porque Codex revisa lo que hace Claude. Sin Codex, el botón se enciende con su luz de siempre.
 // Con «reducir movimiento», ni estela ni gas: el botón queda con un brillo verde quieto.
 // Lo que se ve está en styles.css (sp-trail, sp-gas, sp-embers y data-max / data-igniting).
+import { center, reduced } from './motion.js';
 
 const FLY_MS = 1000; // lo que tarda cada chispa de la estela en llegar
 const GAS_AT = 850; // cuándo empieza el gas alrededor del botón
@@ -36,12 +37,6 @@ export function trailPath(from, to) {
   const r = (n) => Math.round(n * 10) / 10;
   const up = (y, by) => Math.max(6, y - by);
   return `M ${r(from.x)} ${r(from.y)} C ${r(from.x - 0.16 * dx)} ${r(up(from.y, 40))}, ${r(to.x + 0.4 * dx)} ${r(up(to.y, 80))}, ${r(to.x)} ${r(to.y)}`;
-}
-
-const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function center(node) {
-  const r = node.getBoundingClientRect();
-  return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
 }
 
 // Para lo que esté en marcha (al apagar o si la pestaña cambia a mitad).

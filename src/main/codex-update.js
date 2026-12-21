@@ -505,5 +505,5 @@ function appCodexUpdate({ app, codex, codexState, store, models, enabled, log, g
 
 module.exports = {
   createCodexUpdate, appCodexUpdate, updateEnabled, locate, kitFor, packageVersion, platformOf, inUse, newer, runNpm, answers,
-  PACKAGE, STABLE, RETRY, SOON, INSTALL_TIMEOUT, MAX_FAILS, MAX_REPAIRS,
+  RETRY, SOON, INSTALL_TIMEOUT, MAX_FAILS,
 };

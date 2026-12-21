@@ -287,4 +287,4 @@ function createCodexMedia({ prepare, server, model, enabled, tabs, busy = () => 
   return { understand };
 }
 
-module.exports = { MEDIA_TOOL, mediaKind, sampleTimes, changedPixels, pickFrames, MAX_FRAMES, mediaPrompt, wavBytes, pageScript, serveFile, electronPrepare, createCodexMedia, MAX_BYTES, MAX_SECONDS };
+module.exports = { MEDIA_TOOL, mediaKind, sampleTimes, changedPixels, pickFrames, MAX_FRAMES, mediaPrompt, wavBytes, electronPrepare, createCodexMedia, MAX_BYTES, MAX_SECONDS };

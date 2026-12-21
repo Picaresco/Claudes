@@ -15,6 +15,7 @@
 // que dijo la herramienta. Lo de una pestaña sin plan o de una conversación anterior es de nadie.
 const path = require('path');
 const { look: takeLook, same } = require('./project-look');
+const { folderKey: keyOf } = require('./paths');
 
 const WAIT_MS = 400; // tras la última herramienta, cuánto se espera para mirar
 const SETTLE_MS = 1500; // lo que espera una herramienta a que se mire lo anterior (el hook caduca antes)
@@ -30,7 +31,6 @@ const HARMLESS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'WebFetc
   'mcp__claudhome-codex__capturar_pantalla']);
 const changes = (tool) => typeof tool === 'string' && !HARMLESS.has(tool);
 
-const keyOf = (folder) => path.resolve(folder).toLowerCase();
 const inside = (dir, root) => dir === root || dir.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 const only = (set) => (set.size === 1 ? set.values().next().value : undefined);
 

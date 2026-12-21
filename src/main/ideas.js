@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const { resultText, jsonIn, command, createRunner } = require('./haiku');
 const { maskSecrets } = require('./secrets');
 const { oneLine } = require('./text');
+const { folderKey: keyOf } = require('./paths');
 
 const EVERY = 5; // turnos con cambios entre ideas
 const GAP = 24 * 3600 * 1000; // como mucho una al día por proyecto
@@ -32,7 +33,6 @@ const clip = (text, max) => {
   const t = oneLine(text);
   return t.length > max ? `${t.slice(0, max - 1).replace(/\s+\S*$/, '')}…` : t;
 };
-const keyOf = (folder) => path.resolve(folder).toLowerCase();
 // Palabras con contenido, sin tildes (para comparar ideas).
 const words = (text) => new Set(String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 4));

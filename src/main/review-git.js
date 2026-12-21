@@ -10,12 +10,11 @@
 // - «Ahora no»: no se vuelve a ofrecer en una semana.
 // - «No avisar aquí»: nunca más en ese proyecto.
 // Lo apuntado es por carpeta (vale para todas sus pestañas) y se guarda en el estado de la app.
-const path = require('path');
+const { folderKey: norm } = require('./paths');
 
 const KEY = 'reviewGit';
 const LATER = 7 * 24 * 60 * 60 * 1000;
 const MAX_PROJECTS = 60;
-const norm = (folder) => path.resolve(folder).toLowerCase();
 
 // store: store.js · tabs: tabs.js · usable(): Codex con cuenta de ChatGPT · isRepo(folder) ·
 // unsuitable(folder) → por qué no se debe crear git ahí (null si se puede; puede tardar) · busy(tabId): Claude

@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.58.2 — 2026-12-22
+- En el panel «Contexto», al cambiar algo con «Ver lo que recibe Claude» a la vista, el texto se prepara una sola vez en lugar de dos, y siempre ves lo último aunque una carpeta tarde en contestar.
+- Por dentro, el código queda más limpio: fuera los restos de Optimiza, estilos que ya no se usaban y piezas repetidas.
+
 ## 0.58.1 — 2026-12-22
 - Opus 5.6 y Sonnet 5.6 sustituyen a Opus 5.5 y Sonnet 5.5 al elegir el modelo de una pestaña. Las pestañas que tenían «Opus» o «Sonnet» pasan solas al nuevo; para verlos hace falta Claude Code 2.1.354 o posterior, que se actualiza solo.
 

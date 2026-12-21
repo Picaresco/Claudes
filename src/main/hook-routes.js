@@ -248,4 +248,4 @@ function createHookServer(dir, deps) {
   return { server, userStopped: routes.userStopped };
 }
 
-module.exports = { createHookServer, createHookRoutes, NOTICE_BUDGET, NOTICE_LIMIT };
+module.exports = { createHookServer, createHookRoutes, NOTICE_BUDGET };

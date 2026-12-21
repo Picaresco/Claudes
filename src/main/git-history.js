@@ -235,4 +235,4 @@ function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), progr
   return { history, commit };
 }
 
-module.exports = { createGitHistory, layoutLanes, parseLog, parseRefs, countPending, parseTrack, FULL_HASH, LIMIT };
+module.exports = { createGitHistory, layoutLanes, parseRefs, countPending, FULL_HASH, LIMIT };

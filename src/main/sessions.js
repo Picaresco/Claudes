@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { findProgram } = require('./programs');
-const { configDir } = require('./claude-config');
+const { projectsDir } = require('./claude-config');
 
 const UUID_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/i;
 
@@ -15,16 +15,14 @@ function findClaude() {
   return claudePath;
 }
 
-const projectsRoot = () => path.join(configDir(), 'projects');
-
 // Claude Code guarda cada conversación en
 // ~/.claude/projects/<carpeta con los caracteres no alfanuméricos cambiados por «-»>/<id>.jsonl
 function projectDir(cwd) {
   const wanted = path.resolve(cwd).replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
   let names;
-  try { names = fs.readdirSync(projectsRoot()); } catch { return null; }
+  try { names = fs.readdirSync(projectsDir()); } catch { return null; }
   const match = names.find((n) => n.toLowerCase() === wanted);
-  return match ? path.join(projectsRoot(), match) : null;
+  return match ? path.join(projectsDir(), match) : null;
 }
 
 function transcriptExists(cwd, sessionId) {
@@ -154,7 +152,7 @@ function owner(cwd, sessionId, { tail = OWNER_TAIL } = {}) {
     if (!dir) return null;
     // Solo un archivo que esté de verdad dentro de las conversaciones de Claude Code (no un enlace a otro sitio).
     const file = fs.realpathSync.native(path.join(dir, `${sessionId}.jsonl`));
-    const inside = path.relative(fs.realpathSync.native(projectsRoot()), file);
+    const inside = path.relative(fs.realpathSync.native(projectsDir()), file);
     if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return null;
     fd = fs.openSync(file, 'r');
     let pos = fs.fstatSync(fd).size;

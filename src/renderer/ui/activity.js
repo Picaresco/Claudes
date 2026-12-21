@@ -10,6 +10,7 @@ import { focusAfterToggle } from './settings.js';
 import { renderPlan, forgetPlan, wirePlan } from './plan.js';
 import { S, byId, applySwatch, toast, save, clamp, startDrag } from './state.js';
 import { queueFit } from './views.js';
+import { hhmm, plural } from './words.js';
 
 // Un icono por tipo de paso (trazos de 16×16).
 const ICONS = {
@@ -67,7 +68,6 @@ function toEnd() {
 }
 const grows = new ResizeObserver(() => toEnd()); // la lista y cada una de sus líneas
 
-const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 function dur(ms) {
   const s = Math.max(0, Math.round(ms / 1000));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`;
@@ -75,7 +75,6 @@ function dur(ms) {
 const since = (ms) => dur(Date.now() - ms);
 
 // ── Lo hecho, con datos (narrator.js: facts de cada línea y tasks) ──
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function diffSpan(d) {
   const s = el('span', 'act-diff');
   s.append(el('span', 'act-add', `+${d.add}`), ' ', el('span', 'act-del', `−${d.del}`));

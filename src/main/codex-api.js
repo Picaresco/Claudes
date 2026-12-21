@@ -10,6 +10,8 @@
 // El proceso cuenta para el cerrojo (codex-gate.js): se cierra tras un rato sin trabajo, o en cuanto
 // no tenga trabajo si una actualización lo está esperando.
 
+const { keepTail } = require('./text');
+
 // Lo que se apaga: las funciones de Codex que actúan fuera de él o traen cosas del usuario.
 const OFF = ['computer_use', 'browser_use', 'browser_use_external', 'in_app_browser', 'apps', 'image_generation', 'plugins', 'hooks', 'remote_plugin', 'in_app_local_automation', 'skill_mcp_dependency_install', 'memories', 'goals', 'tool_suggest'];
 const SERVER_NAME = /^[\w-]{1,64}$/;
@@ -51,7 +53,6 @@ function isolatedConfig(config) {
 }
 
 const NONE = { ok: false, code: null, text: '', log: '', message: '', failure: '', seconds: 0, aborted: false, timedOut: false, blocked: false, partial: false };
-const keepTail = (text, max) => (text.length > max ? text.slice(-max) : text);
 
 // launch(args): lanza Codex con esos argumentos (el proceso) · configText(): su config.toml ·
 // authStamp(): huella de su sesión (si cambia, se abre otro proceso) · gate: codex-gate.js.

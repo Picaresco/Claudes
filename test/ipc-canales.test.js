@@ -108,6 +108,22 @@ test('cerrar la terminal extra solo para su proceso: la pestaña y su sesión si
   assert.ok(s.tabs.get('t1'));
 });
 
+// ── El contexto del proyecto ─────────────────────────────────────────
+
+test('al cambiar el contexto se prepara una sola vez y se devuelve lo que recibirá Claude', async (t) => {
+  let open = false;
+  const s = setup(t, { answers: { 'contexts.update': async () => ({ allow: ['Read(//c/x)'], text: 'Lo del proyecto' }), 'ptys.has': () => open } });
+  assert.equal(await s.invoke('context:update', 't1', 'Mi pestaña', { note: 'hola', items: [] }), 'Lo del proyecto');
+  assert.deepEqual(s.of('contexts.build'), []); // el panel usa ese texto: no hay que prepararlo otra vez
+  assert.deepEqual(s.of('hookServer.settingsFile'), []); // sin la sesión abierta no hay permisos que reescribir
+  open = true;
+  await s.invoke('context:update', 't1', 'Mi pestaña', { note: 'hola', items: [] });
+  assert.equal(s.of('hookServer.settingsFile').length, 1);
+  // Sin una pestaña válida no se hace nada, y el panel lo pide aparte.
+  assert.equal(await s.invoke('context:update', null, 'x', {}), null);
+  assert.equal(s.of('contexts.update').length, 2);
+});
+
 // ── La ventana ───────────────────────────────────────────────────────
 
 test('al recargarse tras una caída, la interfaz se entera (app:info)', async (t) => {

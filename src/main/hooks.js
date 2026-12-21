@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { WRAPUP_START, OPINION_TIMEOUT } = require('./review');
 const { finishedTasks } = require('./turns');
 const { redact } = require('./redact');
+const { oneLine } = require('./text');
 const { cronChange, cronsInTail } = require('./cron-events');
 
 // SessionStart no admite hooks HTTP, así que el identificador de la conversación se toma de los
@@ -338,7 +339,6 @@ const bgLabel = (text) => redact(String(text || '').split(/\r?\n/).find((line) =
 // una frase de hasta 30 palabras). En una línea, sin claves y con tope; si es la orden (comparadas
 // enteras, antes de recortar ninguna), no se repite.
 const BG_WHAT_MAX = 260;
-const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 const bgWhat = (text, command) => {
   if (!oneLine(text) || oneLine(text) === oneLine(command)) return null;
   return redact(oneLine(text)).slice(0, BG_WHAT_MAX).trim() || null;
@@ -773,4 +773,4 @@ class HookServer {
   }
 }
 
-module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, endsAsking, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks, BACKGROUND_NOTE };
+module.exports = { HookServer, jsonField, toolInputSummary, shellResult, narration, patchCounts, testCounts, backgroundStart, backgroundList, quietTasks, BACKGROUND_NOTE };

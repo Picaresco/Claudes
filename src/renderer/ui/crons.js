@@ -116,7 +116,7 @@ function showCard(tabId, chip) {
   if (!ticker) ticker = setInterval(fillCard, REFRESH_MS);
 }
 
-export function hideCronCard() {
+function hideCronCard() {
   open = null;
   if (card) card.hidden = true;
   if (ticker) { clearInterval(ticker); ticker = null; }

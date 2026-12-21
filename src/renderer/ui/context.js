@@ -9,6 +9,7 @@ import { createWatch } from './context-watch.js';
 import { api, $, el } from './dom.js';
 import { buildGeneralStrip } from './instructions.js';
 import { MAX_CONTEXT_ITEMS, cleanContext, folderKey, webUrl } from './folder-context.js';
+import { createLatest } from './latest.js';
 import { imageLabelCounts, learnImageLabels, formatSize } from './preview.js';
 import { renderToolbar } from './render.js';
 import { S, views, byId, folders, save, toast } from './state.js';
@@ -255,6 +256,7 @@ export function buildContextPanel(view) {
   view.ctxPrompt = el('pre', 'ctx-prompt');
   sent.append(el('div', 'ctx-label', 'Así se lo cuenta ClaudHome a Claude'), view.ctxPrompt);
   view.ctxSent = sent;
+  view.ctxAsk = createLatest(); // lo pintan un cambio y la propia vista: manda lo último que se pidió
 
   const foot = el('div', 'ctx-foot');
   const toggleSent = el('button', 'ctx-link', 'Ver lo que recibe Claude');
@@ -331,7 +333,6 @@ export function toggleContext(view = views.get(S.activeId), open) {
   const wasOpen = Boolean(view.tab.contextOpen);
   view.tab.contextOpen = open === undefined ? !wasOpen : Boolean(open);
   syncContextPanel(view);
-  if (view.tab.contextOpen && view.ctxPromptStale && !view.ctxSent.hidden) refreshContextPrompt(view);
   if (view.tab.contextOpen && !wasOpen) {
     // Las hojas salen de la carpeta solo al abrir el panel, no cada vez que se cambia de pestaña.
     view.ctxEl.classList.add('opening');
@@ -346,20 +347,22 @@ export function toggleContext(view = views.get(S.activeId), open) {
   });
 }
 
+const showContextPrompt = (view, text) => {
+  view.ctxPrompt.textContent = text || 'Esta pestaña no tiene contexto: Claude no recibe nada adicional.';
+};
+
 async function refreshContextPrompt(view) {
-  view.ctxPromptStale = false;
+  const newest = view.ctxAsk();
   let text = '';
   try { text = await api.contextPrompt(view.tab.id, view.tab.name, ensureContext(view.tab)); } catch { /* sin vista */ }
-  view.ctxPrompt.textContent = text || 'Esta pestaña no tiene contexto: Claude no recibe nada adicional.';
+  if (newest()) showContextPrompt(view, text);
 }
 
 // Al cambiar las instrucciones para todos los proyectos (rueda), lo que recibe Claude, si se está
-// viendo; con el panel cerrado, al abrirlo (cada vista vuelve a mirar los documentos y carpetas).
+// viendo; con el panel cerrado se pone al día al abrirlo (syncContextPanel).
 window.addEventListener('claudhome:instructions', () => {
   for (const view of views.values()) {
-    if (!view.ctxSent || view.ctxSent.hidden) continue;
-    if (view.tab.contextOpen) refreshContextPrompt(view);
-    else view.ctxPromptStale = true;
+    if (view.ctxSent && !view.ctxSent.hidden && view.tab.contextOpen) refreshContextPrompt(view);
   }
 });
 
@@ -378,9 +381,13 @@ function contextChanged(view, listChanged = true) {
     if (listChanged && (v === view || v.tab.contextOpen)) renderContextItems(v);
     else if (v !== view && v.ctxNote && document.activeElement !== v.ctxNote) v.ctxNote.value = ensureContext(v.tab).note;
     clearTimeout(contextTimers.get(v.tab.id));
-    contextTimers.set(v.tab.id, setTimeout(() => {
-      api.contextUpdate(v.tab.id, v.tab.name, ensureContext(v.tab)).catch(() => { /* se aplicará al reiniciar */ });
-      if (!v.ctxSent.hidden) refreshContextPrompt(v);
+    contextTimers.set(v.tab.id, setTimeout(async () => {
+      const newest = v.ctxAsk();
+      let text = null; // lo que recibirá Claude, ya preparado
+      try { text = await api.contextUpdate(v.tab.id, v.tab.name, ensureContext(v.tab)); } catch { /* se aplicará al reiniciar */ }
+      if (v.ctxSent.hidden || !newest()) return;
+      if (typeof text === 'string') showContextPrompt(v, text);
+      else refreshContextPrompt(v);
     }, 400));
   }
 }

@@ -117,7 +117,7 @@ export function renderTabs() {
 // más estrechas; 4) «Actualizar» y «Codex», solo con su icono o punto; 5) sin el nombre de la app. Si ni así, la fila de pestañas se desplaza.
 const MAX_STRIP = 5;
 let lastStrip = '';
-export function fitStrip() {
+function fitStrip() {
   const strip = $('#strip');
   const tabs = $('#tabs');
   const signature = [strip.clientWidth, tabs.children.length, $('#update-btn').hidden, $('#update-btn').textContent, $('#codex-status').hidden, $('#codex-status').textContent].join('|');

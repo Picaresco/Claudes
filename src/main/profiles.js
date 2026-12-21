@@ -558,4 +558,4 @@ function createProfiles({ store, log = () => {}, findClaude, env = () => ({ ...p
   return { list, refresh, recheck, ensure, add, login, cancelLogin, cancelAll, setActive, remove, envFor, envOf, has, accountOf, active: () => activeId, PRINCIPAL };
 }
 
-module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED, SEEDED_TOP, SEEDED_PROJECT, PRINCIPAL };
+module.exports = { createProfiles, seedConfig, loginCommand, EMAIL, SHARED };
