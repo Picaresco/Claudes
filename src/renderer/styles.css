@@ -1893,16 +1893,17 @@ dialog.wz { width: 780px; overflow: hidden; }
 :root[data-theme="day"] .idea-title { color: var(--txt); }
 
 /* ── Conversación por voz (ui/voice-call.js) ─────────────────────────
-   Los cascos de arriba con el nombre de Amancio: en llamada, verdes, con su estado y su tiempo, y laten
-   mientras alguien habla. */
+   Los cascos de arriba con el nombre de Amancio: en llamada, verdes, con su boca al lado (ui/voice-mouth.js,
+   del color del texto del lienzo) y, mientras habla el usuario, laten. */
 .voice-btn { width: auto; gap: 7px; padding: 0 10px; font-size: 13px; }
 .voice-name { font-weight: 600; white-space: nowrap; }
-.voice-btn[aria-pressed="true"] .voice-name::after { content: " ·"; font-weight: 400; color: var(--dim); }
 .voice-label { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .voice-label[hidden] { display: none; }
+.voice-mouth { display: block; width: 64px; height: 18px; color: var(--ok); }
+.voice-mouth[hidden] { display: none; }
 .voice-btn[aria-pressed="true"] { border-color: var(--ok); color: var(--txt); background: rgba(127, 212, 160, 0.12); font-weight: 600; }
 .voice-btn[aria-pressed="true"] svg { color: var(--ok); }
-.voice-btn[data-state="oyendo"] svg, .voice-btn[data-state="hablando"] svg { animation: voice-beat 1.2s ease-in-out infinite; }
+.voice-btn[data-state="oyendo"] svg { animation: voice-beat 1.2s ease-in-out infinite; }
 .voice-btn:disabled { opacity: 0.55; cursor: default; }
 @keyframes voice-beat { 50% { transform: scale(1.18); } }
 @media (prefers-reduced-motion: reduce) { .voice-btn svg { animation: none !important; } }

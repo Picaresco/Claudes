@@ -11,7 +11,7 @@
 //     permiso) o, si el usuario se lo pide, encender, apagar, abrir o cerrar algo de ClaudHome (runApp).
 //     Tras lo que cuente Claude puede dar algún paso por su cuenta (lo limita src/main/voice-call.js).
 //   - Habla con la voz de Piper en el equipo (src/main/piper-local.js; si no está, con una voz de Windows en
-//     español), frase a frase según llega. Si el usuario habla encima, se calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
+//     español), frase a frase según llega, y en el botón se le mueve la boca (voice-mouth.js). Si el usuario habla encima, se calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
 //   - Cuando Claude termina o pide permiso, Amancio lo cuenta, cuando el usuario no está hablando.
 // Una llamada a la vez; se cuelga sola si se cierra su pestaña o su sesión.
 import { $, api } from './dom.js';
@@ -19,6 +19,7 @@ import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
 import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, btwPanel, joinScrolled, answerText, pastedVisible, promptBox, appCommand, appStateText } from './voice-turns.js';
 import { joinPaths } from './terminals.js';
+import { createMouth } from './voice-mouth.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
 const ECHO_MS = 20000; // lo que ha dicho el compañero en estos segundos puede volver por el micrófono
@@ -31,6 +32,8 @@ let progress = null; // lo que lleva descargado la preparación
 let voiceInstalling = false; // instalando la voz en español
 let voiceNote = ''; // lo que se dice de esa instalación
 let downloadError = ''; // por qué falló la última descarga
+let mouth = null; // la boca de Amancio en el botón (voice-mouth.js), al abrir la primera llamada
+const mouthOf = () => mouth || (mouth = createMouth($('#btn-voice-mouth')));
 
 const viewOf = (tabId) => views.get(tabId) || null;
 const live = (tabId) => { const view = viewOf(tabId); return Boolean(view && view.started && !view.exited); };
@@ -48,12 +51,13 @@ export function spanishVoice() {
 
 // ── Hablar ──
 const recentSpoken = (c) => c.spoken.filter((s) => Date.now() - s.at < ECHO_MS).map((s) => s.text);
-// El compañero empieza o deja de sonar: mientras suena, el detector pide más fuerza (su voz por el altavoz).
-function talkStarted(c) { if (call !== c) return; c.talking += 1; c.vad.loud = true; c.state = 'hablando'; paintVoice(); }
+// El compañero empieza o deja de sonar: mientras suena, el detector pide más fuerza (su voz por el altavoz),
+// y su boca se mueve (con source, el volumen de la voz de Piper; sin él, la de Windows).
+function talkStarted(c, source = null) { if (call !== c) return; c.talking += 1; c.vad.loud = true; c.state = 'hablando'; mouthOf().talk(true, source); paintVoice(); }
 function talkEnded(c) {
   if (call !== c) return;
   c.talking = Math.max(0, c.talking - 1);
-  if (!c.talking) { c.vad.loud = false; c.state = c.vad.speaking ? 'oyendo' : 'escuchando'; }
+  if (!c.talking) { c.vad.loud = false; c.state = c.vad.speaking ? 'oyendo' : 'escuchando'; mouthOf().talk(false); }
   paintVoice();
 }
 function say(c, sentence) {
@@ -105,10 +109,10 @@ async function playNext(c) {
   source.buffer = buffer;
   const gain = c.out.createGain(); // para bajar la voz poco a poco (hush)
   source.connect(gain);
-  gain.connect(c.out.destination);
+  gain.connect(c.level); // por el medidor del volumen (para la boca) hasta el altavoz
   c.source = source;
   c.gain = gain;
-  talkStarted(c);
+  talkStarted(c, c.level);
   source.onended = () => {
     if (c.source === source) c.source = null;
     talkEnded(c);
@@ -151,6 +155,7 @@ function hush(c) {
   if (c.source) fadeOut(c);
   for (const r of c.replies.values()) if (r.allowed === true) { r.ready = []; r.allowed = false; }
   c.talking = 0;
+  mouthOf().talk(false); // la boca se cierra mientras la voz baja
   // La voz que baja aún suena un momento: hasta que se calla, el detector sigue pidiendo más fuerza.
   setTimeout(() => { if (call === c && !c.talking) c.vad.loud = false; }, FADE_S * 1000);
 }
@@ -608,7 +613,7 @@ async function startCall() {
   const tabId = view.tab.id;
   const c = {
     tabId, name: view.tab.name, token: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`, mic: null, ctx: null, node: null, vad: null, turns: null, at: Date.now(), clock: null,
-    held: false, aside: false, piper: false, out: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, askedTurn: -1, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
+    held: false, aside: false, piper: false, out: null, level: null, source: null, gain: null, playing: false, voiceQueue: [], voiceGen: 0, replies: new Map(), replyN: 0, askedTurn: -1, spoken: [], talking: 0, sent: 0, segments: 0, whisperMs: [], decideMs: [], decidedBy: {},
     state: 'conectando', caption: '', heardText: '',
   };
   call = c;
@@ -620,7 +625,15 @@ async function startCall() {
   if (call !== c) { api.voiceEnd(tabId, c.token).catch(() => {}); return; }
   if (!res || !res.ok) { hangUp(null); toast((res && res.error) || 'No se ha podido abrir la llamada.', 10000); return; }
   c.piper = res.voice === true;
-  if (c.piper) c.out = new AudioContext(); // para la voz de Piper (22 050 Hz: lo convierte el navegador)
+  if (c.piper) {
+    c.out = new AudioContext(); // para la voz de Piper (22 050 Hz: lo convierte el navegador)
+    c.level = c.out.createAnalyser(); // lo que mueve la boca de Amancio
+    c.level.fftSize = 256;
+    c.level.smoothingTimeConstant = 0.35;
+    c.level.minDecibels = -80; // con más margen arriba, para que la boca no vaya siempre abierta
+    c.level.maxDecibels = -15;
+    c.level.connect(c.out.destination);
+  }
   let mic;
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -667,6 +680,7 @@ export function hangUp(message = 'Llamada colgada.') {
   try { if (was.node) was.node.disconnect(); } catch { /* ya */ }
   if (was.ctx) was.ctx.close().catch(() => {});
   if (was.out) was.out.close().catch(() => {});
+  if (mouth) mouth.stop();
   if (was.mic) for (const track of was.mic.getTracks()) track.stop();
   api.voiceEnd(was.tabId, was.token).catch(() => {});
   // El resumen, en el registro: cuánto ha durado, cuánto tardan Whisper y la decisión, y quién decide.
@@ -701,13 +715,20 @@ export function paintVoice() {
   button.hidden = !live(S.activeId);
   const here = Boolean(call && call.tabId === S.activeId);
   button.dataset.state = call ? (here ? call.state : 'otra') : 'off';
+  // En llamada, la boca de Amancio (voice-mouth.js); mientras conecta, el texto. El estado y el tiempo, en el título.
+  const state = here ? `${STATE_TEXT[call.state] || 'En llamada'} · ${clock(Date.now() - call.at)}` : '';
+  const connecting = here && call.state === 'conectando';
   const label = $('#btn-voice-label');
-  label.textContent = here ? `${STATE_TEXT[call.state] || 'En llamada'} · ${clock(Date.now() - call.at)}` : '';
-  label.hidden = !here;
+  label.textContent = connecting ? STATE_TEXT.conectando : '';
+  label.hidden = !connecting;
+  $('#btn-voice-mouth').hidden = !here || connecting;
+  if (call) mouthOf().visible(here && !connecting); // detrás, no se pinta
+  if (here && !connecting) mouthOf().listen(call.state === 'oyendo');
   button.disabled = Boolean(call && !here);
   button.title = here
-    ? `Hablas con Amancio en «${call.name}». Pulsa para colgar.${call.turns && call.turns.text ? ` Lleva dicho: «${call.turns.text.slice(0, 120)}»` : ''}`
+    ? `Amancio: ${state}. Hablas con él en «${call.name}». Pulsa para colgar.${call.turns && call.turns.text ? ` Lleva dicho: «${call.turns.text.slice(0, 120)}»` : ''}`
     : call ? `Hay una llamada abierta en «${call.name}»: cuélgala allí.` : 'Hablar con Amancio, tu compañero de voz: te escucha, entiende lo que quieres y se lo pide a Claude por ti. Tu voz se pasa a texto en este equipo.';
+  button.setAttribute('aria-label', here ? `Amancio: ${state}. Pulsa para colgar.` : 'Hablar con Amancio, el compañero de voz');
   button.setAttribute('aria-pressed', String(here));
   const cap = $('#voice-caption');
   cap.hidden = !here || !(call.caption || call.heardText);
