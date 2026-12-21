@@ -724,6 +724,10 @@ test('lo de ClaudHome que maneja Amancio: la misma lista que en sus instruccione
   assert.equal(appCommand('toString'), null); // nada de lo que traen los objetos de JavaScript
   assert.equal(appCommand('pestana_cerrar'), null);
   assert.equal(appStateText({ superpowers: true, workflow: false, context: true, activity: false, day: false }),
-    'SuperPowers: activado; el flujo (el mapa del proyecto): cerrado; el panel Contexto: abierto; el panel Actividad: oculto; modo noche.');
+    'SuperPowers: activado; el flujo (el mapa del proyecto): cerrado; el panel Contexto: abierto; el panel Actividad: oculto; la terminal: cerrada; modo noche.');
   assert.equal(appStateText(null), '');
+  // Con el mapa aún dibujándose, Amancio lo sabe (si no, preguntaba si cerraba el flujo).
+  const drawing = appStateText({ superpowers: false, workflow: true, workflowNote: 'el mapa aún se está dibujando (lo hace un modelo aparte, no Claude, va por 0:34; suele tardar de uno a tres minutos y sale solo)', context: false, activity: true, day: true });
+  assert.match(drawing, /el flujo \(el mapa del proyecto\): abierto, el mapa aún se está dibujando/);
+  assert.ok(drawing.length <= 400 && drawing.endsWith('modo día.'), 'cabe entero en lo que se le pasa a Amancio');
 });

@@ -475,6 +475,20 @@ function show(snap) {
   renderStatus();
 }
 
+// Cómo está el mapa que se ve, para Amancio (la voz): sin esto, con el mapa aún dibujándose solo
+// sabía «abierto» y, a «¿y el flujo?», preguntaba una y otra vez si lo cerraba (probado el 2026-12-21).
+// Solo el del proyecto de la llamada: la ventana del mapa puede ser de otra pestaña.
+export const workflowShownFor = (tabId) => Boolean($('#dlg-workflow').open && current && current.tabId === tabId);
+export function workflowNote(tabId) {
+  const snap = current && current.snap;
+  if (!workflowShownFor(tabId) || !snap) return '';
+  if (snap.map) return snap.status === 'working' ? 'se ve el mapa y se está actualizando' : 'el mapa ya está dibujado';
+  if (snap.status === 'error') return 'no se ha podido dibujar el mapa';
+  if (snap.waiting) return 'el mapa espera a que termine el de otro proyecto';
+  const ago = snap.status === 'working' && snap.startedAt ? `, va por ${mmss(Date.now() - snap.startedAt)}` : '';
+  return `el mapa aún se está dibujando (lo hace ${snap.using || 'un modelo aparte'}, no tu sesión de Claude${ago}; suele tardar de uno a tres minutos y sale solo)`;
+}
+
 async function openWorkflow() {
   const tab = byId(S.activeId);
   if (!tab) return;

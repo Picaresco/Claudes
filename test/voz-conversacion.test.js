@@ -574,5 +574,11 @@ test('Amancio: maneja ClaudHome («app») solo si lo pide el usuario, con un nom
   for (const name of APP_COMMANDS) assert.match(COMPANION('Web'), new RegExp(`«${name}»`));
   assert.match(COMPANION('Web'), /Nunca lo hagas por tu cuenta/);
   // Escena del 2026-12-21: con el plan aprobado, lo nuevo se incluye y se sigue, sin volver a pedir aprobación.
+  // Ruido y charlas ajenas (banco del 2026-12-21): Amancio se calla, pero si le nombran contesta; y la decisión no tira la parte que es para él.
+  assert.match(COMPANION('Web'), /no te dice a ti[^.]*\.[^.]*«conversar» con «decir» vacío/);
+  assert.match(COMPANION('Web'), /si te nombra \(«Amancio, …»\), es para ti/);
+  assert.match(JUDGE, /Si una parte sí es para el asistente[^.]*true; pero lo que repite lo que acaba de decir el asistente es false siempre/);
+  // «ábreme el tetris futurista» se quedaba en «eso aún no lo puedo abrir yo» (prueba del usuario, 2026-12-21).
+  assert.match(COMPANION('Web'), /abrir o probar algo del proyecto[^.]*no es de ClaudHome: eso es «encargar» a Claude/);
   assert.match(COMPANION('Web'), /si ya aprobó el plan y luego añade o cambia algo[^.]*sin volver a pedirle que apruebe nada/);
 });

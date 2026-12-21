@@ -382,6 +382,7 @@ const APP = {
   flujo_abrir: ['workflow', true], flujo_cerrar: ['workflow', false],
   contexto_abrir: ['context', true], contexto_cerrar: ['context', false],
   actividad_abrir: ['activity', true], actividad_cerrar: ['activity', false],
+  terminal_abrir: ['terminal', true], terminal_cerrar: ['terminal', false],
   modo_dia: ['day', true], modo_noche: ['day', false],
 };
 export const APP_NAMES = Object.keys(APP);
@@ -395,9 +396,10 @@ export function appStateText(st) {
   const yes = (v, a, b) => (v ? a : b);
   return [
     `SuperPowers: ${yes(st.superpowers, 'activado', 'desactivado')}`,
-    `el flujo (el mapa del proyecto): ${yes(st.workflow, 'abierto', 'cerrado')}`,
+    `el flujo (el mapa del proyecto): ${yes(st.workflow, st.workflowNote ? `abierto, ${st.workflowNote}` : 'abierto', 'cerrado')}`,
     `el panel Contexto: ${yes(st.context, 'abierto', 'cerrado')}`,
     `el panel Actividad: ${yes(st.activity, 'a la vista', 'oculto')}`,
+    `la terminal: ${yes(st.terminal, 'abierta', 'cerrada')}`,
     `modo ${yes(st.day, 'día', 'noche')}`,
   ].join('; ') + '.';
 }

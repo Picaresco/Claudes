@@ -25,7 +25,7 @@ import { api, $ } from './ui/dom.js';
 import { wireTabs, wireChrome, wireDialog, wireKeyboard } from './ui/events.js';
 import { setLimitsSnap, renderPlanLimits } from './ui/limits.js';
 import { wireLog } from './ui/log.js';
-import { wireWorkflow } from './ui/workflow.js';
+import { wireWorkflow, workflowNote, workflowShownFor } from './ui/workflow.js';
 import { baseName } from './ui/newtab.js';
 import { wireRainbow } from './ui/rainbow.js';
 import { startSlowMotion } from './ui/slow-motion.js';
@@ -33,6 +33,7 @@ import { renderTabs, renderStatusbar, layout } from './ui/render.js';
 import { onHook, onPtyExit, onReviewResult } from './ui/session-events.js';
 import { createView } from './ui/sessions.js';
 import { sleepAfterMs, setSleepAfterMs, sleepIdleSessions } from './ui/sleep.js';
+import { toggleExtra } from './ui/views.js';
 import { S, views, terms, info, setInfo, byId, clamp, touchMru, toast, save, folders } from './ui/state.js';
 import { setStatus } from './ui/status.js';
 import { activate, closeAll } from './ui/tabs.js';
@@ -228,9 +229,10 @@ async function init() {
       const tab = byId(tabId);
       return {
         superpowers: Boolean(tab && tab.superpowers === true),
-        workflow: Boolean($('#dlg-workflow').open),
+        workflow: workflowShownFor(tabId), workflowNote: workflowNote(tabId),
         context: Boolean(tab && tab.contextOpen),
         activity: activityShown(),
+        terminal: Boolean(tab && tab.extraOpen),
         day: themeMode() === 'day',
       };
     },
@@ -242,6 +244,7 @@ async function init() {
     },
     context: (tabId, on) => { const view = views.get(tabId); if (view) toggleContext(view, on); },
     activity: (_tabId, on) => showActivity(on),
+    terminal: (tabId, on) => { const view = views.get(tabId); if (view && Boolean(view.tab.extraOpen) !== on) toggleExtra(view); },
     day: (_tabId, on) => setMode(on ? 'day' : 'night'),
   });
   wireAccounts();

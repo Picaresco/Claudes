@@ -302,7 +302,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     if (key.startsWith('u')) { call.lastWords = words.slice(0, 1500); call.proactive = 0; }
     // Lo que dice el usuario va con el estado de Claude delante, si está trabajando (solo para Amancio).
     const state = fromUser ? stateNote(tabId, screen, Boolean(opts && opts.needs)) : '';
-    const shown = fromUser ? clip(String((opts && opts.app) || '').replace(/[^\p{L}\p{N} .,:;()«»-]/gu, '').trim(), 300) : '';
+    const shown = fromUser ? clip(String((opts && opts.app) || '').replace(/[^\p{L}\p{N} .,:;()«»-]/gu, '').trim(), 400) : '';
     const heads = [state && `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}`, shown && `[ClaudHome · lo que hay ahora en ClaudHome] ${shown}`].filter(Boolean);
     const images = (fromUser || key.startsWith('p')) && opts && opts.shot && call.engine === 'codex' ? recentShot(String(tabId)) : [];
     if (images.length && !call.shotNoted) {
