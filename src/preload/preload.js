@@ -164,6 +164,9 @@ contextBridge.exposeInMainWorld('api', {
   voiceGet: () => ipcRenderer.invoke('voice:get'),
   voiceSet: (on) => ipcRenderer.invoke('voice:set', Boolean(on)),
   // Conversación por voz (src/main/voice-call.js): Whisper en el equipo, el compañero y su decisión.
+  // El panel «Git» (git-ipc.js): solo lee. scope: 'all' | 'main' | 'mine'.
+  gitHistory: (tabId, opts) => ipcRenderer.invoke('git:history', String(tabId), { scope: String((opts && opts.scope) || 'all'), limit: Number(opts && opts.limit) || 0 }),
+  gitCommit: (tabId, hash) => ipcRenderer.invoke('git:commit', String(tabId), String(hash || '')),
   voiceCallStatus: () => ipcRenderer.invoke('voice:callStatus'),
   voiceInstall: () => ipcRenderer.invoke('voice:install'),
   voiceStart: (tabId, token) => ipcRenderer.invoke('voice:start', String(tabId), String(token || '')),

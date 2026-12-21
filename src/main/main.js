@@ -36,6 +36,7 @@ const { appCodexUpdate, updateEnabled } = require('./codex-update');
 const { createCodexMedia, electronPrepare, MEDIA_TOOL } = require('./codex-media');
 const { registerIpc } = require('./ipc');
 const { createUndo, undoApplied, gitExe, sweep: sweepWorkshops } = require('./optimize-undo');
+const { createGitHistory } = require('./git-history');
 const { runGit } = require('./git');
 const { createNarrator } = require('./narrator');
 const { createWorkflow } = require('./workflow');
@@ -650,11 +651,13 @@ if (!app.requestSingleInstanceLock()) {
     });
     const pluginNames = style.prepare();
     appLog(`plugins preparados (el de SuperPowers y el del plan, solo en sus pestañas): ${pluginNames.join(', ') || 'ninguno'}${gitBash ? '' : ' (sin Git Bash, sin el explicativo)'}`);
+    // El panel «Git» lee con el mismo git que el resto de la app (el de junto a Git Bash si no está en el PATH).
+    const gitHistory = createGitHistory({ exe: gitExe(gitBash) });
     registerIpc({
       electron: { app, ipcMain, dialog, Notification, Menu, clipboard, shell },
       DEV, store, wm, ptys, pasteboard, hookServer, contexts, tabs, logger, logsDir, appLog, send,
       sessions, shellList, createPty, sessionSettings, codex, codexState, review, guardKeys, voiceCall, style, limits, systemUsage, web,
-      previewer, netlog, updater, restartToUpdate, optimizeUndo, narrator, workflow, planTracker, ideas, powerStats, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
+      previewer, netlog, updater, restartToUpdate, optimizeUndo, narrator, workflow, planTracker, ideas, powerStats, gitHistory, gitHere, reviewGit, maybeInterrupted, profiles, instructions, autoBackground, models, shellChanges,
     });
     limits.start();
     systemUsage.start();

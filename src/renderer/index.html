@@ -184,6 +184,11 @@
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="5" height="4" rx="1"/><rect x="9.5" y="9.5" width="5" height="4" rx="1"/><path d="M6.5 4.5h2.5a1.5 1.5 0 0 1 1.5 1.5v3.5"/></svg>
       Workflow
     </button>
+    <!-- La historia de git del proyecto (ui/git-panel.js): solo la enseña. -->
+    <button id="btn-git" class="btn git-btn" aria-haspopup="dialog" title="Git: las ramas y los commits del proyecto, de un vistazo (solo los enseña; para unir o subir, pídeselo a Claude)">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="3.5" r="1.7"/><circle cx="4" cy="12.5" r="1.7"/><circle cx="12" cy="6" r="1.7"/><path d="M4 5.2v5.6M12 7.7c0 2.6-8 1.6-8 3.1"/></svg>
+      Git
+    </button>
     <button id="btn-terminal" class="btn" aria-pressed="false" title="Mostrar u ocultar la terminal (Ctrl+ñ)">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M4.5 6l2.5 2-2.5 2M8.5 10.5h3"/></svg>
       Terminal
@@ -426,6 +431,39 @@
   <div class="ps-foot"><span id="ps-foot"></span><span id="ps-notice" class="ps-notice" hidden></span><span id="ps-meter" class="ps-meter" hidden></span><span id="ps-pager" class="ps-pager" hidden></span></div>
 </dialog>
 
+<!-- El panel «Git» (ui/git-panel.js): la lista de commits con el árbol de ramas al lado y, a la derecha, el
+     detalle del elegido. Solo información: lo que viene de git se pone como texto. -->
+<dialog id="dlg-git" aria-labelledby="git-title">
+  <div class="gp">
+    <div class="gp-head">
+      <svg class="gp-logo" aria-hidden="true" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="4" cy="3.5" r="1.7"/><circle cx="4" cy="12.5" r="1.7"/><circle cx="12" cy="6" r="1.7"/><path d="M4 5.2v5.6M12 7.7c0 2.6-8 1.6-8 3.1"/></svg>
+      <h1 id="git-title">Historia del proyecto <span id="git-proj" class="gp-proj"></span></h1>
+      <div class="gp-scope" role="group" aria-label="Qué ramas se ven">
+        <button type="button" class="gp-pill" data-scope="all" aria-pressed="true">Todas las ramas</button>
+        <button type="button" class="gp-pill" data-scope="main" aria-pressed="false">Solo la principal</button>
+        <button type="button" class="gp-pill" data-scope="mine" aria-pressed="false">Solo la mía</button>
+      </div>
+      <label class="gp-search">Buscar <input id="git-search" type="search" placeholder="un texto, un nombre o un hash" autocomplete="off" spellcheck="false"></label>
+      <span id="git-found" class="gp-found" aria-live="polite"></span>
+      <button id="git-refresh" type="button" class="btn" title="Volver a leer la historia">Actualizar</button>
+      <button id="git-close" type="button" class="icon-btn" aria-label="Cerrar" title="Cerrar (Esc)">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6"/></svg>
+      </button>
+    </div>
+    <div id="git-chips" class="gp-chips" aria-live="polite"></div>
+    <div id="git-main" class="gp-body">
+      <div class="gp-list-box">
+        <div id="git-list" class="gp-list" aria-label="Commits, lo más nuevo arriba"></div>
+        <div class="gp-foot"><span id="git-count"></span><button id="git-more" type="button" class="btn" hidden>Cargar anteriores</button></div>
+      </div>
+      <aside class="gp-side">
+        <div id="git-commit" class="gp-card" aria-live="polite"></div>
+        <div class="gp-help"><b>Cómo se lee</b><span>Arriba, lo más nuevo. Cada punto es un guardado (un commit) y cada color, una rama; la línea azul es la principal, la que se publica. Donde dos líneas se juntan, una rama se unió a otra.</span><span>Este panel solo enseña: para unir ramas, subir a GitHub o crear una pull request, pídeselo a Claude.</span></div>
+      </aside>
+    </div>
+    <div id="git-empty" class="gp-empty" hidden></div>
+  </div>
+</dialog>
 <dialog id="dlg-workflow" aria-labelledby="wf-title">
   <div class="wf">
     <div class="wf-head">

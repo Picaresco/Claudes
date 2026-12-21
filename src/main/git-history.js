@@ -1,0 +1,238 @@
+// La historia de git del proyecto de una pestaña, para el panel «Git» (ui/git-panel.js): solo la lee.
+// Lo pidió el usuario el 2026-12-21: ver de un vistazo main, sus ramas y sus commits; unir, crear una
+// pull request o borrar una rama se lo pide él al agente, así que aquí no hay nada que cambie el
+// repositorio.
+//
+// Git va siempre por git.js (sin hooks ni fsmonitor y sin descargar nada), y además, como el proyecto
+// puede no ser de fiar (lo revisó Codex):
+//   - log y show, sin firmas (log.showSignature lanzaría el programa que las comprueba), sin mailmap,
+//     sin notas, sin comparadores externos ni conversores (--no-ext-diff, --no-textconv);
+//   - los cambios pendientes (status) solo si el proyecto no trae programas propios (projectPrograms):
+//     status puede pasar los archivos por sus filtros;
+//   - los campos, separados por NUL (un mensaje puede llevar cualquier otro carácter);
+//   - el detalle, solo de un hash completo que esté en lo último que se ha leído de esa pestaña.
+// Lo que viene de git son datos: la ventana lo pone como texto, nunca como HTML.
+// @ts-check
+const { runGit, projectPrograms } = require('./git');
+
+const LIMIT = 200; // commits que se leen de una vez
+const MAX_LIMIT = 2000; // con «Cargar anteriores», como mucho
+const MAX_FILES = 300; // archivos del detalle de un commit
+const MAX_BODY = 2000; // caracteres del mensaje largo
+const SCOPES = new Set(['all', 'main', 'mine']); // todas las ramas, solo main, solo la tuya
+const QUIET = ['--no-show-signature', '--no-use-mailmap', '--no-notes', '--no-color'];
+const FULL_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// Las referencias de un commit, como las da %D con --decorate=full. Los nombres de las ramas no
+// pueden llevar espacios ni comas seguidas de espacio, así que «, » las separa.
+function parseRefs(text) {
+  const out = [];
+  for (let part of String(text || '').split(', ').filter(Boolean)) {
+    if (part === 'HEAD') { out.push({ kind: 'head', name: 'HEAD' }); continue; }
+    if (part.startsWith('HEAD -> ')) { out.push({ kind: 'head', name: 'HEAD' }); part = part.slice(8); }
+    if (part.startsWith('tag: refs/tags/')) out.push({ kind: 'tag', name: part.slice(15) });
+    else if (part.startsWith('refs/heads/')) out.push({ kind: 'branch', name: part.slice(11) });
+    else if (part.startsWith('refs/remotes/') && !part.endsWith('/HEAD')) out.push({ kind: 'remote', name: part.slice(13) });
+  }
+  return out;
+}
+
+// La salida de log con -z y seis campos separados por NUL. → [{ hash, parents, author, at, subject, refs }]
+function parseLog(stdout) {
+  const parts = String(stdout || '').split('\0');
+  const out = [];
+  for (let i = 0; i + 5 < parts.length; i += 6) {
+    const hash = parts[i].replace(/^\n/, ''); // tras el NUL que cierra el anterior puede venir un salto
+    if (!FULL_HASH.test(hash)) break;
+    out.push({ hash, parents: parts[i + 1].split(' ').filter((p) => FULL_HASH.test(p)), author: parts[i + 2].slice(0, 120), at: Number(parts[i + 3]) * 1000 || 0, subject: parts[i + 4].slice(0, 300), refs: parseRefs(parts[i + 5]) });
+  }
+  return out;
+}
+
+// Cuántos archivos tienen cambios pendientes (porcelain v2 con -z: los «2» llevan detrás el nombre de antes).
+function countPending(stdout) {
+  const parts = String(stdout || '').split('\0');
+  let n = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (/^[1u?] /.test(p)) n += 1;
+    else if (p.startsWith('2 ')) { n += 1; i += 1; }
+  }
+  return n;
+}
+
+// «ahead 3, behind 1», «ahead 2», «gone» o '' (al día) → { ahead, behind, gone }.
+function parseTrack(text) {
+  const t = String(text || '');
+  return { ahead: Number((t.match(/ahead (\d+)/) || [])[1] || 0), behind: Number((t.match(/behind (\d+)/) || [])[1] || 0), gone: t === 'gone' };
+}
+
+// Los carriles del árbol, de arriba abajo (lo más nuevo, arriba). Cada fila dice en qué carril va su
+// punto (lane), su color (0: main, lo publicado, siguiendo sus primeros padres; los demás, uno por rama),
+// las líneas que la cruzan sin parar (through), las que llegan a su punto desde arriba (into), las que
+// salen de él hacia abajo, a cada padre (out), y las de un carril que se pasa al suyo (moves). Los carriles no se mueven de sitio mientras siguen: así
+// las líneas que cruzan van rectas. Un padre que no está entre los leídos deja su línea hasta abajo.
+// No hay tope de carriles (uno pondría uniones que no existen): la ventana deja desplazarse de lado.
+function layoutLanes(commits, mainSet = new Set()) {
+  const lanes = []; // en cada carril, el hash que espera
+  const colorOf = []; // el color de cada carril
+  let next = 1;
+  const newColor = () => { const c = next; next = next >= 6 ? 1 : next + 1; return c; };
+  const free = () => { const i = lanes.indexOf(null); return i < 0 ? lanes.length : i; };
+  const rows = [];
+  for (const c of commits) {
+    const before = lanes.slice();
+    let lane = lanes.indexOf(c.hash);
+    if (lane < 0) { lane = free(); lanes[lane] = c.hash; colorOf[lane] = mainSet.has(c.hash) ? 0 : newColor(); }
+    const color = mainSet.has(c.hash) ? 0 : colorOf[lane];
+    colorOf[lane] = color;
+    const into = [];
+    before.forEach((h, j) => { if (h === c.hash) into.push({ from: j, color: colorOf[j] }); });
+    for (let j = 0; j < lanes.length; j += 1) if (j !== lane && lanes[j] === c.hash) lanes[j] = null;
+    const out = [];
+    const moves = []; // carriles que, en esta fila, se pasan a otro (de arriba de uno a abajo del otro)
+    const [first, ...rest] = c.parents;
+    if (first) {
+      const k = lanes.indexOf(first);
+      // Si otro carril ya espera a su padre, se queda el de la izquierda (con su color): así una rama que
+      // recibe otra sigue con el suyo (vista el 2026-12-21: tras unir «carrusel», «nueva-portada» seguía naranja).
+      if (k >= 0 && k < lane) { lanes[lane] = null; out.push({ to: k, color }); }
+      else if (k > lane) { lanes[k] = null; lanes[lane] = first; out.push({ to: lane, color }); moves.push({ from: k, to: lane, color: colorOf[k] }); }
+      else { lanes[lane] = first; out.push({ to: lane, color }); }
+    } else lanes[lane] = null; // el primero de la historia
+    for (const p of rest) {
+      let k = lanes.indexOf(p);
+      if (k < 0) { k = free(); lanes[k] = p; colorOf[k] = mainSet.has(p) ? 0 : newColor(); }
+      out.push({ to: k, color: colorOf[k] });
+    }
+    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
+    const through = [];
+    before.forEach((h, j) => { if (h && h !== c.hash && lanes[j] === h) through.push({ lane: j, color: colorOf[j] }); });
+    const width = Math.max(before.length, lanes.length, lane + 1);
+    rows.push({ lane, color, into, out, through, moves, width });
+  }
+  return rows;
+}
+
+/**
+ * run y programs: los de git.js (en las pruebas, de mentira); exe: el git de la app (main.js, el de junto a
+ * Git Bash si no está en el PATH), el mismo para leer y para mirar los programas del proyecto.
+ * @param {{ exe?: string | null, run?: (args: string[], o: { cwd: string, timeout: number }) => Promise<{ ok: boolean, stdout: string, missing?: boolean }>, programs?: (cwd: string, o?: object) => Promise<{ ok: boolean, found: string[] }> }} [o]
+ */
+function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), programs = projectPrograms } = {}) {
+  const withExe = exe ? { exe } : {};
+  const git = (args, cwd, timeout = 10000) => run(args, { cwd, timeout, ...withExe });
+
+  // La rama que hace de main: main, master o la que GitHub tiene por principal (origin/HEAD).
+  async function mainBranch(top, heads) {
+    for (const name of ['main', 'master']) if (heads.some((b) => b.name === name)) return name;
+    const r = await git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], top);
+    const remote = r.ok ? r.stdout.trim().replace(/^origin\//, '') : '';
+    return heads.some((b) => b.name === remote) ? remote : '';
+  }
+
+  /**
+   * @param {string} folder la carpeta de la pestaña
+   * @param {{ scope?: string, limit?: number }} [o]
+   */
+  async function history(folder, { scope = 'all', limit = LIMIT } = {}) {
+    if (!folder) return { ok: false, reason: 'nogit' };
+    let wanted = SCOPES.has(scope) ? scope : 'all';
+    const max = Math.max(1, Math.min(MAX_LIMIT, Math.floor(Number(limit) || LIMIT)));
+    const topRun = await git(['rev-parse', '--show-toplevel'], folder);
+    if (!topRun.ok) return { ok: false, reason: topRun.missing ? 'nogitprogram' : 'nogit' };
+    const top = topRun.stdout.trim();
+    const [sym, headRun, refsRun] = await Promise.all([
+      git(['symbolic-ref', '-q', '--short', 'HEAD'], top),
+      git(['rev-parse', '-q', '--verify', 'HEAD^{commit}'], top),
+      git(['for-each-ref', '--format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(objectname)', 'refs/heads'], top),
+    ]);
+    const headHash = headRun.ok ? headRun.stdout.trim() : '';
+    const heads = (refsRun.ok ? refsRun.stdout.split('\n') : []).filter(Boolean).map((line) => {
+      const [ref, upstream, track, hash] = line.split('\0');
+      return { name: ref.replace(/^refs\/heads\//, ''), upstream: upstream || '', ...parseTrack(track), hash: hash || '' };
+    }).slice(0, 500);
+    const current = sym.ok ? sym.stdout.trim() : '';
+    const main = await mainBranch(top, heads);
+    if (wanted === 'main' && !main) wanted = 'all'; // sin saber cuál es la principal, la ventana no ofrece ese filtro
+    const base = { ok: true, top, scope: wanted, branch: current, detached: !current && Boolean(headHash), head: headHash, main, branches: heads.map((b) => ({ ...b, current: b.name === current })) };
+    if (!headHash && !heads.length) return { ...base, empty: true, commits: [], rows: [], more: false, pending: null, version: '' };
+
+    const refs = wanted === 'main' ? [`refs/heads/${main}`] : wanted === 'mine' || !heads.length ? ['HEAD'] : ['--branches', '--remotes', '--tags', ...(headHash ? ['HEAD'] : [])];
+    const logRun = await git(['log', ...QUIET, '--decorate=full', '--topo-order', '-z', `-n${max + 1}`, '--format=%H%x00%P%x00%an%x00%at%x00%s%x00%D', ...refs, '--'], top, 15000);
+    if (!logRun.ok) return { ...base, ok: false, reason: 'error' }; // ni se ha podido leer (o ha tardado demasiado)
+    const all = parseLog(logRun.stdout);
+    const commits = all.slice(0, max);
+
+    // main sigue sus primeros padres desde su punta (lo que se publicó, y en ese orden).
+    const mainSet = new Set();
+    const tip = main ? (heads.find((b) => b.name === main) || {}).hash : '';
+    const byHash = new Map(commits.map((c) => [c.hash, c]));
+    for (let h = tip; h && byHash.has(h) && !mainSet.has(h);) { mainSet.add(h); h = byHash.get(h).parents[0]; }
+
+    // Cambios pendientes: solo si el proyecto no trae programas que git lanzaría al mirarlos.
+    /** @type {number | null} */
+    let pending = null;
+    let pendingWhy = '';
+    const progs = await programs(top, withExe).catch(() => ({ ok: false, found: [] }));
+    if (progs.ok && !progs.found.length) {
+      const st = await git(['status', '--porcelain=v2', '-z', '--untracked-files=all'], top, 8000);
+      if (st.ok) pending = countPending(st.stdout); else pendingWhy = 'error';
+    } else pendingWhy = progs.ok ? 'programs' : 'error';
+    const tag = headHash ? await git(['describe', '--tags', '--abbrev=0', 'HEAD'], top) : { ok: false, stdout: '' };
+    // Lo que lleva la rama en la que estás frente a la principal (lo que entraría al unirla).
+    /** @type {{ ahead: number, behind: number } | null} */
+    let vsMain = null;
+    if (headHash && main && current !== main) {
+      const lr = await git(['rev-list', '--left-right', '--count', `refs/heads/${main}...HEAD`], top);
+      const [behind, ahead] = lr.ok ? lr.stdout.trim().split(/\s+/).map(Number) : [];
+      if (Number.isFinite(ahead) && Number.isFinite(behind)) vsMain = { ahead, behind };
+    }
+
+    return {
+      ...base,
+      empty: false,
+      commits: commits.map((c) => ({ ...c, main: mainSet.has(c.hash) })),
+      rows: layoutLanes(commits, mainSet),
+      more: all.length > max && max < MAX_LIMIT,
+      limit: max,
+      pending,
+      pendingWhy,
+      vsMain,
+      version: tag.ok ? tag.stdout.trim().slice(0, 80) : '',
+    };
+  }
+
+  // El detalle de un commit: lo que dice y los archivos que cambió (con una fusión, frente a su primer
+  // padre: lo que entró en la rama). hash: completo y comprobado por quien llama.
+  async function commit(folder, hash) {
+    if (!folder || !FULL_HASH.test(String(hash || ''))) return { ok: false };
+    const topRun = await git(['rev-parse', '--show-toplevel'], folder);
+    if (!topRun.ok) return { ok: false };
+    const top = topRun.stdout.trim();
+    const [head, files] = await Promise.all([
+      git(['show', ...QUIET, '-s', '--format=%H%x00%an%x00%at%x00%s%x00%b', hash, '--'], top),
+      git(['show', ...QUIET, '--no-ext-diff', '--no-textconv', '--format=', '--numstat', '-z', '--diff-merges=first-parent', hash, '--'], top, 15000),
+    ]);
+    if (!head.ok) return { ok: false };
+    const [h, author, at, subject, ...body] = head.stdout.split('\0');
+    if (h.trim() !== hash) return { ok: false };
+    const list = [];
+    let total = 0;
+    const parts = files.ok ? files.stdout.split('\0') : [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const m = parts[i].replace(/^\n/, '').match(/^(-|\d+)\t(-|\d+)\t(.*)$/s);
+      if (!m) continue;
+      let file = m[3];
+      let from = '';
+      if (!file) { from = parts[i + 1] || ''; file = parts[i + 2] || ''; i += 2; } // renombrado: antes y después
+      total += 1;
+      if (list.length < MAX_FILES) list.push({ path: file.slice(0, 400), from: from.slice(0, 400), added: m[1] === '-' ? null : Number(m[1]), removed: m[2] === '-' ? null : Number(m[2]) });
+    }
+    return { ok: true, hash, author: author.slice(0, 120), at: Number(at) * 1000 || 0, subject: subject.slice(0, 300), body: body.join('\0').trim().slice(0, MAX_BODY), files: list, moreFiles: total > list.length, filesError: !files.ok };
+  }
+
+  return { history, commit };
+}
+
+module.exports = { createGitHistory, layoutLanes, parseLog, parseRefs, countPending, parseTrack, FULL_HASH, LIMIT };

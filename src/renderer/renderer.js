@@ -26,6 +26,7 @@ import { wireTabs, wireChrome, wireDialog, wireKeyboard } from './ui/events.js';
 import { setLimitsSnap, renderPlanLimits } from './ui/limits.js';
 import { wireLog } from './ui/log.js';
 import { wireWorkflow, workflowNote, workflowShownFor } from './ui/workflow.js';
+import { wireGit } from './ui/git-panel.js';
 import { baseName } from './ui/newtab.js';
 import { wireRainbow } from './ui/rainbow.js';
 import { startSlowMotion } from './ui/slow-motion.js';
@@ -215,6 +216,7 @@ async function init() {
   startSlowMotion(); // las animaciones que no paran, a 8 saltos por segundo (gastan mucho menos)
   wireLog();
   wireWorkflow();
+  wireGit();
   wireActivity();
   wireSuperpowers();
   wireIdeas();

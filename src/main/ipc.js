@@ -19,6 +19,7 @@ const { registerPanelsIpc } = require('./panels-ipc');
 const { registerContextIpc } = require('./context-ipc');
 const { registerSettingsIpc } = require('./settings-ipc');
 const { registerVoiceIpc } = require('./voice-ipc');
+const { registerGitIpc } = require('./git-ipc');
 
 /**
  * Lo que usa lo común de cada pieza (solo esos métodos: uno mal escrito falla al comprobar tipos).
@@ -39,6 +40,7 @@ const { registerVoiceIpc } = require('./voice-ipc');
  * @property {Pick<InstanceType<typeof import('./netlog').NetLog>, 'entries' | 'todayFile'> | null} netlog
  * @property {Parameters<typeof createGuardIpc>[0]['keys']} guardKeys el token de OpenRouter (guard-key.js)
  * @property {Parameters<typeof registerVoiceIpc>[0]['voice']} voiceCall la conversación por voz (voice-call.js)
+ * @property {Parameters<typeof registerGitIpc>[0]['git']} [gitHistory] la historia de git del panel «Git» (git-history.js), con el git de la app
  */
 /**
  * Todo lo que main.js le pasa a registerIpc: lo común y lo de cada área.
@@ -104,6 +106,8 @@ function registerIpc(deps) {
   createGuardIpc({ ipcMain, keys: guardKeys, store, isTrusted: fromApp, envKey, onOff: () => review.stopGuard(), log: appLog });
   // La conversación por voz, también solo de la ventana de ClaudHome (voice-ipc.js).
   registerVoiceIpc({ ipcMain, voice: voiceCall, isTrusted: fromApp, shell });
+  // El panel «Git», también solo de la ventana de ClaudHome: lee la historia del proyecto (git-ipc.js).
+  registerGitIpc({ ipcMain, tabs: deps.tabs, isTrusted: fromApp, git: deps.gitHistory || undefined });
 
   ipcMain.on('status:summary', (_e, value) => {
     wm.setBusy(value && value.working);
