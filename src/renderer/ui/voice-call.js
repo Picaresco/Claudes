@@ -7,7 +7,8 @@
 //   - Con cada frase, a la vez: Amancio piensa su respuesta (src/main/voice-companion.js: Codex o Haiku) y
 //     el modelo de decisión dice si el usuario ha terminado y si es para él. Amancio solo habla si sí, y
 //     cuando se cierra el turno (voice-turns.js) hace lo que ha decidido: pedirle algo a Claude con el
-//     encargo que ha escrito, preguntarle (con /btw si trabaja) o mirar la pantalla (la foto, con permiso).
+//     encargo que ha escrito, preguntarle (con /btw si trabaja), pararle, mirar la pantalla (la foto, con
+//     permiso) o, si el usuario se lo pide, encender, apagar, abrir o cerrar algo de ClaudHome (runApp).
 //     Tras lo que cuente Claude puede dar algún paso por su cuenta (lo limita src/main/voice-call.js).
 //   - Habla con la voz de Piper en el equipo (src/main/piper-local.js; si no está, con una voz de Windows en
 //     español), frase a frase según llega. Si el usuario habla encima, se calla al momento. Lo que suena como lo que acaba de decir (su eco) no se toma por el usuario.
@@ -16,7 +17,7 @@
 import { $, api } from './dom.js';
 import { S, views, toast } from './state.js';
 import { createVad, toWav, RATE } from './voice-vad.js';
-import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, btwPanel, joinScrolled, answerText, pastedVisible } from './voice-turns.js';
+import { createTurns, isEcho, sendSpoken, createSentences, mayAnswer, screenChoices, describeChoices, wantsScreen, spinnerStatus, btwPanel, joinScrolled, answerText, pastedVisible, promptBox, appCommand, appStateText } from './voice-turns.js';
 import { joinPaths } from './terminals.js';
 
 const SEND_DELAY_MS = 400; // entre pegar el texto e Intro, como las ideas (ideas.js)
@@ -172,6 +173,7 @@ export function onVoiceSay(tabId, piece) {
     r.done = true;
     r.action = typeof piece.action === 'string' ? piece.action : '';
     r.task = typeof piece.task === 'string' ? piece.task : '';
+    r.app = typeof piece.app === 'string' ? piece.app : '';
     act(c, piece.id, r);
   }
   if (r.allowed === false && r.done) c.replies.delete(piece.id);
@@ -363,6 +365,7 @@ export async function askAside(c, view, question) {
   c.aside = true;
   const q = question.replace(/^[/!#\s]+/, '').slice(0, 500);
   const stillOk = () => call === c && canSend(c.tabId) && viewOf(c.tabId) === view;
+  if (boxBusy(view)) { c.aside = false; api.voiceAside(c.tabId, q, '').catch(() => {}); return; }
   // Un panel de antes, abierto, se quedaría con lo que se escribe: si no se cierra, no se pregunta.
   if (!(await closeBtw(view, stillOk).catch(() => false))) {
     c.aside = false;
@@ -403,6 +406,8 @@ function sendWithShots(c, text, files) {
   // se quedaría lo dicho.
   const panelNow = (() => { try { return btwPanel(screenRows(view)).open; } catch { return true; } })();
   if (panelNow) { btwStuck(); return; }
+  // Algo escrito ya en la casilla (no por la llamada) saldría junto con lo nuevo: no se escribe encima.
+  if (!c.held && boxBusy(view)) return;
   // Si quedó algo escrito sin enviar (apareció una pregunta entre pegar e Intro), lo nuevo se escribe
   // detrás sin pulsar Intro: un Intro lo enviaría todo junto sin que el usuario lo haya visto. Vuelve a
   // enviarse solo en cuanto a Claude le llega un mensaje de la pestaña (onVoiceSubmitted).
@@ -451,7 +456,7 @@ async function onSegment(c, id, samples, last) {
   if (wantsScreen(words)) { files = await screenFor(c, words).catch(() => []); if (call !== c) return; }
   const replyId = `u${(c.replyN += 1)}`;
   c.replies.set(replyId, { allowed: null, sentences: createSentences(), ready: [], done: false, words, files, action: '', task: '', closed: '', acted: false });
-  api.voiceTalk(c.tabId, replyId, words, counterOf(c), files.length > 0).catch(() => {}); // con el contador de la pantalla, si Claude trabaja
+  api.voiceTalk(c.tabId, replyId, words, counterOf(c), { shot: files.length > 0, app: appStatus(c), needs: waitsYou(c) }).catch(() => {}); // con el contador de la pantalla, si Claude trabaja o espera, y lo que hay abierto
   const t = Date.now();
   const verdict = await api.voiceDecide(c.tabId, words, recentSpoken(c)).catch(() => null);
   if (call !== c) return;
@@ -464,6 +469,7 @@ async function onSegment(c, id, samples, last) {
   if (!r.allowed) { r.dropped = true; api.voiceUnsaid(c.tabId).catch(() => {}); }
   flushReplies(c);
 }
+const waitsYou = (c) => { const v = viewOf(c.tabId); return Boolean(v && v.status === 'needs'); };
 function counterOf(c) {
   const tview = viewOf(c.tabId);
   try { return tview && !tview.exited ? spinnerStatus(termTail(tview)) : ''; } catch { return ''; }
@@ -492,6 +498,7 @@ function act(c, id, r) {
   r.acted = true;
   if (r.action === 'mirar') { look(c, r).catch(() => {}); return; }
   if (r.action === 'parar') { stopClaude(c, r).catch(() => {}); return; }
+  if (r.action === 'app') { runApp(c, r.app).catch(() => {}); return; }
   if ((r.action === 'encargar' || r.action === 'preguntar') && r.task) deliver(c, r.task, { ask: r.action === 'preguntar', files: r.files });
 }
 // Amancio pide ver la pantalla: la foto (con permiso) y vuelve a contestar con ella; lo que diga entonces
@@ -504,7 +511,7 @@ async function look(c, r) {
   if (!files.length) { note(c, '[ClaudHome] No se ha podido ver su pantalla (no ha dado permiso o no ha salido la foto). Díselo en corto y sigue con lo que ha dicho.'); return; }
   const id = `${own ? 'p' : 'm'}${(c.replyN += 1)}`;
   c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: r.words, files, action: '', task: '', closed: r.closed, acted: false });
-  api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), true).catch(() => {});
+  api.voiceTalk(c.tabId, id, own ? '[ClaudHome · ya tienes la foto de su pantalla] Mírala para seguir con lo que pidió el usuario.' : `[ClaudHome · ya tienes la foto de su pantalla] ${r.words}`, counterOf(c), { shot: true, app: appStatus(c), needs: waitsYou(c) }).catch(() => {});
 }
 // El usuario ha pedido que Claude pare: un solo Esc (dos seguidos abren otro menú de Claude Code), solo si
 // está trabajando, sin panel de /btw y sin nada que contestar en la pantalla (ahí Esc lo cancelaría).
@@ -524,13 +531,69 @@ async function stopClaude(c, r) {
   while (Date.now() < until && call === c && view.status === 'working') await wait(200);
   if (call !== c) return;
   if (view.status === 'working') { note(c, '[ClaudHome] Claude no se ha parado todavía. Díselo en corto.'); return; }
+  // Claude Code vuelve a poner en la casilla lo que se le había pedido (no la sugerencia en gris, que no
+  // cuenta): se vacía con Ctrl+U antes de escribir, para que no salga junto con lo nuevo.
+  const until2 = Date.now() + 1500;
+  let box = typedBox(view);
+  while (Date.now() < until2 && !(box && box.text)) { await wait(150); box = typedBox(view); }
+  for (let i = 0; i < 3 && box && box.text && call === c; i += 1) { api.ptyWrite(view.tab.id, '\x15'); await wait(250); box = typedBox(view); }
+  if (box && box.text) { note(c, '[ClaudHome] Claude se ha parado, pero ha quedado algo escrito en su casilla y no se le manda nada encima. Díselo en corto.'); return; }
   if (r.task) deliver(c, r.task, { files: r.files });
 }
+function boxBusy(view) {
+  const box = typedBox(view);
+  if (!box || !box.text) return false;
+  api.log('voz: hay algo escrito en la casilla de Claude y no se escribe encima');
+  toast('Hay algo escrito en la casilla de Claude, así que lo que has dicho no se ha enviado, para no mezclarlo. Envíalo o bórralo y vuelve a decirlo.', 12000);
+  return true;
+}
+// Lo escrito en la casilla de Claude (promptBox), sin contar la sugerencia en gris que Claude Code pone a
+// veces (si todo lo escrito en esa fila es tenue, es la sugerencia). → { text } o null.
+function typedBox(view) {
+  try {
+    const rows = screenRows(view);
+    const box = promptBox(rows);
+    if (!box || !box.text) return box;
+    const buffer = view.term.buffer.active;
+    const line = buffer.getLine(buffer.length + box.row);
+    if (!line) return box;
+    let bright = 0;
+    for (let x = 2; x < line.length; x += 1) { const cell = line.getCell(x); if (cell && cell.getChars().trim() && !cell.isDim()) bright += 1; }
+    return bright ? box : { ...box, text: '' };
+  } catch { return null; }
+}
+// ── Lo de ClaudHome que maneja Amancio ──
+// Cuando el usuario se lo pide (accion «app»; solo de lo que dice él, lo filtra src/main/voice-call.js):
+// SuperPowers, el flujo, Contexto, Actividad y el modo día o noche. Las piezas las pone renderer.js
+// (setAppControls), para no atar este archivo a cada panel: status(tabId) → { superpowers, workflow,
+// context, activity, day } y una función por parte, (tabId, on).
+/** @type {null | Record<string, (tabId: string, on: boolean) => unknown> & { status: (tabId: string) => Record<string, boolean> }} */
+let controls = null;
+export function setAppControls(c) { controls = c; }
+function appStatus(c) {
+  if (!controls) return '';
+  try { return appStateText(controls.status(c.tabId)); } catch { return ''; }
+}
+async function runApp(c, name) {
+  const cmd = appCommand(name);
+  if (!cmd || !controls || typeof controls[cmd.what] !== 'function' || call !== c) return;
+  let st = null;
+  try { st = controls.status(c.tabId); } catch { /* sin estado: se hace igual */ }
+  if (st && st[cmd.what] === cmd.on) { api.log(`voz: Amancio no toca «${name}»: ya estaba así`); return; }
+  try {
+    await controls[cmd.what](c.tabId, cmd.on);
+    api.log(`voz: Amancio hace «${name}» en ClaudHome (lo ha pedido el usuario)`);
+  } catch (err) {
+    api.log(`voz: Amancio no ha podido hacer «${name}»: ${err && err.message}`);
+    if (call === c) note(c, '[ClaudHome] No se ha podido hacer lo que te pidió en ClaudHome. Díselo en corto.');
+  }
+}
+
 // Algo que ClaudHome le cuenta a Amancio para que lo diga (sin encargo).
 function note(c, text) {
   const id = `x${(c.replyN += 1)}`;
   c.replies.set(id, { allowed: true, sentences: createSentences(), ready: [], done: false, words: '', files: [], action: '', task: '', closed: '', acted: true });
-  api.voiceTalk(c.tabId, id, text, counterOf(c), false).catch(() => {});
+  api.voiceTalk(c.tabId, id, text, counterOf(c), { shot: false }).catch(() => {});
 }
 
 // ── Abrir y colgar ──
@@ -613,9 +676,14 @@ export function toggleCall() {
   startCall().catch((err) => { hangUp(null); toast(`No se ha podido abrir la llamada: ${err.message}`, 10000); });
 }
 
-// Si se cierra la pestaña de la llamada o su sesión, se cuelga.
+// Si se cierra la pestaña de la llamada o su sesión, se cuelga. Mientras se reinicia (view.stopping: al
+// encender o apagar SuperPowers, también si lo pide el usuario a Amancio, o al cambiar el modelo), no: sigue
+// la misma conversación y la llamada con ella.
 export function checkVoiceTab() {
-  if (call && !live(call.tabId)) hangUp('Se ha cerrado la sesión de la llamada: llamada colgada.');
+  if (!call || live(call.tabId)) return;
+  const view = viewOf(call.tabId);
+  if (view && view.stopping) return;
+  hangUp('Se ha cerrado la sesión de la llamada: llamada colgada.');
 }
 
 // ── El botón y los subtítulos ──

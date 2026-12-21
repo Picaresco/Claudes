@@ -701,3 +701,29 @@ test('el turno se cierra diciendo por qué: ha terminado, iba a seguir o sin dec
   c.advance(QUIET_MS + 10);
   assert.deepEqual(closed, [['hazme un juego', 'done'], ['quiero que', 'long'], ['sin decisión', 'quiet']]);
 });
+
+test('la casilla de Claude: lo que hay escrito entre las dos rayas de abajo (tras parar a Claude, vuelve lo pedido)', async () => {
+  const { promptBox } = await load();
+  const rule = '─'.repeat(100);
+  // Lo que Claude Code vuelve a poner tras el Esc (2.1.353, prueba del 2026-12-21).
+  const back = promptBox(['∷ Interrupted · What should Claude do instead?', rule, '❯ Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000', '  palabras sobre un faro.', rule, '  ⏸ manual mode on']);
+  assert.equal(back.text, 'Escribe aquí mismo, sin usar ninguna herramienta, un cuento de unas 4000 palabras sobre un faro.');
+  assert.equal(back.row, -4); // la fila de la casilla, contada desde abajo (para mirar si es la sugerencia en gris)
+  assert.equal(promptBox([rule, '❯ ', rule, '  ⏸ manual mode on · esc to interrupt']).text, '');
+  assert.equal(promptBox(['sin casilla a la vista']), null);
+  assert.equal(promptBox([rule, 'algo que no es la casilla', rule]), null);
+});
+
+test('lo de ClaudHome que maneja Amancio: la misma lista que en sus instrucciones, y su estado en palabras', async () => {
+  const { appCommand, appStateText, APP_NAMES } = await load();
+  const { APP_COMMANDS } = require('../src/main/voice-companion');
+  assert.deepEqual([...APP_NAMES].sort(), [...APP_COMMANDS].sort());
+  assert.deepEqual(appCommand('superpowers_activar'), { what: 'superpowers', on: true });
+  assert.deepEqual(appCommand('flujo_cerrar'), { what: 'workflow', on: false });
+  assert.deepEqual(appCommand('modo_dia'), { what: 'day', on: true });
+  assert.equal(appCommand('toString'), null); // nada de lo que traen los objetos de JavaScript
+  assert.equal(appCommand('pestana_cerrar'), null);
+  assert.equal(appStateText({ superpowers: true, workflow: false, context: true, activity: false, day: false }),
+    'SuperPowers: activado; el flujo (el mapa del proyecto): cerrado; el panel Contexto: abierto; el panel Actividad: oculto; modo noche.');
+  assert.equal(appStateText(null), '');
+});

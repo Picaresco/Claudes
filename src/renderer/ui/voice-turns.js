@@ -343,6 +343,23 @@ export function pastedVisible(lines, text) {
   return tail.includes(head) || /\[Pastedtext/i.test(tail);
 }
 
+// Lo que hay escrito en la casilla de Claude Code: las filas entre las dos últimas rayas «────» de abajo,
+// sin el «❯». → { row, text } (row: la fila de la casilla, para mirar si es la sugerencia en gris), o
+// null si no se ve la casilla. Hace falta tras parar a Claude: la 2.1.353 vuelve a poner ahí lo que se le
+// había pedido y lo que se escribía detrás salía junto (prueba del usuario del 2026-12-21).
+const BOX_RULE = /^\s*─{20,}\S*\s*$/;
+export function promptBox(lines) {
+  const rows = (Array.isArray(lines) ? lines : []).map((l) => String(l || '').replace(/\s+$/, ''));
+  let bottom = -1;
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 12); i -= 1) if (BOX_RULE.test(rows[i])) { bottom = i; break; }
+  if (bottom < 0) return null;
+  let top = -1;
+  for (let i = bottom - 1; i >= Math.max(0, bottom - 12); i -= 1) if (BOX_RULE.test(rows[i])) { top = i; break; }
+  if (top < 0 || !/^\s*❯/.test(rows[top + 1] || '')) return null;
+  const text = rows.slice(top + 1, bottom).join(' ').replace(/^\s*❯\s?/, '').replace(/\s+/g, ' ').trim();
+  return { row: top + 1 - rows.length, text };
+}
+
 // Al bajar la respuesta con Av Pág, cada pantalla repite parte de la anterior (o ninguna): se juntan
 // quitando lo repetido (lo más largo que acaba una y empieza la otra).
 export function joinScrolled(prev, next) {
@@ -356,3 +373,31 @@ export function joinScrolled(prev, next) {
   return a.concat(b);
 }
 export const answerText = tidy;
+
+// Lo de ClaudHome que Amancio puede manejar cuando el usuario se lo pide (accion «app»; la misma lista,
+// en src/main/voice-companion.js APP_COMMANDS): el nombre → qué parte y si se enciende (o abre) o se
+// apaga (o cierra). «day»: el modo día (true) o noche (false).
+const APP = {
+  superpowers_activar: ['superpowers', true], superpowers_desactivar: ['superpowers', false],
+  flujo_abrir: ['workflow', true], flujo_cerrar: ['workflow', false],
+  contexto_abrir: ['context', true], contexto_cerrar: ['context', false],
+  actividad_abrir: ['activity', true], actividad_cerrar: ['activity', false],
+  modo_dia: ['day', true], modo_noche: ['day', false],
+};
+export const APP_NAMES = Object.keys(APP);
+export function appCommand(name) {
+  const hit = Object.prototype.hasOwnProperty.call(APP, name) ? APP[name] : null;
+  return hit ? { what: hit[0], on: hit[1] } : null;
+}
+// Cómo está ahora, en palabras, para que Amancio sepa qué hay abierto antes de tocar nada.
+export function appStateText(st) {
+  if (!st) return '';
+  const yes = (v, a, b) => (v ? a : b);
+  return [
+    `SuperPowers: ${yes(st.superpowers, 'activado', 'desactivado')}`,
+    `el flujo (el mapa del proyecto): ${yes(st.workflow, 'abierto', 'cerrado')}`,
+    `el panel Contexto: ${yes(st.context, 'abierto', 'cerrado')}`,
+    `el panel Actividad: ${yes(st.activity, 'a la vista', 'oculto')}`,
+    `modo ${yes(st.day, 'día', 'noche')}`,
+  ].join('; ') + '.';
+}

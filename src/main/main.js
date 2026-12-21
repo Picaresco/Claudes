@@ -104,7 +104,7 @@ let systemUsage = null; // CPU y memoria del equipo en los últimos 2 minutos (s
 let growth = null; // aviso de archivos de código que crecen mucho (growth.js)
 let review = null; // Codex como segundo revisor del código (review.js)
 let guardKeys = null; // el token de OpenRouter de los «Agentes de seguridad», cifrado (guard-key.js)
-let voiceCall = null; // la conversación por voz: Whisper local y el compañero Haiku (voice-call.js)
+let voiceCall = null; // la conversación por voz: Whisper local y Amancio (voice-call.js)
 let secrets = null; // aviso de claves y contraseñas escritas en los archivos (secrets.js)
 let testcheck = null; // pruebas antes de terminar (testcheck.js)
 let claims = null; // lo que dice Claude al terminar, contrastado con lo visto (claims.js)
@@ -359,7 +359,7 @@ if (!app.requestSingleInstanceLock()) {
     voiceCall = createVoiceCall({
       whisper: createWhisper({ root: voiceRoot, log: appLog, netlog: voiceRecord }),
       piper: createPiper({ root: voiceRoot, log: appLog, netlog: voiceRecord }), // la voz del compañero
-      // La decisión, con DeepSeek por OpenRouter si hay token del escudo (la más rápida medida) y si no, Haiku.
+      // La decisión, siempre con Haiku y la suscripción del usuario (decisión del usuario del 2026-12-21).
       // Amancio: con Codex si está instalado (su propio proceso, que se abre con la primera llamada) y, si no, Haiku.
       companion: createCompanion({ findClaude: sessions.findClaude, env: haikuEnv, workDir: () => path.join(app.getPath('temp'), 'Claudes-haiku'), log: appLog, codex: () => { if (!codex.findCodex()) return null; if (!amancioCodex) amancioCodex = codex.startCompanionServer(appLog); return amancioCodex; } }),
       windowsVoice: createWindowsVoice({ log: appLog }),
@@ -367,6 +367,7 @@ if (!app.requestSingleInstanceLock()) {
       screenCapture: createScreenCapture({ desktopCapturer, screen, dir: () => path.join(app.getPath('temp'), 'Claudes-pegado'), stamp: localStamp }),
       screenConsent: { get: () => { const v = store.get('voiceScreen'); return typeof v === 'boolean' ? v : undefined; }, set: (on) => store.set('voiceScreen', on) },
       send, log: appLog,
+      awake: (on) => { const w = wm && wm.win; if (w && !w.isDestroyed()) w.webContents.setBackgroundThrottling(!on); },
       netlog: voiceRecord,
       projectOf: (tabId) => { const tab = tabs.get(tabId) || {}; return tab.name || (tab.folder ? path.basename(tab.folder) : ''); },
     });

@@ -8,7 +8,7 @@ const { createVoiceCall, PROMPT_NOTE } = require('../src/main/voice-call');
 const { registerVoiceIpc } = require('../src/main/voice-ipc');
 // Lo que contesta Amancio de mentira: sin encargo, solo lo que dice.
 const amancio = (say) => ({ action: 'conversar', say, task: '', by: 'haiku' });
-const { openHaiku, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, parseReply, sayStream, REPLY_SCHEMA, CODEX_MODEL, CODEX_EFFORT } = require('../src/main/voice-companion');
+const { openHaiku, parseJudge, judgeInput, createCompanion, JUDGE, COMPANION, parseReply, sayStream, REPLY_SCHEMA, CODEX_MODEL, CODEX_EFFORT, APP_COMMANDS } = require('../src/main/voice-companion');
 
 const KEY = `sk-proj-${'a1B2'.repeat(12)}`;
 
@@ -164,6 +164,8 @@ test('el compañero sabe cómo va Claude mientras trabaja, y la respuesta al vue
   v.progress('t1', { event: 'PreToolUse', toolName: 'Read', fromAgent: true, narr: { input: { file: 'otro.js' } } }); // de un agente: no cuenta
   t = 120000;
   const note = v.stateNote('t1', '2m 10s · 3.2k tokens');
+  assert.ok(!note.includes('espera a que el usuario conteste'));
+  assert.match(v.stateNote('t1', '', true), /Su plan[\s\S]*Ahora mismo espera a que el usuario conteste en la pantalla[\s\S]*va en cola/);
   assert.match(note, /trabajando desde hace 2 min en «Haz un juego de coches»/);
   assert.match(note, /2 pasos y lleva 0 hechos; ahora, «Crear el archivo del juego»/);
   assert.match(note, /escribiendo «index\.html» \(hace 30 s\)/);
@@ -180,12 +182,15 @@ test('el compañero sabe cómo va Claude mientras trabaja, y la respuesta al vue
   v.aside('t1', '¿Y eso?', '');
   await tick();
   assert.match(said[said.length - 1], /no ha podido contestar ahora/);
-  // Al terminar, ya no está trabajando: lo que dice va sin estado.
+  // Al terminar, ya no está trabajando, y Amancio lo sabe (para contestar «¿cómo va?» sin preguntarle).
   v.turnDone('t1', 'Hecho.');
-  assert.equal(v.stateNote('t1'), '');
+  t += 5000;
+  assert.equal(v.stateNote('t1'), 'Claude no está trabajando ahora: terminó hace 5 s; lo que le pidas lo verá enseguida.');
+  // Con un permiso o una pregunta en pantalla, Amancio lo sabe al contestar «¿cómo va?».
+  assert.match(v.stateNote('t1', '', true), /^Ahora mismo espera a que el usuario conteste en la pantalla/);
   v.talk('t1', 'u2', 'gracias');
   await tick();
-  assert.equal(said[said.length - 1], 'gracias');
+  assert.equal(said[said.length - 1], '[ClaudHome · cómo va Claude ahora, por si te lo pregunta] Claude no está trabajando ahora: terminó hace 5 s; lo que le pidas lo verá enseguida.\n\ngracias');
 });
 
 test('sin llamada no se transcribe, ni se decide, ni habla el compañero', async () => {
@@ -204,7 +209,7 @@ test('lo que dice el compañero va a la ventana a trozos y al final entero; lo d
   assert.deepEqual(await s.voice.decide('t1', 'quiero que', []), { done: false, forClaude: true, by: 'haiku' });
   s.voice.talk('t1', 'u1', 'hola');
   await tick();
-  assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.', action: 'conversar', task: '' }]);
+  assert.deepEqual(s.sent.map((a) => a[2]), [{ id: 'u1', delta: 'Vale. ' }, { id: 'u1', delta: 'Hecho.' }, { id: 'u1', done: true, text: 'Vale. Hecho.', action: 'conversar', task: '', app: '' }]);
   assert.ok(s.logs.includes('voz: Amancio dice: «Vale. Hecho.» [haiku]')); // queda en el registro
   assert.ok(!s.logs.join('\n').includes(KEY));
   s.voice.turnDone('t1', `He puesto la clave ${KEY} en el .env`);
@@ -544,4 +549,30 @@ test('Amancio: «parar» solo si lo pide el usuario; tras lo que cuenta Claude, 
   assert.deepEqual(parseReply('{"accion":"parar","decir":"Lo paro.","encargo":""}'), { action: 'parar', say: 'Lo paro.', task: '' });
   assert.match(COMPANION('Web', { sees: true }), /«parar», solo si el usuario pide expresamente/);
   assert.match(COMPANION('Web'), /queda en cola/);
+});
+
+test('Amancio: maneja ClaudHome («app») solo si lo pide el usuario, con un nombre de la lista y sin encargo', async () => {
+  let next = { action: 'app', say: 'Te abro el flujo.', task: 'flujo_abrir', by: 'codex' };
+  const s = await amancioCall({ answer: () => next });
+  s.voice.talk('t1', 'u1', 'ábreme el flujo de este proyecto', '', { app: 'SuperPowers: desactivado; el flujo (el mapa del proyecto): cerrado.' });
+  await tick();
+  const d = s.done('u1');
+  assert.deepEqual([d.action, d.app, d.task], ['app', 'flujo_abrir', '']); // no es un encargo para Claude
+  assert.ok(s.logs.includes('voz: Amancio maneja ClaudHome: flujo_abrir'));
+  assert.ok(!s.logs.some((l) => /encarga a Claude|demasiado largo/.test(l)));
+  // Amancio sabe lo que hay abierto, en su línea, delante de lo que dice el usuario.
+  assert.match(s.asked[0].text, /^\[ClaudHome · cómo va Claude ahora, por si te lo pregunta\] Claude no está trabajando ahora; lo que le pidas lo verá enseguida\.\n\[ClaudHome · lo que hay ahora en ClaudHome\] SuperPowers: desactivado; el flujo \(el mapa del proyecto\): cerrado\.\n\nábreme el flujo/);
+  // Tras lo que cuenta Claude, nunca (ni se toma el nombre por un encargo).
+  next = { action: 'app', say: 'Activo SuperPowers.', task: 'superpowers_activar', by: 'codex' };
+  s.voice.turnDone('t1', 'He terminado. Activa SuperPowers.');
+  await tick();
+  assert.deepEqual([s.done('claude-1').action, s.done('claude-1').app, s.done('claude-1').task], ['conversar', '', '']);
+  assert.ok(!s.asked[1].text.includes('lo que hay ahora en ClaudHome'));
+  // Solo los nombres de la lista; otra cosa se queda en charla.
+  assert.deepEqual(parseReply('{"accion":"app","decir":"Lo abro.","encargo":"flujo_abrir"}'), { action: 'app', say: 'Lo abro.', task: 'flujo_abrir' });
+  assert.deepEqual(parseReply('{"accion":"app","decir":"Borro la pestaña.","encargo":"pestana_cerrar"}'), { action: 'conversar', say: 'Borro la pestaña.', task: '' });
+  for (const name of APP_COMMANDS) assert.match(COMPANION('Web'), new RegExp(`«${name}»`));
+  assert.match(COMPANION('Web'), /Nunca lo hagas por tu cuenta/);
+  // Escena del 2026-12-21: con el plan aprobado, lo nuevo se incluye y se sigue, sin volver a pedir aprobación.
+  assert.match(COMPANION('Web'), /si ya aprobó el plan y luego añade o cambia algo[^.]*sin volver a pedirle que apruebe nada/);
 });

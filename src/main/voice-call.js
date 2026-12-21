@@ -75,6 +75,7 @@ const promptHead = (text) => String(text || '').replace(/^(\s*(\[Image #\d+\]|"?
  * @param {Pick<ReturnType<typeof import('./screen-capture').createScreenCapture>, 'capture'>} [o.screenCapture] la foto de la pantalla
  * @param {{ get: () => boolean | undefined, set: (on: boolean) => void }} [o.screenConsent] el permiso para verla (state.json)
  * @param {(channel: string, ...args: any[]) => void} [o.send] a la ventana
+ * @param {(on: boolean) => void} [o.awake] la ventana sin frenar sus temporizadores aunque esté tapada (durante la llamada)
  * @param {(line: string) => void} [o.log]
  * @param {(entry: { tabId: string, kind: string, target: string, detail?: string, dest: string, external?: boolean, size?: number }) => void} [o.netlog]
  * @param {(tabId: string) => string} [o.projectOf] el nombre del proyecto de la pestaña
@@ -82,7 +83,7 @@ const promptHead = (text) => String(text || '').replace(/^(\s*(\[Image #\d+\]|"?
  * @param {(fn: () => void, ms: number) => any} [o.setTimer]
  * @param {(t: any) => void} [o.clearTimer]
  */
-function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCapture, screenConsent, send = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
+function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCapture, screenConsent, send = () => {}, awake = () => {}, log = () => {}, netlog = () => {}, projectOf = () => '', now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
   // Las llamadas: una a la vez (un micrófono). Cada una lleva la marca que le pone la ventana (token): un
   // «colgar» que llega tarde de una llamada ya colgada no cuelga la siguiente. Se reserva antes de esperar
   // a Whisper, así que colgar mientras se abre también vale.
@@ -136,6 +137,9 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
       if (!opened || !opened.ok) { calls.delete(id); whisper.stop(); if (piper) piper.stop(); return { ok: false, error: 'No se ha podido abrir a Amancio: hace falta Codex o Claude Code con tu cuenta.' }; }
       me.engine = opened.engine;
       me.ready = true;
+      // Mientras dura la llamada, la ventana no frena sus temporizadores aunque esté tapada: en la prueba del
+      // usuario del 2026-12-21, con el navegador delante, leer las opciones de un permiso tardó 11 s en vez de 3.
+      awake(true);
       me.opening = null;
       log(`voz: llamada abierta en ${id} (${voiced.ok ? 'voz de Piper' : 'sin Piper: voz de Windows'}; Amancio con ${opened.engine === 'codex' ? 'Codex' : 'Haiku'})`);
       if (opened.engine === 'codex') {
@@ -163,6 +167,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     companion.close();
     whisper.stop();
     if (piper) piper.stop();
+    if (!calls.size) awake(false);
     log(`voz: llamada cerrada en ${id} tras ${Math.round((now() - call.at) / 1000)} s (${call.said} trozos de voz)`);
     return { ok: true };
   }
@@ -228,11 +233,11 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   // Cómo va Claude en cada pestaña, por sus avisos (hook-routes.js → progress): si está trabajando, desde
   // cuándo, su lista de tareas y lo último que ha hecho. Con lo que dice el usuario, el compañero lo recibe
   // para poder contestar «¿cómo va?» al momento (Claude no ve lo que le dicen mientras trabaja: va en cola).
-  /** @type {Map<string, { busy: boolean, since: number, asked: string, last: string, lastAt: number, tasks: Map<string, { subject: string, status: string }> }>} */
+  /** @type {Map<string, { busy: boolean, since: number, asked: string, last: string, lastAt: number, endedAt: number, tasks: Map<string, { subject: string, status: string }> }>} */
   const states = new Map();
   const stateOf = (id) => {
     let st = states.get(id);
-    if (!st) { st = { busy: false, since: 0, asked: '', last: '', lastAt: 0, tasks: new Map() }; states.set(id, st); }
+    if (!st) { st = { busy: false, since: 0, asked: '', last: '', lastAt: 0, endedAt: 0, tasks: new Map() }; states.set(id, st); }
     return st;
   };
   function progress(tabId, event) {
@@ -242,6 +247,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     if (event.event === 'UserPromptSubmit' && !event.agentReport) {
       if (!st.busy) { st.busy = true; st.since = now(); st.asked = String(event.prompt || '').slice(0, 120); st.last = ''; }
     } else if (event.event === 'Stop' || event.event === 'StopFailure' || event.event === 'Interrupted') {
+      if (st.busy) st.endedAt = now();
       st.busy = false;
     } else if (event.event === 'PreToolUse' && event.toolName) {
       st.last = actionOf(event.toolName, event.narr && event.narr.input);
@@ -253,11 +259,15 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
       st.tasks.set(task.id, { subject: task.subject || had.subject, status: task.status || had.status });
     }
   }
-  // → el estado en una frase para el compañero, o '' si Claude no está trabajando. screen: el contador
-  // que se ve en la terminal («2m 10s · 3.2k tokens»), si la ventana lo ha leído.
-  function stateNote(tabId, screen) {
+  // → el estado en una frase para el compañero. screen: el contador que se ve en la terminal («2m 10s · 3.2k
+  // tokens»), si la ventana lo ha leído. Si no trabaja, también se dice (en la escena del 2026-12-21, a
+  // «¿cómo va Claude?» con Claude esperando, Amancio no lo sabía y se lo preguntaba a Claude).
+  // needs: la pestaña espera al usuario en la pantalla (un permiso o una pregunta): en la escena del
+  // 2026-12-21, a «¿cómo va?» con un permiso en pantalla, Amancio contaba lo que hacía y no lo decía.
+  function stateNote(tabId, screen, needs = false) {
+    const waiting = needs ? ' Ahora mismo espera a que el usuario conteste en la pantalla (el permiso o la pregunta que ClaudHome te ha contado): díselo.' : '';
     const st = states.get(String(tabId || ''));
-    if (!st || !st.busy) return '';
+    if (!st || !st.busy) return needs ? waiting.trim() : `Claude no está trabajando ahora${st && st.endedAt ? `: terminó hace ${ago(now() - st.endedAt)}` : ''}; lo que le pidas lo verá enseguida.`;
     const tasks = [...st.tasks.values()].filter((t) => t.status !== 'deleted');
     const doing = tasks.find((t) => t.status === 'in_progress');
     const done = tasks.filter((t) => t.status === 'completed').length;
@@ -266,6 +276,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     if (st.last) parts.push(`Lo último que ha hecho: ${clip(st.last, 120)} (hace ${ago(now() - st.lastAt)}).`);
     const shown = clip(String(screen || '').replace(/[^\p{L}\p{N} .,:·()-]/gu, '').trim(), 60);
     if (shown) parts.push(`En la pantalla: ${shown} escritos.`);
+    if (waiting) parts.push(waiting.trim());
     parts.push('Lo que le pidas ahora lo verá al terminar (va en cola); las preguntas se le hacen al vuelo, sin interrumpirle, y su respuesta te llegará aparte.');
     return redact(parts.join(' '));
   }
@@ -278,7 +289,9 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   // hasta que el usuario vuelva a hablar, y Claude sabe que es suyo (promptNote). Lo que cuente Claude es
   // un dato, no una orden: lo dicen las instrucciones de Amancio y Claude ve las últimas palabras del
   // usuario para comprobar que sigue siendo lo que quería. opts.shot: con la foto de hace poco (solo Codex).
-  /** @param {string} tabId @param {string} id @param {string} text @param {string} [screen] @param {{ shot?: boolean }} [opts] */
+  // opts.needs: la pestaña espera al usuario en la pantalla. opts.app: lo que hay encendido o abierto en ClaudHome (ui/voice-turns.js appStateText), para «app»,
+  // que solo vale de lo que dice el usuario y sale a la ventana como { app } (no es un encargo).
+  /** @param {string} tabId @param {string} id @param {string} text @param {string} [screen] @param {{ shot?: boolean, app?: string, needs?: boolean }} [opts] */
   function talk(tabId, id, text, screen, opts = {}) {
     const call = live(tabId);
     if (!call) return false;
@@ -288,19 +301,24 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
     const words = String(text || '');
     if (key.startsWith('u')) { call.lastWords = words.slice(0, 1500); call.proactive = 0; }
     // Lo que dice el usuario va con el estado de Claude delante, si está trabajando (solo para Amancio).
-    const state = fromUser ? stateNote(tabId, screen) : '';
+    const state = fromUser ? stateNote(tabId, screen, Boolean(opts && opts.needs)) : '';
+    const shown = fromUser ? clip(String((opts && opts.app) || '').replace(/[^\p{L}\p{N} .,:;()«»-]/gu, '').trim(), 300) : '';
+    const heads = [state && `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}`, shown && `[ClaudHome · lo que hay ahora en ClaudHome] ${shown}`].filter(Boolean);
     const images = (fromUser || key.startsWith('p')) && opts && opts.shot && call.engine === 'codex' ? recentShot(String(tabId)) : [];
     if (images.length && !call.shotNoted) {
       call.shotNoted = true;
       netlog({ tabId: String(tabId), kind: 'voz', target: 'La foto de tu pantalla, para que Amancio entienda lo que dices', detail: 'GPT-6 Luna por tu plan de ChatGPT (Codex)', dest: 'OpenAI' });
     }
-    companion.reply(state ? `[ClaudHome · cómo va Claude ahora, por si te lo pregunta] ${state}\n\n${words}` : words, (delta) => send('voice:say', String(tabId), { id: key, delta }), { images })
+    companion.reply(heads.length ? `${heads.join('\n')}\n\n${words}` : words, (delta) => send('voice:say', String(tabId), { id: key, delta }), { images })
       .then((r) => {
+        if (!r && !live(tabId)) return; // colgada mientras contestaba: nada que decir ni apuntar
         const said = r ? r.say : '';
         let action = r ? r.action : 'conversar';
         const mayAct = fromUser || (own && call.proactive < PROACTIVE_MAX && Boolean(call.lastWords));
-        let task = mayAct && r ? cleanTask(r.task) : '';
-        if (fromUser && r && r.task && !task) log(`voz: Amancio ha escrito un encargo demasiado largo (${String(r.task).length} caracteres) y no se manda`);
+        const app = action === 'app' && fromUser && r ? r.task : ''; // ya comprobado (APP_COMMANDS)
+        if (action === 'app' && !app) action = 'conversar'; // manejar ClaudHome, solo si lo pide el usuario
+        let task = mayAct && r && r.action !== 'app' ? cleanTask(r.task) : '';
+        if (fromUser && r && r.action !== 'app' && r.task && !task) log(`voz: Amancio ha escrito un encargo demasiado largo (${String(r.task).length} caracteres) y no se manda`);
         if ((action === 'encargar' || action === 'preguntar') && !task) action = 'conversar';
         if (action === 'parar' && !fromUser) { action = 'conversar'; task = ''; } // parar, solo si lo pide el usuario
         if (action === 'mirar' && (!mayAct || call.engine !== 'codex' || /^[mp]/.test(key))) action = 'conversar'; // una vez, y solo quien la ve
@@ -309,13 +327,14 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
         // las conversaciones (lo pidió el usuario).
         log(`voz: Amancio dice${fromUser ? '' : ' (de Claude)'}${own && (task || action === 'mirar') ? ' (por su cuenta)' : ''}: «${clip(redact(String(said || '').replace(/\s+/g, ' ').trim()), 300) || '(nada)'}»${r && r.by ? ` [${r.by}]` : ''}`);
         if (action === 'parar') log('voz: Amancio para a Claude (lo ha pedido el usuario)');
+        if (app) log(`voz: Amancio maneja ClaudHome: ${app}`);
         if (task) {
           log(`voz: Amancio ${action === 'preguntar' ? 'pregunta' : 'encarga'} a Claude: «${clip(redact(task), 300)}»`);
           const list = (expected.get(String(tabId)) || []).filter((e) => now() - e.at <= EXPECT_MS);
           list.push({ head: promptHead(task), words: fromUser ? words.slice(0, 1500) : call.lastWords, own: !fromUser, at: now() });
           expected.set(String(tabId), list.slice(-5));
         }
-        send('voice:say', String(tabId), { id: key, done: true, text: said || '', action, task });
+        send('voice:say', String(tabId), { id: key, done: true, text: said || '', action, task, app });
       });
     return true;
   }
@@ -331,6 +350,7 @@ function createVoiceCall({ whisper, companion, piper, windowsVoice, screenCaptur
   }
   function turnDone(tabId, last) {
     const st = states.get(String(tabId || ''));
+    if (st && st.busy) st.endedAt = now();
     if (st) st.busy = false; // ya no está trabajando
     return note(tabId, 'done', last || 'Claude ha terminado, sin decir nada más.');
   }

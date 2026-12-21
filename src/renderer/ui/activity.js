@@ -479,6 +479,16 @@ async function switchActivity() {
   focusAfterToggle($('#activity-btn'));
 }
 
+// Para Amancio, cuando el usuario se lo pide por voz (ui/voice-call.js): ¿se ve la columna? Abrirla la
+// activa si estaba desactivada (lo mismo que pulsar la rueda y luego la pestaña lateral); cerrarla solo
+// la oculta, como la pestaña lateral (Haiku sigue contando).
+export const activityShown = () => enabled && open;
+export async function showActivity(want) {
+  if (want && !enabled) await switchActivity();
+  if (want && !enabled) return; // no se ha podido activar
+  await toggleActivity(Boolean(want));
+}
+
 // El ancho de la columna: arrastrando su borde izquierdo, del 80 % al 120 % del normal (el texto
 // se recoloca solo). Con las flechas, de 5 en 5 %; doble clic, el normal. Se recuerda (state.json).
 const MIN_SCALE = 0.8;

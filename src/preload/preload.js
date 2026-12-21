@@ -170,7 +170,7 @@ contextBridge.exposeInMainWorld('api', {
   voiceEnd: (tabId, token) => ipcRenderer.invoke('voice:end', String(tabId), String(token || '')),
   voiceHeard: (tabId, wav) => ipcRenderer.invoke('voice:heard', String(tabId), wav instanceof Uint8Array ? wav : new Uint8Array(0)),
   voiceDecide: (tabId, text, recent) => ipcRenderer.invoke('voice:decide', String(tabId), String(text || ''), Array.isArray(recent) ? recent.map(String) : []),
-  voiceTalk: (tabId, id, text, screen, shot) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || ''), String(screen || ''), shot === true),
+  voiceTalk: (tabId, id, text, screen, opts) => ipcRenderer.invoke('voice:talk', String(tabId), String(id), String(text || ''), String(screen || ''), { shot: Boolean(opts && opts.shot === true), app: String((opts && opts.app) || ''), needs: Boolean(opts && opts.needs === true) }),
   voiceUnsaid: (tabId) => ipcRenderer.invoke('voice:unsaid', String(tabId)),
   voiceSpeak: (tabId, text) => ipcRenderer.invoke('voice:speak', String(tabId), String(text || '')), // → WAV (Uint8Array) o null
   voiceScreen: (tabId, id, text) => ipcRenderer.invoke('voice:screen', String(tabId), String(id || ''), String(text || '')),
