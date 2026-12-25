@@ -416,6 +416,10 @@ test('el mapa solo se pide al abrirlo, de uno en uno; con la ventana cerrada no 
       return { ok: true, text: JSON.stringify({ ...MAP, stack: [{ nombre: 'Node.js', version: '22', para: 'el servidor' }] }) };
     },
   };
+  // Cuántas comprobaciones hay en marcha.
+  let checking = 0;
+  const { fingerprint } = digest;
+  t.mock.method(digest, 'fingerprint', async (...args) => { checking += 1; try { return await fingerprint(...args); } finally { checking -= 1; } });
   const wf = createWorkflow({ codexState: codexIs(true), codex, model: 'm', findClaude: () => null, workDir: () => path.join(data, 'v'), dir: () => path.join(data, 'mapas') });
   t.after(() => wf.stop());
   assert.equal(wf.enter, undefined, 'entrar en un proyecto ya no prepara el mapa');
@@ -428,7 +432,8 @@ test('el mapa solo se pide al abrirlo, de uno en uno; con la ventana cerrada no 
   // Cerrada la ventana, el proyecto cambia: no se pide nada hasta volver a abrirla.
   wf.close(one);
   wf.close(two);
-  await wait(150); // una comprobación que ya estuviera en marcha al cerrar termina (no hay cambios)
+  assert.ok(await until(() => checking === 0)); // una que ya estuviera en marcha al cerrar termina (no hay cambios)
+  await wait(20);
   fs.writeFileSync(path.join(one, 'src', 'index.js'), 'cambio\n');
   await wait(220);
   assert.equal(asked.length, 2);

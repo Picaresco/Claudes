@@ -49,7 +49,7 @@ export function wireTabs() {
     const node = tabOf(e);
     if (!node) return;
     e.preventDefault();
-    openTabCard(node.dataset.id, e.clientX, e.clientY); // la tarjeta del proyecto (ui/tabcard.js)
+    openTabCard(node.dataset.id, e.clientX, e.clientY).catch((err) => api.log(`tarjeta: ${err.message}`)); // la tarjeta del proyecto (ui/tabcard.js)
   });
   // La rueda del ratón desplaza la fila cuando no caben todas.
   strip.addEventListener('wheel', (e) => {

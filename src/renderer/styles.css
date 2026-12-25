@@ -807,9 +807,25 @@ body.dragging #workspace * { pointer-events: none; }
 .mm-check input { margin: 2px 0 0; accent-color: var(--focus); }
 
 /* Tarjeta del proyecto (ui/tabcard.js): botón derecho sobre una pestaña. */
-.tc { position: fixed; z-index: 38; width: 390px; /* por debajo de los avisos (#toast, 40): «Dirección copiada» se ve */ overflow-y: auto; overscroll-behavior: contain; background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); color: var(--txt); scrollbar-width: thin; scrollbar-color: var(--line2) transparent; animation: tc-in 0.14s ease-out; }
+/* Entera a la vista, sin barras: dos columnas («wide») o, en una ventana pequeña, por partes («parts»); lo decide
+   place() en ui/tabcard.js. */
+.tc { position: fixed; z-index: 38; /* por debajo de los avisos (#toast, 40): «Dirección copiada» se ve */ display: flex; flex-direction: column; width: 780px; overflow: hidden; background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); color: var(--txt); animation: tc-in 0.14s ease-out; }
+.tc[data-look="parts"] { width: 430px; max-width: calc(100vw - 16px); }
+.tc-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 0; }
+.tc-col { min-width: 0; }
+.tc-col:first-child { border-right: 1px solid var(--line); }
+.tc-tabs { display: none; }
+.tc[data-look="parts"] .tc-tabs { display: flex; flex: none; gap: 2px; padding: 4px 10px 0; border-bottom: 1px solid var(--line); }
+.tc-tab { padding: 8px 11px 9px; border-bottom: 2px solid transparent; font-size: 13px; font-weight: 600; color: var(--dim); }
+.tc-tab:hover { color: var(--txt); }
+.tc-tab[aria-selected="true"] { border-color: var(--focus); color: var(--focus); }
+.tc[data-look="parts"] .tc-body { display: block; min-height: 228px; overflow-y: auto; }
+.tc[data-look="parts"] .tc-col { border: 0; }
+.tc[data-look="parts"] .tc-models:has(> :nth-child(5)) { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* con más de cuatro modelos, dos filas y no tres */
+.tc[data-look="parts"][data-at="acc"] [data-part]:not([data-part="acc"]), .tc[data-look="parts"][data-at="mod"] [data-part]:not([data-part="mod"]),
+.tc[data-look="parts"][data-at="com"] [data-part]:not([data-part="com"]), .tc[data-look="parts"][data-at="pow"] [data-part]:not([data-part="pow"]) { display: none; }
 @keyframes tc-in { from { opacity: 0; transform: translateY(-4px); } }
-.tc-head { display: flex; gap: 12px; align-items: center; padding: 14px 14px 12px 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--c) 20%, transparent), transparent 70%); border-bottom: 1px solid var(--line); }
+.tc-head { display: flex; flex: none; gap: 12px; align-items: center; padding: 12px 14px 11px 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--c) 20%, transparent), transparent 70%); border-bottom: 1px solid var(--line); }
 .tc-sw { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; background: var(--c); color: #16181c; font-size: 15px; font-weight: 800; }
 .tc-id { flex: 1 1 auto; min-width: 0; }
 .tc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 700; }
@@ -821,20 +837,29 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-share { display: grid; place-items: center; flex: none; align-self: flex-start; width: 30px; height: 30px; margin: -4px -2px 0 0; border-radius: 8px; color: var(--txt); }
 .tc-share:hover:not(:disabled) { background: rgba(var(--hi), 0.08); color: var(--focus); }
 .tc-share:disabled { color: var(--mute); opacity: 0.5; cursor: default; }
-.tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
-.tc-stat { padding: 8px 14px; background: var(--bg2); }
+.tc-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tc-stat small, .tc-sec h4 { display: block; margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute); }
 .tc-stat span { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tc-sec { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); }
+.tc-sec { position: relative; padding: 11px 16px 12px; border-bottom: 1px solid var(--line); }
+.tc-col:first-child .tc-sec:last-child { border-bottom: 0; }
 .tc-sec h4 + * { margin-top: 6px; }
-.tc-sec > h4:not(:first-child) { margin-top: 12px; }
+.tc-sec > h4:not(:first-child) { margin-top: 11px; }
 .tc-models { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .tc-model { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg0); font-size: 12.5px; font-weight: 600; color: var(--dim); text-align: left; }
 .tc-model:hover { color: var(--txt); border-color: var(--line2); }
 .tc-model[aria-checked="true"] { color: var(--txt); background: rgba(141, 187, 250, 0.12); border-color: rgba(141, 187, 250, 0.6); }
 .tc-now { margin-left: auto; padding: 0 6px; border: 1px solid rgba(127, 212, 160, 0.5); border-radius: 9px; font-size: 10.5px; font-weight: 500; color: var(--ok); }
-.tc-ac-top { display: flex; align-items: baseline; }
-.tc-ac-value { margin-left: auto; font-size: 22px; font-weight: 800; color: var(--claude); font-variant-numeric: tabular-nums; }
+.tc-ac-top { display: flex; align-items: center; gap: 7px; }
+.tc-sec .tc-ac-top > * { margin-top: 0; }
+.tc-more { flex: none; width: 17px; height: 17px; border: 1px solid var(--line2); border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; color: var(--dim); }
+.tc-more:is(:hover, :focus-visible) { border-color: var(--focus); color: var(--focus); }
+.tc-tip { position: absolute; left: 12px; right: 12px; top: 34px; z-index: 2; display: none; margin: 0; padding: 9px 11px; border: 1px solid var(--line2); border-radius: 9px; background: var(--bg1); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); font-size: 12px; line-height: 1.45; color: var(--txt); pointer-events: none; }
+.tc-tip-up { top: auto; bottom: calc(100% - 8px); }
+.tc-sec:has(.tc-more:is(:hover, :focus)) .tc-tip { display: block; }
+/* Por partes, la explicación de autocompactar tiene su sitio: se lee sin pasar por la «i». */
+.tc[data-look="parts"] .tc-tip-up { position: static; display: block; margin-top: 10px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--dim); }
+.tc[data-look="parts"] [data-part="com"] .tc-more { display: none; }
+.tc-ac-value { margin-left: auto; font-size: 16px; font-weight: 700; color: var(--claude); font-variant-numeric: tabular-nums; }
 .tc-track { position: relative; height: 28px; margin-top: 4px; }
 .tc-rail { position: absolute; left: 0; right: 0; top: 9px; height: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 5px; background: var(--bg0); }
 .tc-rail i { position: absolute; top: 0; bottom: 0; }
@@ -851,14 +876,10 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-legend { display: flex; justify-content: space-between; margin-top: 2px; font-size: 11px; color: var(--mute); }
 .tc-presets { display: grid; grid-template-columns: 1.7fr repeat(4, 1fr); gap: 6px; margin-top: 10px; }
 .tc-preset { padding: 5px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg0); font-size: 12px; color: var(--dim); text-align: center; }
-.tc-preset small { font-size: 10px; color: var(--mute); }
 .tc-preset:hover { color: var(--txt); }
 .tc-preset.on { border-color: var(--claude); background: var(--claude); color: #16181c; font-weight: 700; }
-.tc-preset.on small { color: #3b2a22; }
 .tc-note { margin: 9px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--dim); }
-.tc-reset { margin-top: 8px; padding: 0; font-size: 12px; color: var(--focus); text-decoration: underline; text-underline-offset: 2px; }
-.tc-apply { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 10px 14px 10px 16px; background: var(--bg1); border-bottom: 1px solid var(--line); box-shadow: 0 -6px 16px rgba(0, 0, 0, 0.35); }
-.tc-apply[hidden] { display: none; }
+.tc-apply { display: flex; flex: none; align-items: center; gap: 10px; padding: 9px 14px 9px 16px; border-top: 1px solid var(--line); background: var(--bg1); }
 .tc-apply-text { flex: 1 1 auto; font-size: 12px; color: var(--dim); }
 .tc-acts { padding: 6px; }
 .tc-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: var(--txt); text-align: left; }
@@ -872,7 +893,6 @@ body.dragging #workspace * { pointer-events: none; }
 .tc-color { width: 18px; height: 18px; border-radius: 50%; }
 .tc-color.none { border: 1.5px dashed var(--mute); }
 .tc-color[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg2), 0 0 0 4px var(--txt); }
-.tc-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 
 /* Plan de la tarea, al pie del panel «Actividad» (ui/plan.js): como poco el cuarto de abajo; con
    más pasos crece hasta enseñarlos todos, sin pasar de tres cuartos de la columna (para que se
@@ -1722,15 +1742,15 @@ dialog .btn-primary { background: var(--txt); }
 @media (prefers-reduced-motion: reduce) { .idea-card { animation: none; } }
 
 /* La tarjeta del proyecto: lo que ha aportado SuperPowers. */
-.tc-power-h { display: flex; align-items: center; gap: 6px; }
+.tc-sec .tc-power-h { display: flex; align-items: center; gap: 6px; }
 .tc-power-h svg { flex: none; margin-right: 2px; color: var(--sp3); }
-.tc-power-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tc-power-side { padding: 7px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg1); }
+.tc-power-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 7px; }
+.tc-power-side { padding: 5px 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg1); }
 .tc-power-side.on { border-color: transparent; background: linear-gradient(var(--bg1), var(--bg1)) padding-box, var(--sp-grad) border-box; }
 .tc-power-side small { display: block; font-size: 11px; color: var(--mute); }
-.tc-power-side b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tc-power-side b { font-size: 13px; font-variant-numeric: tabular-nums; }
 .tc-power-side span { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.tc-power-lines { margin: 8px 0 0; padding: 0 0 0 16px; font-size: 12.5px; line-height: 1.5; color: var(--txt); }
+.tc-power-lines { margin: 7px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.5; color: var(--txt); }
 
 /* ── Asistente para añadir una cuenta de Claude (ui/account-wizard.js) ── */
 dialog.wz { width: 780px; overflow: hidden; }
@@ -1877,8 +1897,7 @@ dialog.wz { width: 780px; overflow: hidden; }
 :root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="carpeta"] { --c: #F2B866; }
 :root[data-theme="day"] :is(.ctx, .ctx-btn) [data-type="perdido"] { --c: #FF8A65; }
 :root[data-theme="day"] .ctx-btn [data-type="nota"] { --c: #FFFFFF; }
-:root[data-theme="day"] :is(.tc-preset.on, .idea-spark.git-icon, .idea-go.git-go, .ctx-btn .ctx-btn-lost, .wz-dot.done .wz-num, .wz-private, .wz-foot .btn-primary) { color: #fff; }
-:root[data-theme="day"] .tc-preset.on small { color: rgba(255, 255, 255, 0.85); }
+:root[data-theme="day"] :is(.tc-preset.on, .mm-effort[aria-checked="true"], .idea-spark.git-icon, .idea-go.git-go, .ctx-btn .ctx-btn-lost, .wz-dot.done .wz-num, .wz-private, .wz-foot .btn-primary) { color: #fff; }
 :root[data-theme="day"] .ctx-btn:not([data-state="on"])[aria-pressed="false"] .ctx-btn-front { background: var(--bg2); box-shadow: inset 0 0 0 1px var(--line2); }
 :root[data-theme="day"] .drop-choice { background: rgba(236, 238, 241, 0.85); }
 :root[data-theme="day"] dialog::backdrop { background: rgba(30, 36, 46, 0.35); }

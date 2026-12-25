@@ -4,6 +4,13 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.60.0 — 2026-12-25
+- La tarjeta que sale con el botón derecho sobre una pestaña cabe entera en la ventana, sin barra de desplazamiento: ahora va en dos columnas.
+- Con la ventana pequeña, esa tarjeta se reparte sola en pestañas: Acciones, Modelo, Autocompactar y SuperPowers.
+- Las explicaciones largas de la tarjeta están en un botón «i», y «Aplicar» queda siempre a la vista.
+- Si cambias el tamaño de la ventana con la tarjeta abierta, se recoloca y conserva lo que habías elegido.
+- En Workflow, si cierras el mapa justo cuando le toca el turno, ya no se dibuja ni gasta de tu plan.
+
 ## 0.59.0 — 2026-12-22
 - El panel «Git» tiene en el lateral una tarjeta por rama activa: qué trae, cuántos commits lleva por unir, cuántos le faltan de la principal y si está parada.
 - Al pulsar una rama, la lista va al punto de la principal donde se separa y resalta sus commits. Las que ya están unidas quedan plegadas debajo y llevan a donde se unieron.

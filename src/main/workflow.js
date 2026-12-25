@@ -404,7 +404,9 @@ function createWorkflow({ codexState, codex, model: codexModel = CODEX_MODEL, fi
   const busyOther = (p) => [...projects.values()].some((q) => q !== p && (q.controller || q.checking));
   function kickNext() {
     const next = [...projects.values()].find((q) => q.waiting && q.open && !q.controller && !q.checking);
-    if (next && !stopped) { next.waiting = false; setImmediate(() => check(next)); }
+    if (!next || stopped) return;
+    next.waiting = false;
+    setImmediate(() => { if (next.open) check(next); else kickNext(); }); // cerrado justo ahora: ya no se pide, y pasa el turno
   }
 
   // ¿Ha cambiado el proyecto desde el último mapa? Si sí, se rehace (o se hace, si no lo hay).
