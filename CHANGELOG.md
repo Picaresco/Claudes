@@ -4,6 +4,9 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.61.1 — 2026-12-25
+- En la rueda de opciones, la explicación de «Depuración» dice bien dónde ver los registros: en su carpeta, y no con el botón derecho sobre una pestaña.
+
 ## 0.61.0 — 2026-12-25
 - Cada pestaña tiene un botón «⋯» que abre sus opciones: el modelo, el color, el nombre, cerrarla… Está siempre a la vista en la elegida y, en las demás, al pasar el ratón. El botón derecho sigue haciendo lo mismo.
 - La primera vez, una ayuda señala ese botón y cuenta para qué sirve. Al pulsar «Entendido» o abrir las opciones, no vuelve a salir.

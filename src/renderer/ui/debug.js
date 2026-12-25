@@ -11,7 +11,7 @@ export function renderDebug(info) {
   button.hidden = false;
   button.setAttribute('aria-pressed', String(debugInfo.enabled));
   button.title = debugInfo.enabled
-    ? `Cada sesión de Claude guarda un registro detallado en ${debugInfo.dir} (se borran solos a la semana). Pulsa para desactivarlo. Los registros se abren con el botón derecho sobre una pestaña.`
+    ? `Cada sesión de Claude guarda un registro detallado en ${debugInfo.dir} (se borran solos a la semana). Para verlos, abre esa carpeta. Pulsa para desactivarlo.`
     : 'Las sesiones no guardan registro de depuración. Pulsa para activarlo.';
 }
 
