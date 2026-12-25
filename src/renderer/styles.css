@@ -203,7 +203,33 @@ h1, p { margin: 0; }
 #strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab:has(.tab-cron:not([hidden])) .tab-bolt { display: none; }
 .tab:has(.tab-cron:not([hidden])) .tab-main { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) { .tab-cron { transition: none; } }
-/* Su tarjeta, al pasar el ratón o llegar con el tabulador: qué hace cada una, cada cuánto y cuándo le toca. */
+/* «⋯»: las opciones de la pestaña (ui/tabcard.js). A la vista en la elegida; en las demás, al pasar el ratón
+   o llegar con el tabulador. Sube y baja con la pestaña, como lo de dentro. */
+.tab { container: tab / inline-size; }
+.tab-dots { position: relative; display: none; flex: none; align-items: center; justify-content: center; align-self: center; width: 26px; height: 26px; margin: 2px 6px 0 0; border-radius: 7px; color: var(--dim); transform: translateY(5px); transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1); }
+.tab.selected .tab-dots { transform: none; }
+.tab:is(.selected, :hover, :focus-within) .tab-dots, .tab-dots[aria-expanded="true"] { display: flex; }
+.tab-dots:hover, .tab-dots[aria-expanded="true"] { background: rgba(var(--hi), 0.1); color: var(--txt); }
+.tab:has(.tab-edit) .tab-dots, body.dragging .tab:not(.selected) .tab-dots { display: none; }
+.tab:is(.selected, :hover, :focus-within) :is(.tab-main, .tab-cron) { padding-right: 4px; }
+/* Muy estrechas: solo la elegida lo lleva, que no baja de lo justo para enseñar también algo del nombre. */
+#strip #tabs .tab.selected { min-width: 104px; }
+@container tab (max-width: 118px) {
+  .tab:not(.selected) .tab-dots:not([aria-expanded="true"]) { display: none; }
+  .tab.selected .tab-bolt, .tab.selected .tab-cron svg { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .tab-dots { transition: none; } }
+/* La ayuda que lo presenta, una sola vez (ui/tab-tip.js). */
+.tab-tip { position: fixed; z-index: 37; /* bajo las tarjetas (.tc, 38) y los avisos (#toast, 40) */ width: 340px; max-width: calc(100vw - 16px); padding: 15px 16px 14px; border-radius: 12px; background: var(--accent); color: var(--ink); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45); }
+.tab-tip::before { content: ''; position: absolute; top: -6px; left: calc(var(--arrow, 24px) - 7px); width: 14px; height: 14px; background: inherit; transform: rotate(45deg); }
+.tab-tip h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.tab-tip p { margin: 4px 0 0; font-size: 13.5px; }
+.tab-tip-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.tab-tip-foot button { padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+.tab-tip-foot button:focus-visible { outline-color: currentColor; }
+.tab-tip-foot button:hover { background: rgba(0, 0, 0, 0.12); }
+.tab-tip-foot .tab-tip-go, .tab-tip-foot .tab-tip-go:hover { background: var(--ink); color: #fff; }
+/* Su tarjeta (la del reloj), al pasar el ratón o llegar con el tabulador: qué hace cada una, cada cuánto y cuándo le toca. */
 .cron-card { position: fixed; z-index: 60; width: 392px; max-width: calc(100vw - 16px); padding: 12px 14px 10px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .cron-card::before { content: ''; position: absolute; top: -6px; left: var(--arrow, 24px); width: 10px; height: 10px; border-left: 1px solid var(--line2); border-top: 1px solid var(--line2); background: var(--bg2); transform: rotate(45deg); }
 .cron-title { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; font-size: 13px; font-weight: 600; }
@@ -797,7 +823,7 @@ body.dragging #workspace * { pointer-events: none; }
 .sys-labels { fill: var(--txt); font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--bg2); stroke-width: 3px; }
 .sys-axis { width: 263px; font-size: 11px; }
 /* El modelo y el esfuerzo de la pestaña activa, junto al gasto (solo informa: se cambian en la
-   tarjeta del proyecto, con el botón derecho sobre la pestaña). */
+   tarjeta del proyecto, con el «⋯» de la pestaña o el botón derecho sobre ella). */
 .sb-model { display: flex; align-items: center; gap: 0; padding: 1px 8px; white-space: pre; color: var(--txt); font-size: 12px; font-weight: 500; }
 .mm-seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 3px; background: var(--bg0); border: 1px solid var(--line); border-radius: 9px; }
 .mm-effort { padding: 6px 0; border-radius: 6px; font-size: 12px; color: var(--dim); text-align: center; }
@@ -806,7 +832,7 @@ body.dragging #workspace * { pointer-events: none; }
 .mm-check { display: flex; gap: 8px; align-items: flex-start; margin: 10px 2px 0; font-size: 12px; color: var(--dim); cursor: pointer; }
 .mm-check input { margin: 2px 0 0; accent-color: var(--focus); }
 
-/* Tarjeta del proyecto (ui/tabcard.js): botón derecho sobre una pestaña. */
+/* Tarjeta del proyecto (ui/tabcard.js): el «⋯» de una pestaña o el botón derecho sobre ella. */
 /* Entera a la vista, sin barras: dos columnas («wide») o, en una ventana pequeña, por partes («parts»); lo decide
    place() en ui/tabcard.js. */
 .tc { position: fixed; z-index: 38; /* por debajo de los avisos (#toast, 40): «Dirección copiada» se ve */ display: flex; flex-direction: column; width: 780px; overflow: hidden; background: var(--bg2); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); color: var(--txt); animation: tc-in 0.14s ease-out; }
@@ -1870,6 +1896,8 @@ dialog.wz { width: 780px; overflow: hidden; }
 }
 :root[data-theme="day"] .sb-chip :is(.sb-long, .sb-short) { color: var(--dim); } /* sobre su fondo de color, --mute se queda en 4,3:1 */
 :root[data-theme="day"] .ctx-link { color: var(--accent); }
+:root[data-theme="day"] .tab-tip { color: #fff; }
+:root[data-theme="day"] .tab-tip-foot .tab-tip-go { background: #fff; color: #17509B; }
 :root[data-theme="day"] .extra .term-wrap { background: #F6F7F9; } /* el de la terminal (THEME_EXTRA_DAY): si no, se ve su recuadro */
 :where(:root[data-theme="day"]) .codex-status { color: var(--mute); } /* solo el gris de base: sus estados mandan */
 :root[data-theme="day"] .instr-note, :root[data-theme="day"] .ctx-general-toggle { color: #2F4A73; }

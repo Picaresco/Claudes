@@ -1,5 +1,5 @@
 // ── Modelo, esfuerzo y autocompactar de una pestaña ──────────────
-// Se eligen en la tarjeta del proyecto (botón derecho sobre la pestaña, ui/tabcard.js); la barra
+// Se eligen en la tarjeta del proyecto (el «⋯» de la pestaña o el botón derecho sobre ella, ui/tabcard.js); la barra
 // inferior solo enseña el modelo y el esfuerzo de la pestaña activa.
 // Sin la casilla, el modelo y el esfuerzo solo cambian esa pestaña: ClaudHome reinicia su sesión
 // con --model y --effort y retoma la misma conversación (y lo recuerda para las próximas veces).

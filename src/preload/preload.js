@@ -55,7 +55,7 @@ contextBridge.exposeInMainWorld('api', {
   pickFolder: (startAt) => ipcRenderer.invoke('dialog:pickFolder', startAt),
   confirm: (options) => ipcRenderer.invoke('dialog:confirm', options),
   choose: (options) => ipcRenderer.invoke('dialog:choose', options),
-  // Tarjeta del proyecto (botón derecho sobre una pestaña): la dirección del proyecto en GitHub (o null).
+  // Tarjeta del proyecto (el «⋯» de una pestaña o el botón derecho sobre ella): la dirección del proyecto en GitHub (o null).
   tabRepo: (tabId, cwd) => ipcRenderer.invoke('tab:repo', String(tabId), String(cwd || '')),
 
   // Devuelve { files, text, imagePath }: lo que haya que pegar, por ese orden de preferencia.

@@ -4,6 +4,11 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.61.0 — 2026-12-25
+- Cada pestaña tiene un botón «⋯» que abre sus opciones: el modelo, el color, el nombre, cerrarla… Está siempre a la vista en la elegida y, en las demás, al pasar el ratón. El botón derecho sigue haciendo lo mismo.
+- La primera vez, una ayuda señala ese botón y cuenta para qué sirve. Al pulsar «Entendido» o abrir las opciones, no vuelve a salir.
+- Con muchas pestañas abiertas, la elegida queda algo más ancha para que se lea parte de su nombre.
+
 ## 0.60.0 — 2026-12-25
 - La tarjeta que sale con el botón derecho sobre una pestaña cabe entera en la ventana, sin barra de desplazamiento: ahora va en dos columnas.
 - Con la ventana pequeña, esa tarjeta se reparte sola en pestañas: Acciones, Modelo, Autocompactar y SuperPowers.

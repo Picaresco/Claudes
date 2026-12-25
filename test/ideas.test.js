@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIdeas, parseIdea, worthIt, tryPrompt, similar, slugOf, prompt, EVERY } = require('../src/main/ideas');
 const { Tabs } = require('../src/main/tabs');
+const { waitFor } = require('./helpers');
 
 const IDEA = {
   titulo: 'La lista de citas no se puede usar en el móvil',
@@ -47,7 +48,7 @@ test('lo pedido que se le pasa al modelo de las ideas va con las claves tapadas'
   const { ideas, asked } = make();
   const key = `sk-ant-${'Ab3'.repeat(12)}`; // montada al ejecutar: este archivo no lleva una clave escrita
   for (let i = 0; i < EVERY; i += 1) ideas.turnDone('t1', `Conecta la API con la clave ${key}`);
-  await new Promise((r) => setTimeout(r, 10));
+  await waitFor(() => asked.length > 0);
   assert.equal(asked.length, 1);
   assert.doesNotMatch(asked[0], new RegExp(key));
 });

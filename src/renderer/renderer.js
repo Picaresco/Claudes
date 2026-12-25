@@ -13,6 +13,7 @@ import { wireInstructions } from './ui/instructions.js';
 import { wireGuard } from './ui/guard.js';
 import { wireSystem, renderSystem } from './ui/system.js';
 import { wireTabCard } from './ui/tabcard.js';
+import { wireTabTip } from './ui/tab-tip.js';
 import { wireModels } from './ui/model.js';
 import { EFFORT_LEVELS } from './ui/constants.js';
 import { renderCodex, codexInfo } from './ui/codex.js';
@@ -226,6 +227,7 @@ async function init() {
   wireGuard().catch((err) => api.log(`agentes de seguridad: ${err.message}`)); // el escudo y su token
   wireSystem();
   wireTabCard();
+  wireTabTip(); // la ayuda que presenta el «⋯» de las pestañas, una sola vez
   wireTabs();
   wireDialog();
   wireKeyboard();

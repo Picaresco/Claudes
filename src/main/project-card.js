@@ -1,4 +1,4 @@
-// ── Tarjeta del proyecto (botón derecho sobre una pestaña) ─────────
+// ── Tarjeta del proyecto (el «⋯» de una pestaña o el botón derecho sobre ella) ─────────
 // Lo que necesita del proceso principal: cuándo se compacta la conversación y la dirección del
 // proyecto en GitHub (para compartirla).
 const { runGit } = require('./git');

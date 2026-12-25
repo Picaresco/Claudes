@@ -18,7 +18,7 @@ import {
   startDrag,
 } from './state.js';
 import { activate, cycle, closeTab, startRename, moveTab } from './tabs.js';
-import { openTabCard } from './tabcard.js';
+import { openCardFrom, openTabCard } from './tabcard.js';
 import { closeSettings, toggleSettings } from './settings.js';
 import { closeInstructions } from './instructions.js';
 import { closeGuardEditor } from './guard.js';
@@ -33,6 +33,7 @@ export function wireTabs() {
   strip.addEventListener('click', (e) => {
     const node = tabOf(e);
     if (!node) return;
+    if (e.target.closest('.tab-dots')) { openCardFrom(node.dataset.id); return; } // sus opciones, sin cambiar de pestaña
     // Con el ratón, la pestaña se activa al soltar el botón (ver más abajo);
     // aquí solo llega la activación por teclado (Intro o Espacio).
     if (e.detail === 0 && e.target.closest('.tab-main, .tab-cron')) activate(node.dataset.id);
@@ -129,7 +130,7 @@ export function wireTabs() {
   strip.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || renamingId) return;
     const node = tabOf(e);
-    if (!node) return;
+    if (!node || e.target.closest('.tab-dots')) return; // el «⋯» ni la elige ni la arrastra
     drag = { id: node.dataset.id, x: e.clientX, y: e.clientY, active: false, drop: null };
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);

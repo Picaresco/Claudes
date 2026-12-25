@@ -1,4 +1,4 @@
-// ── Tarjeta del proyecto (botón derecho sobre una pestaña) ───────
+// ── Tarjeta del proyecto (el «⋯» de una pestaña o el botón derecho sobre ella) ──
 // Sustituye al menú de antes: quién es (nombre, carpeta, estado, compartir la dirección en
 // GitHub), cuánto lleva, el modelo y el esfuerzo, cuándo se compacta la conversación y las
 // acciones de siempre (renombrar, color, nueva conversación, carpeta, cerrar).
@@ -26,6 +26,7 @@ const WIDE = 780; // el ancho de las dos columnas (.tc en styles.css)
 const GAP = 8; // lo que se deja libre a los lados
 const PARTS = [['acc', 'Acciones'], ['mod', 'Modelo'], ['com', 'Autocompactar'], ['pow', 'SuperPowers']]; // en una ventana pequeña
 let card = null; // { id, node, choice, changed, x, y }
+let onOpen = () => {}; // la ayuda del «⋯» (ui/tab-tip.js) se quita en cuanto se abre
 let opened = 0; // cada apertura: lo que llega tarde de una anterior no abre nada
 
 const ico = (d, size = 15) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -38,10 +39,18 @@ const ICON = {
 };
 const clampPct = (v) => Math.min(MAX, Math.max(MIN, Math.round(Number(v) || 50)));
 
+// El «⋯» de una pestaña.
+const dotsOf = (id) => document.querySelector(`#tabs .tab[data-id="${id}"] .tab-dots`);
+function markDots(id, on) {
+  const dots = dotsOf(id);
+  if (dots) dots.setAttribute('aria-expanded', String(on));
+}
+
 function closeTabCard() {
   opened += 1; // y lo que estuviera abriéndose, ya no se abre
   if (!card) return false;
   card.node.remove();
+  markDots(card.id, false);
   card = null;
   return true;
 }
@@ -301,6 +310,8 @@ export async function openTabCard(id, x, y) {
   const node = build(id);
   card = { id, node, choice, changed: { model: false, compact: false }, x, y };
   document.body.append(node);
+  markDots(id, true);
+  onOpen();
 
   node.querySelector('.tc-default').checked = choice.saveDefault;
   node.querySelector('.tc-default').addEventListener('change', (e) => { choice.saveDefault = e.target.checked; paint(); });
@@ -349,8 +360,24 @@ export async function openTabCard(id, x, y) {
   if (first) first.focus();
 }
 
+export const onTabCard = (fn) => { onOpen = fn; };
+
+// La abre el «⋯» de su pestaña (ui/events.js) o la ayuda que lo presenta. Con la suya ya abierta, la cierra.
+export function openCardFrom(id) {
+  if (card && card.id === id) { closeTabCard(); focusTerminal(); return; }
+  const tab = document.querySelector(`#tabs .tab[data-id="${id}"]`);
+  if (!tab) return;
+  const box = tab.getBoundingClientRect();
+  openTabCard(id, box.left + 40, box.bottom).catch((err) => api.log(`tarjeta: ${err.message}`)); // place() resta esos 40: queda alineada con la pestaña
+}
+
 export function wireTabCard() {
-  document.addEventListener('mousedown', (e) => { if (card && !card.node.contains(e.target)) closeTabCard(); }, true);
+  document.addEventListener('mousedown', (e) => {
+    if (!card || card.node.contains(e.target)) return;
+    const dots = dotsOf(card.id);
+    if (e.button === 0 && dots && dots.contains(e.target)) return; // su «⋯»: la cierra el clic (si no, se cerraría y se volvería a abrir)
+    closeTabCard();
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && closeTabCard()) { focusTerminal(); e.preventDefault(); e.stopPropagation(); }
   }, true);

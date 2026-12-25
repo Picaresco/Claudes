@@ -26,14 +26,20 @@ import { cronChip, paintCronChip } from './crons.js';
 
 // Los elementos de cada pestaña se conservan de un pintado a otro: así, aunque algo cambie a mitad, no
 // se corta la animación al elegir otra.
-const tabParts = new Map(); // pestaña → { node, shape (la línea de color y el fondo), main, cron (el reloj de sus tareas programadas), bar, fill, look }
+const DOTS = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>';
+const tabParts = new Map(); // pestaña → { node, shape (la línea de color y el fondo), main, cron (el reloj de sus tareas programadas), dots (el «⋯» de sus opciones), bar, fill, look }
 
 function partsOf(id) {
   if (!tabParts.has(id)) {
-    const parts = { node: el('div', 'tab'), shape: el('span', 'tab-shape'), main: el('button', 'tab-main'), cron: cronChip(id), bar: el('span', 'tab-usage'), fill: el('i'), look: '' };
+    const parts = { node: el('div', 'tab'), shape: el('span', 'tab-shape'), main: el('button', 'tab-main'), cron: cronChip(id), dots: el('button', 'tab-dots'), bar: el('span', 'tab-usage'), fill: el('i'), look: '' };
     parts.node.dataset.id = id;
     parts.shape.setAttribute('aria-hidden', 'true');
     parts.main.setAttribute('role', 'tab');
+    parts.dots.type = 'button';
+    parts.dots.title = 'Opciones de la pestaña';
+    parts.dots.setAttribute('aria-haspopup', 'dialog');
+    parts.dots.setAttribute('aria-expanded', 'false');
+    parts.dots.innerHTML = DOTS;
     parts.bar.append(parts.fill);
     tabParts.set(id, parts);
   }
@@ -44,8 +50,8 @@ function paintTab(tab, shown) {
   const view = views.get(tab.id);
   const st = statusOf(view);
   const parts = partsOf(tab.id);
-  const { node, shape, main, cron, bar, fill } = parts;
-  if (main.parentNode !== node) node.replaceChildren(shape, main, cron, bar); // nueva, o recién renombrada
+  const { node, shape, main, cron, dots, bar, fill } = parts;
+  if (main.parentNode !== node) node.replaceChildren(shape, main, cron, dots, bar); // nueva, o recién renombrada
   const hex = colorHex(tab.color);
   if (hex) node.style.setProperty('--c', hex);
   else node.style.removeProperty('--c');
@@ -57,8 +63,9 @@ function paintTab(tab, shown) {
   const crons = paintCronChip(cron, tab.id);
   const usage = view && view.usage && view.usage.pct !== null ? view.usage : null;
   main.setAttribute('aria-label', `${tab.name}, ${st.label.toLowerCase()}${tab.superpowers ? ', con SuperPowers' : ''}${usage ? `, conversación al ${usage.pct} %` : ''}${crons ? `, ${crons.split(':')[0]}` : ''}`);
+  dots.setAttribute('aria-label', `Opciones de ${tab.name}`);
   const spent = limitsSnap.conversations[tab.id];
-  main.title = `${tab.name} · ${st.label}\n${tab.cwd}${usage ? `\n${usageText(usage)}` : ''}${spent ? `\nTokens usados en esta conversación: ${nf.format(spent.total)} (${tokensBreakdown(spent)}).` : ''}\nBotón derecho: sus opciones (cerrar, cambiar nombre, color…)`;
+  main.title = `${tab.name} · ${st.label}\n${tab.cwd}${usage ? `\n${usageText(usage)}` : ''}${spent ? `\nTokens usados en esta conversación: ${nf.format(spent.total)} (${tokensBreakdown(spent)}).` : ''}\nBotón «⋯» o botón derecho: sus opciones (cerrar, cambiar nombre, color…)`;
   // Lo de dentro, solo si es otro: así tampoco se cortan el giro ni el parpadeo del icono.
   const look = JSON.stringify([st.icon, tab.name, Boolean(tab.superpowers)]);
   if (look !== parts.look) {
@@ -74,7 +81,7 @@ function paintTab(tab, shown) {
       main.append(bolt);
     }
   }
-  // Sin × en la pestaña: se cierra desde sus opciones (botón derecho, ui/tabcard.js), con
+  // Sin × en la pestaña: se cierra desde sus opciones («⋯» o botón derecho, ui/tabcard.js), con
   // Ctrl+Mayús+W o con el botón central del ratón.
   // Barrita de llenado de la conversación, en la parte de abajo de la pestaña.
   bar.hidden = !usage;
