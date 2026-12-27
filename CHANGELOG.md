@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.61.2 — 2026-12-27
+- Cuando Claude pide varias cosas a Codex en el mismo mensaje (cuatro dibujos, por ejemplo), salen todas a la vez. Antes se quedaban en cola y se hacían de una en una.
+- En modo planificación, Claude te sigue preguntando antes de pedir un dibujo, porque la imagen se guarda en la carpeta del proyecto.
+
 ## 0.61.1 — 2026-12-25
 - En la rueda de opciones, la explicación de «Depuración» dice bien dónde ver los registros: en su carpeta, y no con el botón derecho sobre una pestaña.
 

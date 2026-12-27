@@ -17,11 +17,12 @@ const NOTICE_LIMIT = 1700;
 
 // deps:
 //   tabs, turnsOpen (las pestañas con un turno abierto), send (a la interfaz), log, isClosing(tabId),
-//   tellLeftOut(tabId, file, cwd), opinionTool (el nombre completo de la herramienta de segunda opinión),
+//   tellLeftOut(tabId, file, cwd), opinionTool e imageTool (los nombres completos de las herramientas de
+//   segunda opinión y de imágenes),
 //   logHooks (escribir cada aviso en la consola, solo al probar) y parts() → { netlog, autoBackground,
 //   review, testcheck, superpowers, shellChanges, claims, loops, contexts, narrator,
 //   planTracker, limits, growth, secrets, style, stopFlow }.
-function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, opinionTool, logHooks = false, parts }) {
+function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, opinionTool, imageTool = null, logHooks = false, parts }) {
   const tabLabel = (id) => tabs.label(id);
 
   // El usuario ha parado a Claude (Esc o un permiso rechazado): con Claude Code 2.1.335 o posterior
@@ -172,6 +173,11 @@ function createHookRoutes({ tabs, turnsOpen, send, log, isClosing, tellLeftOut, 
     // (plan-files.js): como mucho 1,5 s, y casi siempre ya está mirado.
     if (eventName === 'PreToolUse') {
       if (planTracker) await planTracker.ready(tabId, event);
+      // Una imagen en modo planificación, donde no se cambia nada: deja un archivo nuevo, así que se
+      // pregunta. La marca con la que se piden varias a la vez (AT_ONCE, mcp.js) la dejaría pasar sola.
+      if (imageTool && event.toolName === imageTool && event.permissionMode === 'plan') {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'Estás en modo planificación y la imagen se guarda en la carpeta del proyecto.' } };
+      }
       return null;
     }
     // Al pararse Claude: la revisión de Codex, si toca.

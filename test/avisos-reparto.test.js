@@ -36,7 +36,7 @@ async function setup(t, { answers = {}, tab = {}, missing = [] } = {}) {
   const parts = { ...f.parts };
   for (const name of missing) parts[name] = null; // lo que aún no se ha creado
   const { server, userStopped } = createHookServer(path.join(dir, 'hooks'), {
-    tabs, turnsOpen, log: () => {}, opinionTool: 'mcp__srv__segunda_opinion',
+    tabs, turnsOpen, log: () => {}, opinionTool: 'mcp__srv__segunda_opinion', imageTool: 'mcp__srv__generar_imagen',
     send: (...args) => sent.push(structuredClone(args)),
     isClosing: (id) => Boolean((tabs.get(id) || {}).closing),
     tellLeftOut: (...args) => left.push(args),
@@ -265,6 +265,14 @@ test('antes de una herramienta: foto al día, el plan mira y las pruebas saben q
   // La carpeta del agente que va a pedir una segunda opinión.
   await s.post('PreToolUse', { tool_name: 'mcp__srv__segunda_opinion', cwd: path.join(s.dir, 'copia') });
   assert.equal(s.tab.opinionCwd, path.join(s.dir, 'copia'));
+});
+
+test('en modo planificación se pregunta antes de dibujar una imagen; lo demás sigue su camino', async (t) => {
+  const s = await setup(t);
+  const ask = (tool, mode) => s.post('PreToolUse', { tool_name: `mcp__srv__${tool}`, permission_mode: mode, tool_input: {} });
+  assert.equal((await ask('generar_imagen', 'plan')).hookSpecificOutput.permissionDecision, 'ask');
+  assert.equal(await ask('generar_imagen', 'default'), null);
+  assert.equal(await ask('segunda_opinion', 'plan'), null);
 });
 
 test('lo que aún no se ha creado (el «Log», el plan) no rompe el reparto', async (t) => {

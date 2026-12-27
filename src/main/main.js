@@ -454,6 +454,7 @@ if (!app.requestSingleInstanceLock()) {
     const hooks = createHookServer(path.join(app.getPath('userData'), 'hooks'), {
       tabs, turnsOpen, send, log: appLog, isClosing, tellLeftOut,
       opinionTool: `mcp__${CODEX_SERVER}__${codex.OPINION_TOOL.name}`,
+      imageTool: `mcp__${CODEX_SERVER}__${codex.IMAGE_TOOL.name}`,
       logHooks: DEV && Boolean(process.env.CLAUDES_LOG_HOOKS),
       parts: () => ({
         netlog, autoBackground, review, testcheck, superpowers, shellChanges, claims, loops, contexts,

@@ -25,6 +25,24 @@ if (fs.readFileSync(${JSON.stringify(mode)}, 'utf8') === 'tarda') {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit' });
   fs.writeFileSync(${JSON.stringify(pids)}, process.pid + ',' + child.pid + ',');
   child.on('exit', () => process.exit());
+} else if (fs.readFileSync(${JSON.stringify(mode)}, 'utf8') === 'varias') {
+  // Varias a la vez: ninguna acaba hasta que han empezado las cuatro, y cada una deja la suya en su conversación.
+  let asked = '';
+  process.stdin.on('data', (d) => { asked += d; }).on('end', () => {
+    const mine = /dibujo-(\\d)/.exec(asked)[1];
+    const started = path.join(${JSON.stringify(base)}, 'empezadas');
+    fs.mkdirSync(started, { recursive: true });
+    fs.writeFileSync(path.join(started, mine), '');
+    console.log(JSON.stringify({ type: 'thread.started', thread_id: 'hilo-' + mine }));
+    const look = setInterval(() => {
+      if (fs.readdirSync(started).length < 4) return;
+      clearInterval(look);
+      const folder = path.join(${JSON.stringify(base)}, 'codex-home', 'generated_images', 'hilo-' + mine);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, 'exec.png'), 'dibujo ' + mine);
+      say('Hecho.');
+    }, 20);
+  });
 } else if (['ajena', 'propia', 'sin-hilo'].includes(fs.readFileSync(${JSON.stringify(mode)}, 'utf8'))) {
   // Como el Codex de verdad cuando no contesta con la ruta: dice qué conversación es y deja la
   // imagen en la carpeta de esa conversación (generated_images/<conversación>/).
@@ -79,6 +97,15 @@ test('la imagen que hace Codex se copia a la carpeta de la sesión', { skip: !wi
   await assert.rejects(ask(t, { description: 'otra cosa' }).image, /no ha generado ninguna imagen. No entiendo la petición/);
   await assert.rejects(ask(t, { description: '  ' }).image, /Falta la descripción/);
   await assert.rejects(ask(t, { file: '../fuera.png' }).image, /dentro de la carpeta de la sesión/);
+});
+
+test('cuatro imágenes pedidas a la vez se dibujan a la vez, cada una es la suya y ninguna pisa a otra', { skip: !windows }, async () => {
+  fs.writeFileSync(mode, 'varias');
+  const cwd = fs.mkdtempSync(path.join(base, 'proyecto-'));
+  // Las cuatro con el mismo nombre de archivo, que es lo peor que puede pasar.
+  const made = await Promise.all([1, 2, 3, 4].map((n) => codex.generateImage({ description: `dibujo-${n}`, file: 'img/a.png', cwd, workDir: path.join(base, 'trabajo'), timeout: 20000 })));
+  assert.deepEqual(made.map(({ path: file }) => fs.readFileSync(file, 'utf8')), ['dibujo 1', 'dibujo 2', 'dibujo 3', 'dibujo 4']);
+  assert.equal(new Set(made.map((m) => m.path)).size, 4);
 });
 
 // Lanza una imagen que no acaba nunca y devuelve los procesos que ha abierto Codex.

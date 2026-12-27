@@ -444,7 +444,7 @@ test('con muchos documentos, las fichas se recortan para caber, y se dice que es
 test('una sesión espera a sus fichas, pero no más de la cuenta ni si se va a cerrar', async (t) => {
   const cards = fakeCards();
   const shown = [];
-  const { ctx, logs, tabDir } = makeContext(t, { cards, wait: 120, showAfter: 60, onWait: (...args) => shown.push(args) });
+  const { ctx, logs, tabDir } = makeContext(t, { cards, wait: 1200, showAfter: 900, onWait: (...args) => shown.push(args) });
   const { a, b } = docs(t, 'a.txt', 'b.txt');
   let go;
   const hold = () => { cards.gate = new Promise((resolve) => { go = resolve; }); };

@@ -6,7 +6,14 @@ const DEFAULT_PROTOCOL = '2025-06-18';
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fail = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-// tools: [{ name, description, inputSchema }], o una función (tabId) que la devuelve (se mira en
+// Lo que llevan (annotations) las herramientas de las que Claude puede pedir varias a la vez. Claude Code
+// solo lanza juntas las llamadas de un mismo mensaje si la herramienta dice que no cambia nada; las demás
+// las pone en cola, una detrás de otra (medido con la 2.1.358: cuatro llamadas de 6 s, 24 s sin la marca
+// y 6 s con ella). No quita el permiso, salvo en modo planificación: por eso allí se pregunta antes de
+// dibujar una imagen, que sí deja un archivo nuevo (hook-routes.js).
+const AT_ONCE = Object.freeze({ readOnlyHint: true });
+
+// tools: [{ name, description, inputSchema, annotations? }], o una función (tabId) que la devuelve (se mira en
 // cada tools/list y tools/call: cada pestaña puede tener las suyas). callTool(tabId, name, args,
 // signal) → Promise con el texto del resultado, o { content } con texto e imágenes (o lanza un
 // error); signal avisa si quien llamó deja de esperar.
@@ -76,4 +83,4 @@ function createMcp({ name, version, tools, callTool }) {
   };
 }
 
-module.exports = { createMcp };
+module.exports = { createMcp, AT_ONCE };

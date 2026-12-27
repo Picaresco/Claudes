@@ -580,7 +580,7 @@ class HookServer {
         partial = keepAll === true; // una orden con una salida descomunal: no se tiene
         // Aviso grande (p. ej. la respuesta de leer un archivo): lo que interesa está al
         // principio. Claude Code manda primero los campos comunes (session_id, cwd…).
-        for (const key of ['session_id', 'transcript_path', 'cwd', 'agent_id', 'agent_type', 'tool_name', 'tool_input', 'notification_type', 'tool_use_id']) {
+        for (const key of ['session_id', 'transcript_path', 'cwd', 'permission_mode', 'agent_id', 'agent_type', 'tool_name', 'tool_input', 'notification_type', 'tool_use_id']) {
           const value = jsonField(head, key);
           if (value !== undefined) payload[key] = value;
         }
@@ -637,6 +637,8 @@ class HookServer {
         planTooBig: eventName === 'PlanReview' && (total > headLimit || (rawPlan !== null && rawPlan.length > PLAN_MAX)),
         // Carpeta de trabajo de la sesión (puede ser una subcarpeta del proyecto).
         cwd: typeof payload.cwd === 'string' ? payload.cwd : null,
+        // Cómo da permisos la sesión («plan», «default»…).
+        permissionMode: typeof payload.permission_mode === 'string' ? payload.permission_mode.slice(0, 40) : null,
         // En Stop: Claude ya sigue por una respuesta anterior a este mismo hook.
         stopHookActive: payload.stop_hook_active === true,
         // En ContextStart: por qué empieza (o sigue) la conversación. En Interrupt: quién lo ha parado

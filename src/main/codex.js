@@ -11,6 +11,7 @@ const { packageVersion } = require('./codex-update');
 const { CODEX_EFFORT } = require('./models');
 const { createCodexServer } = require('./codex-api');
 const { keepTail, clipText } = require('./text');
+const { AT_ONCE } = require('./mcp');
 
 // El Codex abierto y compartido (codex-api.js): las consultas, la revisión y los límites van por él
 // y, si no se puede usar (no arranca o no queda aislado), por el camino de antes (codex exec).
@@ -317,7 +318,9 @@ const IMAGE_TOOL = {
   description: 'Genera una imagen nueva (ilustración, icono, logotipo, foto, textura, sprite, maqueta de pantalla…) '
     + 'con la suscripción de Codex del usuario y la guarda como PNG dentro de la carpeta de la sesión. '
     + 'Suele tardar entre 20 y 90 segundos. Devuelve la ruta del archivo; ábrelo con Read si necesitas ver el resultado. '
-    + 'Cada llamada consume una generación del plan de Codex del usuario: úsala cuando haga falta una imagen de verdad, no para probar.',
+    + 'Cada llamada consume una generación del plan de Codex del usuario: úsala cuando haga falta una imagen de verdad, no para probar. '
+    + 'Si necesitas varias, pídelas todas en el mismo mensaje: se dibujan a la vez.',
+  annotations: AT_ONCE,
   inputSchema: {
     type: 'object',
     properties: {
@@ -681,6 +684,7 @@ const OPINION_TOOL = {
     + 'cuando lleves varios intentos sin resolver un problema, o cuando el usuario te la pida. No la uses para cosas sencillas. '
     + 'Tarda entre medio minuto y varios minutos y gasta del plan de ChatGPT del usuario. '
     + 'Devuelve su análisis: compáralo con el tuyo y dale al usuario una sola recomendación, señalando en qué coincidís y en qué no.',
+  annotations: AT_ONCE,
   inputSchema: {
     type: 'object',
     properties: {

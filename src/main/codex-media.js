@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { CODEX_EFFORT } = require('./models');
+const { AT_ONCE } = require('./mcp');
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const MAX_SECONDS = 20 * 60;
@@ -30,6 +31,7 @@ const MEDIA_TOOL = {
     + 'y le pasa cada imagen en la que cambia algo (hasta 120), con su sonido entero. Formatos: wav, mp3, m4a, aac, ogg, opus, flac, mp4, mov, m4v, webm, mkv; hasta 200 MB y 20 minutos. '
     + 'El archivo se envía a OpenAI con la suscripción de ChatGPT del usuario y queda en el «Log»: no la uses con un archivo que el usuario no quiera compartir. '
     + 'Tarda unos segundos (un vídeo largo, más).',
+  annotations: AT_ONCE,
   inputSchema: {
     type: 'object',
     properties: {
