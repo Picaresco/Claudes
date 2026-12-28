@@ -8,7 +8,7 @@
 import { $, api, el } from './dom.js';
 import { S, byId } from './state.js';
 import { paintBranches } from './git-branches.js';
-import { when, labels, chips, branchPlace } from './git-words.js';
+import { when, labels, chips, branchPlace, startText } from './git-words.js';
 
 const ROW_H = 34; // alto de cada fila (px)
 const LANE_W = 16; // ancho de cada carril del árbol
@@ -23,8 +23,9 @@ let asked = 0;
 let picked = 0;
 let went = 0; // cada pulsación en una rama: si se elige otra mientras se cargan commits, manda la última
 
-// El árbol de una fila (layoutLanes de git-history.js), en SVG.
-function laneSvg(row, width, { head = false } = {}) {
+// El árbol de una fila (layoutLanes de git-history.js), en SVG. hollow: no es un commit, sino una rama que
+// aún no tiene ninguno (el punto, a trazos).
+function laneSvg(row, width, { head = false, hollow = false } = {}) {
   const w = PAD * 2 + Math.max(1, width) * LANE_W;
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('width', String(w));
@@ -43,7 +44,7 @@ function laneSvg(row, width, { head = false } = {}) {
   dot.setAttribute('cx', String(x(row.lane)));
   dot.setAttribute('cy', String(mid));
   dot.setAttribute('r', row.color === 0 ? '5' : '4.5');
-  dot.setAttribute('class', `gp-dot gp-c${row.color}${row.color === 0 ? ' gp-fill' : ''}`);
+  dot.setAttribute('class', `gp-dot gp-c${row.color}${row.color === 0 ? ' gp-fill' : ''}${hollow ? ' gp-hollow' : ''}`);
   svg.appendChild(dot);
   return svg;
 }
@@ -54,6 +55,19 @@ function paintEmpty(text) {
   const box = $('#git-empty');
   box.hidden = false;
   box.textContent = text;
+}
+
+// La rama en la que estás cuando aún no tiene commits: una fila que no se elige, en su propio carril.
+function startRow(d, width) {
+  const row = el('div', 'gp-start');
+  const tree = el('span', 'gp-tree');
+  tree.appendChild(laneSvg(d.start.row, width, { head: true, hollow: true }));
+  const here = labels(d.commits.find((c) => c.hash === d.head) || {}, d).find((l) => l.kind === 'here');
+  const what = el('span', 'gp-what');
+  what.append(el('span', 'gp-tag gp-t-here', here ? here.text : d.start.name), el('span', 'gp-subj', startText(d)));
+  row.append(tree, what);
+  row.title = `${d.start.name}\n${startText(d)}`;
+  return row;
 }
 
 function paint() {
@@ -72,7 +86,8 @@ function paint() {
     b.setAttribute('aria-pressed', String(b.dataset.scope === current.scope));
     if (b.dataset.scope === 'main') { b.disabled = !d.main; b.title = d.main ? `Solo la historia de ${d.main}` : 'No se sabe cuál es la rama principal (ni main, ni master, ni la que diga GitHub)'; }
   }
-  const width = Math.max(1, ...d.rows.map((r) => r.width));
+  const { start } = d;
+  const width = Math.max(1, ...d.rows.map((r) => r.width), start ? start.row.width : 0);
   const list = $('#git-list');
   list.style.setProperty('--gp-tree', `${PAD * 2 + width * LANE_W}px`);
   const rows = d.commits.map((c, i) => {
@@ -81,10 +96,10 @@ function paint() {
     row.dataset.hash = c.hash;
     row.setAttribute('aria-pressed', String(current.selected === c.hash));
     const tree = el('span', 'gp-tree');
-    tree.appendChild(laneSvg(d.rows[i], width, { head: c.hash === d.head }));
+    tree.appendChild(laneSvg(d.rows[i], width, { head: c.hash === d.head && !start }));
     const what = el('span', 'gp-what');
     // Una rama, del color de su línea.
-    const tags = labels(c, d);
+    const tags = labels(c, d).filter((l) => !start || l.kind !== 'here'); // la tuya, en su propia fila
     for (const l of tags) what.appendChild(el('span', `gp-tag gp-t-${l.kind}${l.kind === 'branch' ? ` gp-tc${d.rows[i].color}` : ''}`, l.text));
     what.appendChild(el('span', 'gp-subj', c.subject || '(sin mensaje)'));
     row.append(tree, what, el('span', 'gp-who', c.author), el('span', 'gp-when', when(c.at)));
@@ -92,6 +107,7 @@ function paint() {
     row.addEventListener('click', () => select(c.hash));
     return row;
   });
+  if (start) rows.unshift(startRow(d, width));
   list.replaceChildren(...rows);
   $('#git-count').textContent = `Los ${d.commits.length} commits más recientes${current.scope === 'all' ? ' de todas las ramas' : current.scope === 'main' ? ` de ${d.main || 'la principal'}` : ' de tu rama'}`;
   $('#git-more').hidden = !d.more;
@@ -107,7 +123,7 @@ function paint() {
 function paintCards() {
   if (!current) return;
   const d = current.data && current.data.ok ? current.data : null;
-  const colorOf = (hash) => { const i = d && d.commits ? d.commits.findIndex((c) => c.hash === hash) : -1; return i < 0 ? null : d.rows[i].color; };
+  const colorOf = (b) => { if (d && d.start && b.current) return d.start.row.color; const i = d && d.commits ? d.commits.findIndex((c) => c.hash === b.hash) : -1; return i < 0 ? null : d.rows[i].color; };
   paintBranches(d && current.branches, { chosen: current.mark ? current.mark.name : null, colorOf, onGo: (b) => { goTo(b).catch(() => {}); }, onTip: (b) => show(b.hash) });
 }
 

@@ -258,8 +258,9 @@ test('si al final no se cierra, se olvida el reinicio pendiente y se puede volve
 const { createPtys, EXIT } = require('../src/main/ptys');
 
 // Un Claude Code de mentira: sale si recibe dos Ctrl+C con menos de `window` ms entre ellos; las
-// `eats` primeras pulsaciones no cuentan (la que llega justo al acabar el turno).
-function fakeClaude({ window = 80, eats = 0, leaves = true } = {}) {
+// `eats` primeras pulsaciones no cuentan (la que llega justo al acabar el turno). `window` va muy holgado:
+// con el equipo cargado, un temporizador de 30 ms puede tardar más de 80 (falló así el 2026-12-28).
+function fakeClaude({ window = 1000, eats = 0, leaves = true } = {}) {
   const state = { presses: [], other: [], exited: false };
   const pty = {
     spawn() {
@@ -288,7 +289,7 @@ test('la salida ordenada pulsa Ctrl+C seguido hasta que Claude Code sale, y no m
   ptys.spawn('t1', 'claude', [], size);
   assert.equal(await ptys.leave('t1'), true);
   assert.equal(claude.state.presses.length, 2); // la que avisa y la que cierra
-  assert.ok(claude.state.presses[1] - claude.state.presses[0] < 80);
+  assert.ok(claude.state.presses[1] - claude.state.presses[0] < 1000);
   assert.equal(ptys.has('t1'), false);
   await new Promise((resolve) => { setTimeout(resolve, 120); });
   assert.equal(claude.state.presses.length, 2); // después de salir no se pulsa nada más

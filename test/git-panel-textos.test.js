@@ -76,3 +76,9 @@ test('las fechas, en corto', async () => {
   assert.equal(when(new Date(2026, 11, 13, 10, 0).getTime(), now), '13 dic');
   assert.equal(when(new Date(2025, 10, 2, 10, 0).getTime(), now), '2 nov 2025');
 });
+
+test('la rama en la que estás, sin commits suyos: si es nueva o si todo lo suyo ya está en la principal', async () => {
+  const { startText } = await import('../src/renderer/ui/git-words.js');
+  assert.equal(startText({ main: 'main', vsMain: { ahead: 0, behind: 0 } }), 'Rama nueva: aún sin commits, igual que main');
+  assert.equal(startText({ main: 'main', vsMain: { ahead: 0, behind: 2 } }), 'Todo lo suyo ya está en main');
+});

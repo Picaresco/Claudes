@@ -186,9 +186,61 @@ test('el árbol: una fusión de tres, dos ramas que vuelven al mismo padre y un 
   checkLanes(commits, rows);
   assert.equal(rows[0].out.length, 3);
   assert.equal(rows[0].color, 0);
-  assert.deepEqual(rows[2].out.map((o) => o.to), [rows[1].lane]); // B se junta con A, que ya espera a P
+  // B sale de P, que es de main: sigue en su carril hasta él, y es allí donde se juntan.
+  assert.deepEqual(rows[2].out.map((o) => o.to), [rows[2].lane]);
+  assert.deepEqual(rows[4].into.map((x) => x.from), [rows[1].lane, rows[2].lane]);
   assert.deepEqual(rows[4].out.map((o) => o.to), [rows[4].lane]); // Z no está: su línea sigue hasta abajo
   assert.ok(rows[4].through.some((x) => x.lane === rows[3].lane)); // y la de C, que espera a Q, también
+});
+
+// Lo pidió el usuario el 2026-12-28: con main parada, la rama iba en su mismo carril hasta que se unía.
+test('una rama sin unir va en su propio carril, aunque main no haya avanzado; el primero es solo de main', () => {
+  const c = (hash, ...parents) => ({ hash, parents, subject: hash });
+  const lanesOf = (commits, main) => { const rows = layoutLanes(commits, new Set(main)); checkLanes(commits, rows); return rows; };
+  const open = lanesOf([c('R2', 'R1'), c('R1', 'M2'), c('M2', 'M1'), c('M1')], ['M2', 'M1']);
+  assert.deepEqual(open.map((r) => r.lane), [1, 1, 0, 0]);
+  assert.deepEqual(open[2].into, [{ from: 1, color: open[0].color }]); // llega de lado al commit del que sale
+  // Con main más adelante, la rama no se junta con ella hasta el commit del que sale de verdad (M1).
+  const behind = lanesOf([c('R1', 'M1'), c('M3', 'M2'), c('M2', 'M1'), c('M1')], ['M3', 'M2', 'M1']);
+  assert.deepEqual(behind.map((r) => r.lane), [1, 0, 0, 0]);
+  assert.deepEqual(behind[2].through.map((x) => x.lane), [1]);
+  assert.deepEqual(behind[3].into.map((x) => x.from), [0, 1]);
+  // Dos ramas del mismo punto: cada una en el suyo.
+  assert.deepEqual(lanesOf([c('A', 'M'), c('B', 'M'), c('M')], ['M']).map((r) => r.lane), [1, 2, 0]);
+  // main unida a la rama: su línea baja por el carril de main.
+  const pulled = lanesOf([c('R2', 'R1', 'M2'), c('R1', 'M1'), c('M2', 'M1'), c('M1')], ['M2', 'M1']);
+  assert.deepEqual(pulled.map((r) => r.lane), [1, 1, 0, 0]);
+  assert.deepEqual(pulled[0].out.map((o) => [o.to, o.color]), [[1, pulled[0].color], [0, 0]]);
+  // Sin saber cuál es la principal, no se deja un hueco.
+  assert.equal(lanesOf([c('B', 'A'), c('A')], [])[0].lane, 0);
+});
+
+test('la rama recién creada se ve aunque no tenga commits, y «solo la mía» distingue lo que es de main', { skip: noGit }, async (t) => {
+  const r = path.join(tempDir(t), 'nuevo');
+  fs.mkdirSync(r);
+  run(r, 'init', '-q', '-b', 'main');
+  commit(r, 'a.txt', '1', 'Uno');
+  commit(r, 'a.txt', '2', 'Dos');
+  const g = createGitHistory();
+  assert.equal((await g.history(r)).start, null); // en main no hace falta
+  run(r, 'checkout', '-q', '-b', 'idea');
+  const fresh = await g.history(r);
+  assert.deepEqual([fresh.start.name, fresh.start.row.lane, fresh.rows[0].lane], ['idea', 1, 0]);
+  assert.deepEqual(fresh.rows[0].into, [{ from: 1, color: fresh.start.row.color }]);
+  assert.equal(fresh.rows.length, fresh.commits.length); // la fila de la rama no es un commit
+  assert.equal((await g.history(r, { scope: 'main' })).start, null);
+  // Con su primer commit ya se ve por él.
+  commit(r, 'b.txt', '1', 'De la idea');
+  const own = await g.history(r);
+  assert.equal(own.start, null);
+  assert.deepEqual(own.rows.map((x) => x.lane), [1, 0, 0]);
+  // main avanza: en «solo la mía» no está su punta, pero se sabe qué commits son suyos.
+  run(r, 'checkout', '-q', 'main');
+  commit(r, 'a.txt', '3', 'Tres');
+  run(r, 'checkout', '-q', 'idea');
+  const mine = await g.history(r, { scope: 'mine' });
+  assert.deepEqual(mine.commits.map((x) => [x.subject, x.main]), [['De la idea', false], ['Dos', true], ['Uno', true]]);
+  assert.deepEqual(mine.rows.map((x) => x.lane), [1, 0, 0]);
 });
 
 // Vista en la foto del 2026-12-21: tras unir «carrusel» en «nueva-portada», lo de antes de la portada iba con el

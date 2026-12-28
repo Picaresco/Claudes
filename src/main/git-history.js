@@ -17,6 +17,7 @@ const { runGit, projectPrograms } = require('./git');
 
 const LIMIT = 200; // commits que se leen de una vez
 const MAX_LIMIT = 2000; // con «Cargar anteriores», como mucho
+const MAX_MAIN = 20000; // hasta dónde se sigue la principal hacia atrás (solo sus hashes)
 const MAX_FILES = 300; // archivos del detalle de un commit
 const MAX_BODY = 2000; // caracteres del mensaje largo
 const MAX_BRANCHES = 40; // tarjetas de ramas: las de cambios más recientes (cada una son hasta tres órdenes de git)
@@ -86,30 +87,37 @@ function parseBranches(stdout, main = '') {
 // Los carriles del árbol, de arriba abajo (lo más nuevo, arriba). Cada fila dice en qué carril va su
 // punto (lane), su color (0: main, lo publicado, siguiendo sus primeros padres; los demás, uno por rama),
 // las líneas que la cruzan sin parar (through), las que llegan a su punto desde arriba (into), las que
-// salen de él hacia abajo, a cada padre (out), y las de un carril que se pasa al suyo (moves). Los carriles no se mueven de sitio mientras siguen: así
-// las líneas que cruzan van rectas. Un padre que no está entre los leídos deja su línea hasta abajo.
+// salen de él hacia abajo, a cada padre (out), y las de un carril que se pasa al suyo (moves). Los carriles
+// no se mueven de sitio mientras siguen: así las líneas que cruzan van rectas. Un padre que no está entre los
+// leídos deja su línea hasta abajo.
+// El primer carril es solo de main, y cada rama va en el suyo hasta el commit de main del que sale (lo pidió
+// el usuario el 2026-12-28: con main parada, la rama iba en su mismo carril y no se notaba hasta unirla).
 // No hay tope de carriles (uno pondría uniones que no existen): la ventana deja desplazarse de lado.
 function layoutLanes(commits, mainSet = new Set()) {
   const lanes = []; // en cada carril, el hash que espera
   const colorOf = []; // el color de cada carril
+  const reserved = mainSet.size ? 1 : 0; // el carril de main, aunque arriba aún no haya nada suyo
+  const mainTip = (commits.find((c) => mainSet.has(c.hash)) || { hash: '' }).hash;
   let next = 1;
   const newColor = () => { const c = next; next = next >= 6 ? 1 : next + 1; return c; };
-  const free = () => { const i = lanes.indexOf(null); return i < 0 ? lanes.length : i; };
+  const free = () => { let i = reserved; while (lanes[i]) i += 1; return i; };
   const rows = [];
   for (const c of commits) {
     const before = lanes.slice();
-    let lane = lanes.indexOf(c.hash);
-    if (lane < 0) { lane = free(); lanes[lane] = c.hash; colorOf[lane] = mainSet.has(c.hash) ? 0 : newColor(); }
-    const color = mainSet.has(c.hash) ? 0 : colorOf[lane];
-    colorOf[lane] = color;
     const into = [];
     before.forEach((h, j) => { if (h === c.hash) into.push({ from: j, color: colorOf[j] }); });
+    let lane = mainSet.has(c.hash) ? 0 : lanes.indexOf(c.hash);
+    if (lane < 0) { lane = free(); colorOf[lane] = newColor(); }
+    const color = mainSet.has(c.hash) ? 0 : colorOf[lane];
+    lanes[lane] = c.hash;
+    colorOf[lane] = color;
     for (let j = 0; j < lanes.length; j += 1) if (j !== lane && lanes[j] === c.hash) lanes[j] = null;
     const out = [];
     const moves = []; // carriles que, en esta fila, se pasan a otro (de arriba de uno a abajo del otro)
     const [first, ...rest] = c.parents;
     if (first) {
-      const k = lanes.indexOf(first);
+      // Un commit de main lo esperan todas las ramas que salen de él, cada una en su carril.
+      const k = mainSet.has(first) ? -1 : lanes.indexOf(first);
       // Si otro carril ya espera a su padre, se queda el de la izquierda (con su color): así una rama que
       // recibe otra sigue con el suyo (vista el 2026-12-21: tras unir «carrusel», «nueva-portada» seguía naranja).
       if (k >= 0 && k < lane) { lanes[lane] = null; out.push({ to: k, color }); }
@@ -117,11 +125,12 @@ function layoutLanes(commits, mainSet = new Set()) {
       else { lanes[lane] = first; out.push({ to: lane, color }); }
     } else lanes[lane] = null; // el primero de la historia
     for (const p of rest) {
-      let k = lanes.indexOf(p);
+      let k = p === mainTip ? 0 : lanes.indexOf(p); // lo último de main, unido a una rama: por su carril
+      if (k === 0) { lanes[0] = p; colorOf[0] = mainSet.has(p) ? 0 : colorOf[0]; }
       if (k < 0) { k = free(); lanes[k] = p; colorOf[k] = mainSet.has(p) ? 0 : newColor(); }
       out.push({ to: k, color: colorOf[k] });
     }
-    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
+    while (lanes.length > reserved && !lanes[lanes.length - 1]) lanes.pop();
     const through = [];
     before.forEach((h, j) => { if (h && h !== c.hash && lanes[j] === h) through.push({ lane: j, color: colorOf[j] }); });
     const width = Math.max(before.length, lanes.length, lane + 1);
@@ -180,11 +189,16 @@ function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), progr
     const all = parseLog(logRun.stdout);
     const commits = all.slice(0, max);
 
-    // main sigue sus primeros padres desde su punta (lo que se publicó, y en ese orden).
-    const mainSet = new Set();
-    const tip = main ? (heads.find((b) => b.name === main) || {}).hash : '';
-    const byHash = new Map(commits.map((c) => [c.hash, c]));
-    for (let h = tip; h && byHash.has(h) && !mainSet.has(h);) { mainSet.add(h); h = byHash.get(h).parents[0]; }
+    // main sigue sus primeros padres desde su punta (lo que se publicó, y en ese orden). Se le pregunta a git
+    // porque su punta puede no estar entre los leídos («solo la tuya», con main más adelante).
+    const lineRun = main ? await git(['rev-list', '--first-parent', `-n${MAX_MAIN}`, `refs/heads/${main}`, '--'], top) : { ok: false, stdout: '' };
+    const line = new Set(lineRun.ok ? lineRun.stdout.split('\n') : []);
+    const mainSet = new Set(commits.map((c) => c.hash).filter((h) => line.has(h)));
+    // Una rama recién creada no tiene ningún commit suyo, así que en el árbol no se vería: va arriba, en su
+    // carril, con la línea hasta el commit de main en el que está (start; no es un commit).
+    const starts = Boolean(current) && current !== main && wanted !== 'main' && mainSet.has(headHash);
+    const rows = layoutLanes(starts ? [{ hash: 'start', parents: [headHash] }, ...commits] : commits, mainSet);
+    const start = starts ? { name: current, row: rows.shift() } : null;
 
     // Cambios pendientes: solo si el proyecto no trae programas que git lanzaría al mirarlos.
     /** @type {number | null} */
@@ -209,7 +223,8 @@ function createGitHistory({ exe = null, run = /** @type {any} */ (runGit), progr
       ...base,
       empty: false,
       commits: commits.map((c) => ({ ...c, main: mainSet.has(c.hash) })),
-      rows: layoutLanes(commits, mainSet),
+      rows,
+      start,
       more: all.length > max && max < MAX_LIMIT,
       limit: max,
       pending,

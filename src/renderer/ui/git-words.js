@@ -34,6 +34,11 @@ export function labels(commit, { branch = '', main = '' } = {}) {
   return out;
 }
 
+// La rama en la que estás, si aún no tiene ningún commit suyo (start de git-history.js): qué se dice de ella.
+export function startText({ main = '', vsMain = null }) {
+  return vsMain && vsMain.behind ? `Todo lo suyo ya está en ${main}` : `Rama nueva: aún sin commits, igual que ${main}`;
+}
+
 // Lo de arriba: cómo está el proyecto, en frases cortas. → [{ kind, text, title }]
 export function chips(d) {
   const out = [];

@@ -7,7 +7,7 @@ import { branchCard } from './git-words.js';
 
 let mergedOpen = false; // «Ya unidas» se queda como la dejes
 
-// data: lo de git:branches (null: aún se está leyendo) · chosen: la elegida · colorOf(hash): el color de su
+// data: lo de git:branches (null: aún se está leyendo) · chosen: la elegida · colorOf(rama): el color de su
 // línea en el árbol, o null si no se ve.
 export function paintBranches(data, { chosen, colorOf, onGo, onTip }) {
   const box = $('#git-branches');
@@ -19,7 +19,7 @@ export function paintBranches(data, { chosen, colorOf, onGo, onTip }) {
   for (const b of data.branches) {
     const words = branchCard(b, data.main);
     const card = el('div', `gp-branch gp-b-${words.state}`);
-    const color = colorOf(b.hash);
+    const color = colorOf(b);
     const go = el('button', 'gp-bgo');
     go.type = 'button';
     go.setAttribute('aria-pressed', String(b.name === chosen));
