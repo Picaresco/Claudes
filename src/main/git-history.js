@@ -92,12 +92,15 @@ function parseBranches(stdout, main = '') {
 // leídos deja su línea hasta abajo.
 // El primer carril es solo de main, y cada rama va en el suyo hasta el commit de main del que sale (lo pidió
 // el usuario el 2026-12-28: con main parada, la rama iba en su mismo carril y no se notaba hasta unirla).
+// Por encima de su primer commit de la lista, main no tiene puntos, pero sigue ahí: idle dice qué trozo de su
+// carril va a trazos ('start', de media fila abajo; 'all', entera; 'end', hasta su punto; null, ninguno).
 // No hay tope de carriles (uno pondría uniones que no existen): la ventana deja desplazarse de lado.
 function layoutLanes(commits, mainSet = new Set()) {
   const lanes = []; // en cada carril, el hash que espera
   const colorOf = []; // el color de cada carril
   const reserved = mainSet.size ? 1 : 0; // el carril de main, aunque arriba aún no haya nada suyo
   const mainTip = (commits.find((c) => mainSet.has(c.hash)) || { hash: '' }).hash;
+  let mainSeen = !reserved; // si ya ha salido algún commit de main
   let next = 1;
   const newColor = () => { const c = next; next = next >= 6 ? 1 : next + 1; return c; };
   const free = () => { let i = reserved; while (lanes[i]) i += 1; return i; };
@@ -133,8 +136,16 @@ function layoutLanes(commits, mainSet = new Set()) {
     while (lanes.length > reserved && !lanes[lanes.length - 1]) lanes.pop();
     const through = [];
     before.forEach((h, j) => { if (h && h !== c.hash && lanes[j] === h) through.push({ lane: j, color: colorOf[j] }); });
+    // Si una rama trae main de una unión, su línea ya viene por este carril: ahí no hacen falta los trazos.
+    let idle = /** @type {'start' | 'all' | 'end' | null} */ (null);
+    if (!mainSeen && !before[0]) {
+      if (lane === 0) idle = rows.length ? 'end' : null;
+      else if (rows.length) idle = 'all';
+      else idle = lanes[0] ? null : 'start';
+    }
+    if (lane === 0) mainSeen = true;
     const width = Math.max(before.length, lanes.length, lane + 1);
-    rows.push({ lane, color, into, out, through, moves, width });
+    rows.push({ lane, color, into, out, through, moves, idle, width });
   }
   return rows;
 }

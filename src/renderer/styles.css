@@ -1985,7 +1985,8 @@ dialog.wz { width: 780px; overflow: hidden; }
 .gp-tree { display: block; height: 34px; overflow: hidden; }
 .gp-what { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 /* Con muchas etiquetas se recortan ellas, no el mensaje (menos dónde estás y el punto de la rama elegida). */
-.gp-subj { flex: 1 1 auto; min-width: 32%; overflow: hidden; text-overflow: ellipsis; }
+/* El texto del commit parte de cero y se queda con lo que sobra: si no, uno largo dejaba «main» en «m…». */
+.gp-subj { flex: 1 1 0; min-width: 32%; overflow: hidden; text-overflow: ellipsis; }
 .gp-what .gp-tag:not(.gp-t-here, .gp-t-point, .gp-t-tag) { flex-shrink: 1; min-width: 30px; overflow: hidden; text-overflow: ellipsis; }
 .gp-who, .gp-when { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gp-tag { flex-shrink: 0; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; border: 1px solid var(--line2); color: var(--dim); }
@@ -2003,7 +2004,10 @@ dialog.wz { width: 780px; overflow: hidden; }
 .gp-dot { fill: var(--bg1); stroke-width: 2.5; }
 .gp-hollow { stroke-dasharray: 2.6 2.1; }
 .gp-ring { fill: none; stroke-width: 3; opacity: 0.35; }
-.gp-c0 { stroke: var(--accent); } .gp-c0.gp-ln { stroke-width: 3.5; } .gp-fill.gp-c0 { fill: var(--accent); }
+.gp-c0 { stroke: var(--accent); } .gp-c0.gp-ln { stroke-width: 3.5; }
+/* El dibujo se repite cada 8,5 px: cuatro veces en una fila de 34, así casa de una a otra. */
+.gp-c0.gp-idle { stroke-width: 2.5; stroke-dasharray: 2 6.5; opacity: 0.75; }
+ .gp-fill.gp-c0 { fill: var(--accent); }
 .gp-c1 { stroke: var(--ok); } .gp-c2 { stroke: var(--warn); } .gp-c3 { stroke: #B794F6; }
 .gp-c4 { stroke: #F178B6; } .gp-c5 { stroke: var(--codex); } .gp-c6 { stroke: #E0C25A; }
 :root[data-theme="day"] .gp-c3 { stroke: #7C3AED; } :root[data-theme="day"] .gp-c4 { stroke: #C026D3; }

@@ -33,8 +33,10 @@ function laneSvg(row, width, { head = false, hollow = false } = {}) {
   svg.setAttribute('aria-hidden', 'true');
   const x = (lane) => PAD + lane * LANE_W + LANE_W / 2;
   const mid = ROW_H / 2;
-  const line = (d, color) => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', `gp-ln gp-c${color}`); svg.appendChild(p); };
+  const line = (d, color, extra = '') => { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); p.setAttribute('class', `gp-ln gp-c${color}${extra}`); svg.appendChild(p); };
   const curve = (x1, y1, x2, y2) => (x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`);
+  // main, donde aún no tiene commits: a trazos, por su carril.
+  if (row.idle) line(`M${x(0)} ${row.idle === 'start' ? mid : 0}V${row.idle === 'end' ? mid : ROW_H}`, 0, ' gp-idle');
   for (const t of row.through) line(`M${x(t.lane)} 0V${ROW_H}`, t.color);
   for (const i of row.into) line(curve(x(i.from), 0, x(row.lane), mid), i.color);
   for (const o of row.out) line(curve(x(row.lane), mid, x(o.to), ROW_H), o.color);

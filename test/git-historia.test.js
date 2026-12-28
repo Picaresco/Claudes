@@ -215,6 +215,21 @@ test('una rama sin unir va en su propio carril, aunque main no haya avanzado; el
   assert.equal(lanesOf([c('B', 'A'), c('A')], [])[0].lane, 0);
 });
 
+// Lo pidió el usuario el 2026-12-28: que main se vea en su columna desde arriba, al lado de las demás.
+test('main sigue a trazos por encima de su primer commit, y solo ahí', () => {
+  const c = (hash, ...parents) => ({ hash, parents, subject: hash });
+  const idles = (commits, main) => layoutLanes(commits, new Set(main)).map((r) => r.idle);
+  assert.deepEqual(idles([c('R3', 'R2'), c('R2', 'R1'), c('R1', 'M2'), c('M2', 'M1'), c('M1')], ['M2', 'M1']), ['start', 'all', 'all', 'end', null]);
+  // Si lo último es de main, no hay nada encima.
+  assert.deepEqual(idles([c('M2', 'M1'), c('R1', 'M1'), c('M1')], ['M2', 'M1']), [null, null, null]);
+  // Una rama que trae main de una unión: desde ahí, su línea ya baja entera por el carril.
+  assert.deepEqual(idles([c('R2', 'R1', 'M2'), c('R1', 'M1'), c('M2', 'M1'), c('M1')], ['M2', 'M1']), [null, null, null, null]);
+  assert.deepEqual(idles([c('R3', 'R2'), c('R2', 'R1', 'M2'), c('R1', 'M1'), c('M2', 'M1'), c('M1')], ['M2', 'M1']), ['start', 'all', null, null, null]);
+  // Una rama sin nada en común, por debajo del primer commit de main; y sin saber cuál es main.
+  assert.deepEqual(idles([c('M1'), c('X1')], ['M1']), [null, null]);
+  assert.deepEqual(idles([c('B', 'A'), c('A')], []), [null, null]);
+});
+
 test('la rama recién creada se ve aunque no tenga commits, y «solo la mía» distingue lo que es de main', { skip: noGit }, async (t) => {
   const r = path.join(tempDir(t), 'nuevo');
   fs.mkdirSync(r);
