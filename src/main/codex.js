@@ -13,7 +13,7 @@ const { createCodexServer } = require('./codex-api');
 const { keepTail, clipText } = require('./text');
 const { AT_ONCE } = require('./mcp');
 
-// El Codex abierto y compartido (codex-api.js): las consultas, la revisión y los límites van por él
+// El Codex abierto y compartido (codex-api.js): las consultas, las imágenes, la revisión y los límites van por él
 // y, si no se puede usar (no arranca o no queda aislado), por el camino de antes (codex exec).
 let server = null;
 const useServer = (s) => { server = s; };
@@ -218,7 +218,8 @@ function newestGeneratedImage(since, thread = '') {
   return best ? best.file : null;
 }
 
-function buildPrompt({ description, shape, transparent }) {
+// byPath: si tiene que contestar con la ruta (codex exec); por su servidor, la imagen llega sola.
+function buildPrompt({ description, shape, transparent, byPath = true }) {
   const lines = [
     'Genera UNA sola imagen con tu herramienta de generación de imágenes y nada más.',
     '',
@@ -230,7 +231,7 @@ function buildPrompt({ description, shape, transparent }) {
   if (transparent) lines.push('El fondo debe ser transparente.');
   lines.push(
     'No escribas código, no crees ni modifiques otros archivos y no pidas aclaraciones: si falta algún detalle, decídelo tú.',
-    'Al terminar, responde únicamente con la ruta absoluta del archivo de imagen generado.',
+    byPath ? 'Al terminar, responde únicamente con la ruta absoluta del archivo de imagen generado.' : 'Al terminar, responde únicamente «hecho».',
   );
   return lines.join('\n');
 }
@@ -262,7 +263,39 @@ function resolveOutput(cwd, file) {
 
 const drawing = new Set(); // las peticiones de imagen en marcha
 
-// Pide una imagen a Codex y la copia a la carpeta de la sesión. Se para como todo lo de Codex
+// La imagen que manda el servidor de Codex, en bytes, o null si no es un PNG, un JPEG ni un WebP.
+function imageBytes(base64) {
+  const bytes = Buffer.from(String(base64 || ''), 'base64');
+  const head = bytes.toString('latin1', 0, 12);
+  return head.startsWith('\x89PNG') || head.startsWith('\xff\xd8\xff') || /^RIFF[^]{4}WEBP/.test(head) ? bytes : null;
+}
+
+// Por su servidor: cada imagen llega en el aviso de su conversación, así que no hay que buscarla ni puede
+// ser la de otra pestaña. Devuelve null si el servidor no se puede usar (y no se ha gastado nada).
+async function drawByServer({ prompt, workDir, target, signal, timeout }) {
+  if (!server) return null;
+  const result = await server.draw({ cwd: realDir(workDir), prompt, effort: CODEX_EFFORT, signal, timeout });
+  if (result.unavailable) return null;
+  if (result.aborted) throw new Error('Se ha cancelado la petición de la imagen.');
+  // Si ya la había mandado, vale aunque luego se quede sin tiempo o falle al despedirse.
+  const bytes = imageBytes(result.image);
+  if (!bytes) {
+    if (result.timedOut) throw tooSlow(timeout);
+    throw new Error(`Codex no ha generado ninguna imagen. ${result.failure || result.message || 'No ha dicho por qué.'}`.slice(0, 800));
+  }
+  try {
+    const final = freePath(target); // por si alguien creó ese archivo mientras tanto
+    fs.mkdirSync(path.dirname(final), { recursive: true });
+    fs.writeFileSync(final, bytes);
+    return { path: final };
+  } catch (err) {
+    throw new Error(`La imagen se generó pero no se pudo guardar en su destino: ${err.message}`, { cause: err });
+  }
+}
+const tooSlow = (timeout) => new Error(`Codex ha tardado más de ${Math.round(timeout / 60000)} minutos y se ha cancelado la petición.`);
+
+// Pide una imagen a Codex y la guarda en la carpeta de la sesión: por su servidor o, si no se puede, con
+// codex exec, que la deja en su carpeta y hay que copiarla. Se para como todo lo de Codex
 // (runCodex): con `signal`, si tarda demasiado o al cerrar la app.
 // Devuelve { path } o lanza un error con un mensaje explicable al usuario.
 async function generateImage({ description, shape, transparent, file, cwd, workDir, signal = null, timeout = GENERATE_TIMEOUT }) {
@@ -270,6 +303,9 @@ async function generateImage({ description, shape, transparent, file, cwd, workD
   if (typeof description !== 'string' || !description.trim()) throw new Error('Falta la descripción de la imagen.');
   const target = resolveOutput(cwd, file); // se comprueba antes de gastar una generación
   fs.mkdirSync(workDir, { recursive: true });
+  const asked = { description: description.trim(), shape, transparent };
+  const drawn = await drawByServer({ prompt: buildPrompt({ ...asked, byPath: false }), workDir, target, signal, timeout });
+  if (drawn) return drawn;
   const started = Date.now() - 2000; // margen por la resolución del reloj del disco
   // La petición va por la entrada estándar («-»): así no hay límites ni comillas que escapar.
   // --ephemeral: no deja la petición en el historial de sesiones de Codex.
@@ -284,10 +320,10 @@ async function generateImage({ description, shape, transparent, file, cwd, workD
     result = await runCodex({
       // Razonando en medio, como todo lo que ClaudHome pide a Codex (models.js); el modelo, el de Codex.
       args: ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--json', '-c', `model_reasoning_effort="${CODEX_EFFORT}"`, '-'],
-      cwd: workDir, stdin: buildPrompt({ description: description.trim(), shape, transparent }), signal, timeout, json: true,
+      cwd: workDir, stdin: buildPrompt(asked), signal, timeout, json: true,
     });
   } finally { drawing.delete(mine); }
-  if (result.timedOut) throw new Error(`Codex ha tardado más de ${Math.round(timeout / 60000)} minutos y se ha cancelado la petición.`);
+  if (result.timedOut) throw tooSlow(timeout);
   if (result.aborted) throw new Error('Se ha cancelado la petición de la imagen.');
   // La imagen de esta petición: la que nombra Codex al contestar o, si no la nombra, la que haya
   // dejado en la carpeta de su conversación. Nunca «la más reciente de todas», que con dos pestañas

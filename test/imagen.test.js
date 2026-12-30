@@ -168,6 +168,64 @@ test('una segunda opinión que se queda colgada se para entera, y se sabe si fue
   await waitFor(() => !stopped.list.some(alive), 5000);
 });
 
+// ── Por el servidor de Codex (codex-api.js) ──
+// La imagen llega en el aviso, así que se guarda sin buscarla en ninguna carpeta. Aquí, con un servidor de mentira.
+const png = (text) => Buffer.from(`\x89PNG ${text}`, 'latin1').toString('base64');
+function withServer(t, draw) {
+  const asked = [];
+  codex.useServer({ draw: async (o) => { asked.push(o); return { ok: true, message: 'hecho', failure: '', aborted: false, timedOut: false, image: null, ...await draw(o) }; }, close() {} });
+  t.after(() => codex.useServer(null));
+  return asked;
+}
+
+test('por su servidor, la imagen que manda Codex se guarda en la carpeta de la sesión, sin lanzar otro', { skip: !windows }, async (t) => {
+  fs.rmSync(argsFile, { force: true });
+  fs.writeFileSync(mode, 'dibuja');
+  const asked = withServer(t, async (o) => ({ image: png(/dibujo-\d|un faro/.exec(o.prompt)[0]) }));
+  const { cwd, image } = ask(t, { shape: 'cuadrada', transparent: true });
+  const { path: file } = await image;
+  assert.equal(file, path.join(cwd, 'img', 'faro.png'));
+  assert.equal(fs.readFileSync(file, 'latin1'), '\x89PNG un faro');
+  assert.equal(asked[0].effort, 'medium');
+  assert.match(asked[0].prompt, /Proporción: cuadrada/);
+  assert.match(asked[0].prompt, /fondo debe ser transparente/);
+  assert.doesNotMatch(asked[0].prompt, /ruta absoluta/); // no hay ninguna que decir
+  // Varias a la vez y con el mismo nombre: cada una la suya y ninguna pisa a otra.
+  const made = await Promise.all([1, 2, 3, 4].map((n) => codex.generateImage({ description: `dibujo-${n}`, file: 'a.png', cwd, workDir: path.join(base, 'trabajo') })));
+  assert.deepEqual(made.map((m) => fs.readFileSync(m.path, 'latin1')), [1, 2, 3, 4].map((n) => `\x89PNG dibujo-${n}`));
+  assert.equal(fs.existsSync(argsFile), false); // codex exec no se ha lanzado
+  // Fuera de la carpeta de la sesión, ni se pide.
+  await assert.rejects(ask(t, { file: '../fuera.png' }).image, /dentro de la carpeta de la sesión/);
+  assert.equal(asked.length, 5);
+});
+
+test('por su servidor: si la imagen ya ha llegado vale aunque luego falle, y si no, se dice por qué sin pedirla otra vez', { skip: !windows }, async (t) => {
+  fs.rmSync(argsFile, { force: true });
+  fs.writeFileSync(mode, 'dibuja');
+  let next = {};
+  withServer(t, async () => next);
+  next = { ok: false, timedOut: true, image: png('a tiempo') };
+  assert.equal(fs.readFileSync((await ask(t).image).path, 'latin1'), '\x89PNG a tiempo');
+  for (const [result, why] of [
+    [{ timedOut: true }, /ha tardado más de/],
+    [{ aborted: true, image: png('tarde') }, /Se ha cancelado/],
+    [{ failure: 'Se ha agotado el límite de imágenes' }, /no ha generado ninguna imagen. Se ha agotado el límite/],
+    [{ image: Buffer.from('<html>no es una imagen').toString('base64'), message: 'No puedo.' }, /no ha generado ninguna imagen. No puedo/],
+  ]) {
+    next = result;
+    const { cwd, image } = ask(t);
+    await assert.rejects(image, why);
+    assert.deepEqual(fs.readdirSync(cwd), []);
+  }
+  assert.equal(fs.existsSync(argsFile), false);
+});
+
+test('si su servidor no se puede usar, la imagen se pide como antes', { skip: !windows }, async (t) => {
+  fs.writeFileSync(mode, 'dibuja');
+  withServer(t, async () => ({ unavailable: true }));
+  assert.equal(fs.readFileSync((await ask(t).image).path, 'utf8'), 'imagen');
+});
+
 // ── Cada imagen, la de su petición ──
 // Codex guarda todas las imágenes en una carpeta común, cada una en la de su conversación. Si no
 // contesta con la ruta, antes se cogía «la más reciente»: con dos pestañas pidiendo a la vez, una

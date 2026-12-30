@@ -11,7 +11,9 @@ const { createCodexServer, serverArgs, isolatedConfig } = require('../src/main/c
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-api-'));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
-const log = path.join(tmp, 'peticiones.jsonl');
+// Lo que recibe el servidor de mentira. Un registro por prueba: el de la anterior puede seguir escribiendo al cerrarse.
+let log = path.join(tmp, 'peticiones-0.jsonl');
+let logs = 0;
 
 // El servidor de mentira: contesta como app-server y apunta lo que recibe. Qué hace cada turno lo
 // dice su texto: «lento» no acaba nunca (hasta que se interrumpe), «falla» acaba con error,
@@ -19,7 +21,7 @@ const log = path.join(tmp, 'peticiones.jsonl');
 const FAKE = path.join(tmp, 'servidor.js');
 fs.writeFileSync(FAKE, `
 const fs = require('fs');
-const LOG = ${JSON.stringify(log)};
+const LOG = process.env.FALSO_LOG;
 const CONFIG = process.env.FALSO_CONFIG ? JSON.parse(process.env.FALSO_CONFIG) : null;
 fs.appendFileSync(LOG, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\\n');
@@ -57,6 +59,9 @@ process.stdin.on('data', (d) => {
         }
         // O la pasa a otro modelo, y avisa con model/rerouted.
         if (text.includes('desvio')) say({ method: 'model/rerouted', params: { threadId, turnId: 't-' + threadId, fromModel: 'gpt-6.3-astra', toModel: 'gpt-reserve', reason: 'highRiskCyberActivity' } });
+        // Una imagen: llega en base64 dentro del aviso, como con Codex 0.180.0 (medido el 2026-12-29).
+        const drawn = /dibuja (\\S+)/.exec(text);
+        if (drawn) item(threadId, drawn[1] === 'sin-cupo' ? { type: 'imageGeneration', id: 'g', status: 'failed', failure: { type: 'usageLimitExceeded' } } : { type: 'imageGeneration', id: 'g', status: 'completed', failure: null, result: Buffer.from('\\x89PNG ' + drawn[1], 'latin1').toString('base64') });
         if (text.includes('bloqueado')) item(threadId, { type: 'commandExecution', id: 'c1', command: 'git status', exitCode: 1, aggregatedOutput: 'Access is denied.' });
         if (text.includes('lee')) item(threadId, { type: 'commandExecution', id: 'c2', command: 'type a.js', exitCode: 0, aggregatedOutput: 'x' });
         if (m.method === 'review/start') {
@@ -83,11 +88,13 @@ const sent = (method) => requests().filter((r) => r.method === method);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function make(t, { env = {}, idleMs = 60000, configText = '', gate = createGate(), stamp = () => 1 } = {}) {
-  fs.rmSync(log, { force: true });
+  logs += 1;
+  log = path.join(tmp, `peticiones-${logs}.jsonl`);
+  const mine = log;
   const launched = [];
   const server = createCodexServer({
     gate, idleMs, configText: () => configText, authStamp: stamp,
-    launch: (args) => { launched.push(args); return spawn(process.execPath, [FAKE, ...args], { env: { ...process.env, ...env }, windowsHide: true }); },
+    launch: (args) => { launched.push(args); return spawn(process.execPath, [FAKE, ...args], { env: { ...process.env, FALSO_LOG: mine, ...env }, windowsHide: true }); },
     log: () => {},
   });
   t.after(() => server.close());
@@ -105,6 +112,32 @@ test('se lanza aislado: sin los servidores MCP, las funciones ni el «notify» d
   // Un servidor con un nombre que no se puede escribir así no se puede apagar: no vale la vía nueva.
   assert.equal(serverArgs('[mcp_servers."a.b"]\ncommand = "x"\n'), null);
   assert.equal(serverArgs('[mcp_servers."a b"]\ncommand = "x"\n'), null);
+});
+
+test('dibujar: su herramienta se enciende solo en esa conversación y cada imagen llega a su petición', async (t) => {
+  const { server } = make(t);
+  const options = { cwd: tmp, effort: 'medium', timeout: 10000 };
+  const [a, b, opinion, none] = await Promise.all([
+    server.draw({ ...options, prompt: 'dibuja faro' }), server.draw({ ...options, prompt: 'dibuja barco' }),
+    server.ask({ ...options, prompt: 'dibuja nada' }), server.draw({ ...options, prompt: 'dibuja sin-cupo' })]);
+  const seen = (r) => Buffer.from(r.image, 'base64').toString('latin1');
+  assert.deepEqual([seen(a), seen(b)], ['\x89PNG faro', '\x89PNG barco']);
+  assert.equal('image' in opinion, false); // una segunda opinión no trae imágenes
+  assert.equal(none.image, null);
+  assert.match(none.failure, /límite de imágenes/);
+  const threads = sent('thread/start').map((r) => r.params);
+  assert.equal(threads.length, 4);
+  assert.ok(threads.every((p) => p.sandbox === 'read-only' && p.ephemeral && p.approvalPolicy === 'never'));
+  assert.deepEqual(threads.map((p) => Boolean(p.config && p.config['features.image_generation'])).sort(), [false, true, true, true]);
+  assert.ok(requests()[0].args.join(' ').includes('--disable image_generation')); // en lo demás, apagada
+});
+
+test('una imagen grande cabe en un aviso, y no tira lo que esté haciendo Codex', async (t) => {
+  const { server } = make(t);
+  const big = 'x'.repeat(20 * 1024 * 1024);
+  const [image, other] = await Promise.all([server.draw({ cwd: tmp, prompt: `dibuja ${big}`, timeout: 30000 }), server.ask({ cwd: tmp, prompt: 'hola', timeout: 30000 })]);
+  assert.equal(Buffer.from(image.image, 'base64').length, big.length + 5);
+  assert.ok(other.ok);
 });
 
 test('lo que dice el propio servidor confirma que está aislado', () => {

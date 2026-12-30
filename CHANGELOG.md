@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.62.2 — 2026-12-30
+- En las opciones de cada pestaña, «Cerrar pestaña» es ahora un botón rojo con relieve, más fácil de ver.
+- Los dibujos que Claude pide a Codex los hace el Codex que ClaudHome ya tiene abierto, varios a la vez y con menos fallos. Si no puede, se hacen como antes.
+
 ## 0.62.1 — 2026-12-29
 - En el panel «Git», la línea azul de la rama principal llega hasta arriba, al lado de las demás ramas. Va a trazos mientras no tiene nada nuevo.
 - Los nombres de las ramas ya no se quedan en «m…» cuando el texto del commit es largo.

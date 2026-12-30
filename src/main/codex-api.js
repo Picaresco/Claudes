@@ -2,7 +2,8 @@
 // sesión de ChatGPT del usuario, igual que `codex exec`. Ventajas medidas (Codex 0.177.3):
 //   · un solo proceso abierto y compartido: cada consulta se ahorra los 4-5 s de arrancar Codex;
 //   · entiende audio de forma nativa (localAudio) e imágenes (localImage) en la misma consulta;
-//   · respuestas con esquema (outputSchema), revisión (review/start) y límites de uso.
+//   · respuestas con esquema (outputSchema), revisión (review/start) y límites de uso;
+//   · las imágenes que dibuja llegan enteras en el aviso (Codex 0.180.0), sin buscarlas en el disco.
 // Aislado como `exec --ignore-user-config`, que aquí no existe: sin los servidores MCP del usuario,
 // sin sus funciones que actúan fuera (navegador, ordenador, apps, plugins, hooks) y sin su «notify».
 // Se comprueba con lo que dice el propio servidor (config/read); si no está aislado, o no arranca,
@@ -20,6 +21,10 @@ const START_TIMEOUT = 30 * 1000;
 const CALL_TIMEOUT = 30 * 1000;
 const INTERRUPT_GRACE = 10 * 1000;
 const RETRY_AFTER = 10 * 60 * 1000; // si no arranca, no se vuelve a intentar hasta pasado este rato
+const MAX_LINE = 64 * 1024 * 1024; // un aviso entero; el de una imagen la lleva dentro (cerca de 1 MB las medidas)
+// Para dibujar: su herramienta de imágenes, encendida solo en esa conversación. Con «workspace», Codex no deja
+// una copia en su carpeta: la guardaría en la de trabajo, y en solo lectura no puede (comprobado el 2026-12-29).
+const DRAW = { 'features.image_generation': true, 'tools.image_generation.storage': 'workspace' };
 const DENIED = /blocked by policy|Access to the path [^\n]{0,400}? is denied|Acceso denegado|access is denied/i;
 
 // Los servidores MCP que tiene el usuario en su config.toml ([mcp_servers.<nombre>]). null si alguno
@@ -144,7 +149,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       rest += chunk;
-      if (rest.length > 16 * 1024 * 1024) { kill(p); return; }
+      if (rest.length > MAX_LINE) { kill(p); return; }
       let i;
       while ((i = rest.indexOf('\n')) >= 0) {
         const line = rest.slice(0, i).trim();
@@ -194,7 +199,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
 
   // Un turno entero en una conversación efímera. Devuelve lo mismo que runCodex en codex.js, o
   // { unavailable: true } si no ha llegado a empezar (y se puede hacer por el camino de antes).
-  async function run({ cwd, model = null, effort = null, input = [], outputSchema = null, review = false, signal = null, timeout, interruptGraceMs = INTERRUPT_GRACE, beforeTurn = null }) {
+  async function run({ cwd, model = null, effort = null, input = [], outputSchema = null, review = false, draw = false, signal = null, timeout, interruptGraceMs = INTERRUPT_GRACE, beforeTurn = null }) {
     const start = now();
     const cancelled = () => ({ ...NONE, aborted: true, seconds: Math.round((now() - start) / 1000) });
     if (signal && signal.aborted) return cancelled();
@@ -205,7 +210,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
     clearTimeout(p.idle);
     let threadId = null;
     try {
-      const config = review ? { ...(model ? { review_model: model } : {}), ...(effort ? { model_reasoning_effort: effort } : {}) } : {};
+      const config = review ? { ...(model ? { review_model: model } : {}), ...(effort ? { model_reasoning_effort: effort } : {}) } : draw ? DRAW : {};
       try {
         const th = await call(p, 'thread/start', { ...(model ? { model } : {}), modelProvider: 'openai', cwd, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true, ...(Object.keys(config).length ? { config } : {}) });
         threadId = th && th.thread && th.thread.id;
@@ -215,7 +220,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
       if (signal && signal.aborted) return cancelled(); // cancelado mientras se abría: no se manda nada
       // policy: el código del filtro de OpenAI («cyberPolicy»…) si ha bloqueado el turno · rerouted: si
       // lo ha pasado a otro modelo ({ from, to, reason }): codex-refusal.js.
-      const state = { message: '', review: '', failure: '', ok: 0, denied: 0, log: '', status: null, policy: null, rerouted: null };
+      const state = { message: '', review: '', failure: '', ok: 0, denied: 0, log: '', status: null, policy: null, rerouted: null, image: null };
       const errorCode = (error) => (error && typeof error.codexErrorInfo === 'string' ? error.codexErrorInfo : null);
       let settle;
       const finished = new Promise((resolve) => { settle = resolve; });
@@ -225,6 +230,10 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
           if (m.method === 'item/completed' && it) {
             if (it.type === 'agentMessage' && typeof it.text === 'string') state.message = it.text;
             if (it.type === 'exitedReviewMode' && typeof it.review === 'string') state.review = it.review;
+            if (draw && it.type === 'imageGeneration') {
+              if (typeof it.result === 'string' && it.result) state.image = it.result; // en base64; si hace varias, la última
+              else if (it.failure) state.failure = it.failure.type === 'usageLimitExceeded' ? 'Se ha agotado el límite de imágenes de tu plan de ChatGPT.' : String(it.failure.type || it.failure);
+            }
             if (it.type === 'commandExecution') {
               if (it.exitCode === 0) state.ok += 1;
               else if (DENIED.test(String(it.aggregatedOutput || ''))) state.denied += 1;
@@ -285,7 +294,7 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
         ok, code: ok ? 0 : 1, text: text.trim(), message: state.message.trim(), failure: state.failure || (state.status === 'gone' ? 'Codex se ha cerrado antes de terminar' : ''),
         log: state.log, seconds: Math.round((now() - start) / 1000), aborted, timedOut,
         blocked: state.denied > 0 && state.ok === 0, partial: state.denied > 0 && state.ok > 0, thread: threadId,
-        policy: state.policy, rerouted: state.rerouted,
+        policy: state.policy, rerouted: state.rerouted, ...(draw ? { image: state.image } : {}),
       };
     } finally {
       if (threadId) { p.threads.delete(threadId); if (!p.dead) call(p, 'thread/unsubscribe', { threadId }).catch(() => {}); }
@@ -301,6 +310,8 @@ function createCodexServer({ launch, configText = () => '', authStamp = () => nu
       ...rest,
       input: [text(prompt), ...images.map((path) => ({ type: 'localImage', path })), ...audios.map((path) => ({ type: 'localAudio', path }))],
     }),
+    // Una imagen: lo de siempre y, en `image`, la imagen en base64 (o null).
+    draw: ({ prompt, ...rest }) => run({ ...rest, draw: true, input: [text(prompt)] }),
     // La revisión de los cambios sin confirmar de `cwd`.
     review: (options) => run({ ...options, review: true }),
     // Una petición suelta (límites de uso, modelos…): su resultado, o null si no se puede.

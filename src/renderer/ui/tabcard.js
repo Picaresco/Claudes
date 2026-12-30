@@ -190,7 +190,7 @@ function build(id) {
           <button class="tc-row" data-act="newconv" type="button">${ico(ICON.newconv)}Nueva conversación</button>
           <button class="tc-row" data-act="folder" type="button">${ico(ICON.folder)}Abrir la carpeta en el Explorador</button>
           <div class="tc-colors" role="radiogroup" aria-label="Color de la pestaña"><span>Color</span></div>
-          <button class="tc-row danger" data-act="close" type="button">${ico(ICON.close)}Cerrar la pestaña<kbd>Ctrl+Mayús+W</kbd></button>
+          <button class="btn tc-close" data-act="close" type="button" title="Cerrar pestaña (Ctrl+Mayús+W)">${ico(ICON.close)}Cerrar pestaña</button>
         </div>
       </div>
     </div>
@@ -326,7 +326,7 @@ export async function openTabCard(id, x, y) {
     closeTabCard();
     applyTabChoices(id, picked, changed).catch((err) => api.log(`tarjeta: ${err.message}`));
   });
-  for (const b of node.querySelectorAll('.tc-row[data-act]')) b.addEventListener('click', () => act(b.dataset.act));
+  for (const b of node.querySelectorAll('[data-act]')) b.addEventListener('click', () => act(b.dataset.act));
   node.querySelector('.tc-power-effort').hidden = tab.superpowers !== true;
   const tabs = [...node.querySelectorAll('.tc-tab')];
   tabs.find((b) => b.dataset.at === 'pow').hidden = true; // hasta que haya algo que contar
