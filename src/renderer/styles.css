@@ -196,11 +196,11 @@ h1, p { margin: 0; }
 .tab-cron:focus-visible { outline: none; }
 .tab-cron:focus-visible::after { content: ''; position: absolute; inset: 9px 5px 8px -4px; border: 2px solid var(--focus); border-radius: 6px; pointer-events: none; }
 .tab:has(.tab-edit) .tab-cron { display: none; }
-#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab-cron { margin-left: -8px; padding-right: 8px; }
-#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab-cron svg { display: none; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .tab-cron { margin-left: -8px; padding-right: 8px; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .tab-cron svg { display: none; }
 /* Sin sitio, el rayo de SuperPowers cede: en las pestañas más estrechas se quita si hay reloj, y en
    ningún caso lo de dentro se pinta encima de él. */
-#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab:has(.tab-cron:not([hidden])) .tab-bolt { display: none; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .tab:has(.tab-cron:not([hidden])) .tab-bolt { display: none; }
 .tab:has(.tab-cron:not([hidden])) .tab-main { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) { .tab-cron { transition: none; } }
 /* «⋯»: las opciones de la pestaña (ui/tabcard.js). A la vista en la elegida; en las demás, al pasar el ratón
@@ -216,9 +216,27 @@ h1, p { margin: 0; }
 #strip #tabs .tab.selected { min-width: 104px; }
 @container tab (max-width: 118px) {
   .tab:not(.selected) .tab-dots:not([aria-expanded="true"]) { display: none; }
-  .tab.selected .tab-bolt, .tab.selected .tab-cron svg { display: none; }
 }
+@container tab (max-width: 140px) { .tab.selected .tab-bolt, .tab.selected .tab-cron svg { display: none; } } /* su «⋯» ya ocupa ese sitio */
 @media (prefers-reduced-motion: reduce) { .tab-dots { transition: none; } }
+/* Con muchas pestañas, el sitio es para el nombre: menos margen, un final difuminado en vez de «…» (se comía dos letras) y sin el rayo
+   de SuperPowers, que también sale en la barra de la sesión. El nombre entero, al pasar el ratón. */
+@container tab (max-width: 104px) {
+  .tab-main { gap: 5px; padding-inline: 7px; }
+  .tab-name { text-overflow: clip; }
+  .tab:not(.selected) .tab-name { padding-right: 7px; -webkit-mask-image: linear-gradient(to left, transparent, #000 9px); mask-image: linear-gradient(to left, transparent, #000 9px); }
+  .tab-dots { width: 22px; margin-right: 3px; }
+  #strip #tabs .tab-cron { margin-left: -1px; }
+}
+@container tab (max-width: 90px) {
+  .tab .tab-bolt { display: none; }
+  .tab.selected .tab-name { padding-right: 7px; -webkit-mask-image: linear-gradient(to left, transparent, #000 9px); mask-image: linear-gradient(to left, transparent, #000 9px); }
+}
+/* Sin sitio ni para tres letras: solo el icono de su estado, centrado bajo su color. */
+@container tab (max-width: 44px) {
+  .tab-main { justify-content: center; padding-inline: 0; }
+  .tab-name, .tab .tab-cron { display: none; }
+}
 /* La ayuda que lo presenta, una sola vez (ui/tab-tip.js). */
 .tab-tip { position: fixed; z-index: 37; /* bajo las tarjetas (.tc, 38) y los avisos (#toast, 40) */ width: 340px; max-width: calc(100vw - 16px); padding: 15px 16px 14px; border-radius: 12px; background: var(--accent); color: var(--ink); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45); }
 .tab-tip::before { content: ''; position: absolute; top: -6px; left: calc(var(--arrow, 24px) - 7px); width: 14px; height: 14px; background: inherit; transform: rotate(45deg); }
@@ -313,11 +331,14 @@ h1, p { margin: 0; }
 }
 .update-btn:hover { background: rgba(106, 165, 248, 0.12); }
 /* Si las pestañas no caben, la barra superior se compacta paso a paso (render.js, fitStrip). */
-#strip[data-compact="1"] .update-ver, #strip[data-compact="2"] .update-ver, #strip[data-compact="3"] .update-ver, #strip[data-compact="4"] .update-ver, #strip[data-compact="5"] .update-ver { display: none; }
-#strip[data-compact="2"] .brand-version, #strip[data-compact="3"] .brand-version, #strip[data-compact="4"] .brand-version, #strip[data-compact="5"] .brand-version { display: none; }
-#strip[data-compact="3"] .tab, #strip[data-compact="4"] .tab, #strip[data-compact="5"] .tab { min-width: 64px; }
-#strip[data-compact="4"] .update-text, #strip[data-compact="5"] .update-text, #strip[data-compact="4"] .cx-id, #strip[data-compact="5"] .cx-id { display: none; }
-#strip[data-compact="5"] .brand-name { display: none; }
+#strip:not([data-compact="0"]) .update-ver { display: none; }
+#strip:is([data-compact="2"], [data-compact="3"], [data-compact="4"], [data-compact="5"], [data-compact="6"]) .brand-version { display: none; }
+#strip:is([data-compact="3"], [data-compact="4"], [data-compact="5"]) .tab { min-width: 64px; }
+#strip:is([data-compact="4"], [data-compact="5"], [data-compact="6"]) :is(.update-text, .cx-id) { display: none; }
+#strip:is([data-compact="5"], [data-compact="6"]) .brand-name { display: none; }
+#strip[data-compact="6"] #tabs { gap: 2px; }
+#strip[data-compact="6"] .tab { min-width: 26px; }
+#strip[data-compact="6"] #tabs .tab.selected { min-width: 90px; }
 .update-icon { display: flex; }
 .update-btn[data-state="working"] { border-color: var(--line2); color: var(--dim); font-weight: 500; cursor: default; }
 .update-btn[data-state="working"]:hover { background: none; }

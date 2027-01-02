@@ -36,7 +36,7 @@ export const SVG = {
 // El color de la pestaña la distingue; el punto, su estado. «tone» marca los estados
 // que piden que mires la pestaña (y con qué color se escribe su nombre en la cabecera).
 // Proyectos abiertos a la vez como mucho, para no saturar la barra superior.
-export const MAX_TABS = 6;
+export const MAX_TABS = 10;
 
 // Modelos que se pueden elegir para una pestaña (su tarjeta, ui/tabcard.js): los de siempre. En cada
 // arranque ClaudHome pregunta a Claude Code cuáles hay ahora (src/main/models.js) y la lista se pone

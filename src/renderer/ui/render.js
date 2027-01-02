@@ -121,8 +121,9 @@ export function renderTabs() {
 // La barra superior: las pestañas se estrechan hasta un mínimo; si aun así no caben (por
 // ejemplo, al salir «Actualizar»), se compacta lo demás, paso a paso, hasta que quepan:
 // 1) «Actualizar a vX» pasa a «Actualizar»; 2) sin el número de versión de la app; 3) pestañas
-// más estrechas; 4) «Actualizar» y «Codex», solo con su icono o punto; 5) sin el nombre de la app. Si ni así, la fila de pestañas se desplaza.
-const MAX_STRIP = 5;
+// más estrechas; 4) «Actualizar» y «Codex», solo con su icono o punto; 5) sin el nombre de la app;
+// 6) las pestañas que no son la elegida, hasta quedarse en su icono con su color. Si ni así, la fila se desplaza.
+const MAX_STRIP = 6;
 let lastStrip = '';
 function fitStrip() {
   const strip = $('#strip');

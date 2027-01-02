@@ -26,3 +26,24 @@ test('el «⋯» de las opciones: siempre en la elegida, y en las demás al pasa
   const strong = css.indexOf('#strip #tabs .tab.selected { min-width: 104px; }');
   assert.ok(strong > 0, 'la elegida no baja de 104 px');
 });
+
+test('caben 10 proyectos, y el aviso al pasarse dice el máximo de verdad', async () => {
+  const { MAX_TABS } = await import('../src/renderer/ui/constants.js');
+  assert.equal(MAX_TABS, 10);
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  assert.match(readme, new RegExp(`Hasta ${MAX_TABS} proyectos abiertos`));
+});
+
+test('cada paso con que se compacta la barra superior tiene sus estilos, y el último deja las pestañas en su icono', () => {
+  const render = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'ui', 'render.js'), 'utf8');
+  const last = Number(/MAX_STRIP = (\d+)/.exec(render)[1]);
+  // Con 10 pestañas en la ventana más pequeña (720 px) quedan 355 px: 9 de 26, la elegida de 90 y los huecos.
+  const width = (selector) => Number(/min-width: (\d+)px/.exec(rule(selector))[1]);
+  const total = 9 * width(`#strip[data-compact="${last}"] .tab`) + width(`#strip[data-compact="${last}"] #tabs .tab.selected`) + 9 * 2 + 10;
+  assert.ok(total <= 355, `no caben: ${total} px`);
+  // Lo que se quita en un paso sigue quitado en los siguientes.
+  for (const line of css.split(/\r?\n/)) {
+    if (!/^#strip:is\(/.test(line) || /min-width: 64px/.test(line)) continue;
+    assert.ok(line.includes(`[data-compact="${last}"]`), line);
+  }
+});

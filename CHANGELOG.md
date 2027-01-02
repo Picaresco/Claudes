@@ -4,6 +4,10 @@ Lo que trae cada versión de ClaudHome (antes, Claudes). Al pulsar «Actualizar�
 la app muestra las secciones de las versiones posteriores a la instalada. Cada
 sección empieza con `## X.Y.Z — AAAA-MM-DD` y lleva un punto (`- `) por cambio.
 
+## 0.63.0 — 2027-01-02
+- Ahora puedes tener hasta 10 proyectos abiertos a la vez (antes, 6).
+- Las pestañas se ajustan mejor al sitio que hay: con muchas abiertas se leen más letras de cada nombre y, en una ventana muy pequeña, quedan en su icono con su color. El nombre entero sale al pasar el ratón.
+
 ## 0.62.2 — 2026-12-30
 - En las opciones de cada pestaña, «Cerrar pestaña» es ahora un botón rojo con relieve, más fácil de ver.
 - Los dibujos que Claude pide a Codex los hace el Codex que ClaudHome ya tiene abierto, varios a la vez y con menos fallos. Si no puede, se hacen como antes.
